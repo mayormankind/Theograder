@@ -71,7 +71,7 @@ export default function AboutPage() {
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Why Nigerian Universities?</h2>
         <p style={{ lineHeight: 1.8, color: "#334155" }}>
-          Nigeria's higher education system produces hundreds of thousands of graduates annually,
+          Nigeria&apos;s higher education system produces hundreds of thousands of graduates annually,
           and the vast majority of assessments at the undergraduate level are handwritten theory
           examinations. Lecturers frequently teach large cohorts — sometimes 500 or more students —
           and are expected to mark scripts manually within tight timelines. TheoGrader was designed

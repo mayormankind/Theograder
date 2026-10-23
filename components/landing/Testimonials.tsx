@@ -1,25 +1,29 @@
+import { MapPin, Scale, ShieldCheck } from "lucide-react";
+
 export default function Testimonials() {
-  const testimonials = [
+  // Honest positioning: these are the system's design commitments, not
+  // invented endorsements. Swap in real pilot feedback when you have it.
+  const principles = [
     {
-      text: "I used to spend 3 weeks grading 200 scripts for BIO 301. With TheoGrader, I reviewed everything in 2 days. The semantic analysis is shockingly accurate.",
-      author: "Dr. Oluwaseun Adeyemi",
-      role: "Senior Lecturer, University of Lagos",
-      initials: "OA",
+      text: "The AI proposes a score; the lecturer disposes. Every mark can be reviewed, adjusted, or overridden — and every change is logged in an audit trail.",
+      author: "Human-in-the-loop by design",
+      role: "You are always the final authority",
+      icon: Scale,
       color: "#1a6b3c",
     },
     {
-      text: "The confidence scores give me peace of mind. I know exactly which scripts need my close attention and which ones the AI handled perfectly. This is the future.",
-      author: "Prof. Ngozi Kalu",
-      role: "HOD Computer Science, UNN",
-      initials: "NK",
+      text: "An unanswered question gets an explicit zero — never a silent gap. And when the AI provider is unreachable, grading aborts instead of fabricating a score.",
+      author: "Grading integrity",
+      role: "Deterministic pipeline, honest failures",
+      icon: ShieldCheck,
       color: "#2563eb",
       featured: true,
     },
     {
-      text: "The override feature is crucial. I'm not handing control to AI — I'm using AI to amplify my expertise. The rubric mapping is beautifully done.",
-      author: "Dr. Fatima Abubakar",
-      role: "Lecturer II, ABU Zaria",
-      initials: "FA",
+      text: "Calibrated for the Nigerian answer booklet — 'Directions to candidates' boilerplate, matric formats like IFS/24/1234, and real handwriting quirks included.",
+      author: "Local by design",
+      role: "Built around actual exam scripts",
+      icon: MapPin,
       color: "#7c3aed",
     },
   ];
@@ -28,23 +32,27 @@ export default function Testimonials() {
     <section className="testimonials">
       <div className="container">
         <div className="section-header" data-animate="fade-up">
-          <span className="section-tag">Testimonials</span>
-          <h2 className="section-title">What lecturers are saying</h2>
+          <span className="section-tag">Design Principles</span>
+          <h2 className="section-title">Principles, not promises</h2>
         </div>
         <div className="testimonial-grid" data-animate="fade-up" data-delay="200">
-          {testimonials.map((t, i) => (
-            <div key={i} className={`testimonial-card ${t.featured ? "featured" : ""}`}>
-              <div className="testimonial-stars">★★★★★</div>
-              <p className="testimonial-text">&quot;{t.text}&quot;</p>
-              <div className="testimonial-author">
-                <div className="author-avatar" style={{ background: t.color }}>{t.initials}</div>
-                <div className="author-info">
-                  <span className="author-name">{t.author}</span>
-                  <span className="author-role">{t.role}</span>
+          {principles.map((t, i) => {
+            const Icon = t.icon;
+            return (
+              <div key={i} className={`testimonial-card ${t.featured ? "featured" : ""}`}>
+                <p className="testimonial-text">&quot;{t.text}&quot;</p>
+                <div className="testimonial-author">
+                  <div className="author-avatar" style={{ background: t.color }}>
+                    <Icon size={16} />
+                  </div>
+                  <div className="author-info">
+                    <span className="author-name">{t.author}</span>
+                    <span className="author-role">{t.role}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>

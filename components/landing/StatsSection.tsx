@@ -24,6 +24,12 @@ function useCountUp(target: number, duration: number = 2000) {
   useEffect(() => {
     if (!hasStarted) return;
 
+    // Reduced motion: render the final value, no animation.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setCount(target);
+      return;
+    }
+
     const end = target;
     const totalFrames = (duration / 1000) * 60;
     let frame = 0;
@@ -65,11 +71,12 @@ function StatCard({
 }
 
 export default function StatsSection() {
+  // Real product facts — replace with measured pilot numbers when available.
   const stats = [
-    { target: 12000, label: "Scripts Graded", suffix: "+" },
-    { target: 94, label: "Average Accuracy", suffix: "%" },
-    { target: 85, label: "Time Saved", suffix: "%" },
-    { target: 200, label: "Active Lecturers", suffix: "+" },
+    { target: 3, label: "Pipeline stages — OCR, segment, score", suffix: "" },
+    { target: 1536, label: "Dimensions per answer embedding", suffix: "" },
+    { target: 100, label: "AI scores you can override", suffix: "%" },
+    { target: 20, label: "Scripts per batch upload", suffix: "" },
   ];
 
   return (

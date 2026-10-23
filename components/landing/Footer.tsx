@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-// import { Github, Linkedin, Twitter } from "lucide-react";
+import { Code2 } from "lucide-react";
 
 export default function Footer() {
   return (
@@ -33,27 +33,38 @@ export default function Footer() {
               <a href="#faq">FAQ</a>
             </div>
             <div className="footer-col">
-              <h5>Company</h5>
-              <a href="#">About</a>
-              <a href="#">Research Paper</a>
-              <a href="#">Contact</a>
+              <h5>Get Started</h5>
+              <Link href="/auth/signup">Create account</Link>
+              <Link href="/auth/login">Log in</Link>
             </div>
             <div className="footer-col">
-              <h5>Legal</h5>
-              <a href="#">Privacy Policy</a>
-              <a href="#">Terms of Service</a>
+              <h5>Company</h5>
+              <Link href="/about">About</Link>
+              <Link href="/contact">Contact</Link>
+              <Link href="/privacy">Privacy Policy</Link>
+            </div>
+            <div className="footer-col">
+              <h5>Developers</h5>
+              <a href="/openapi.json" rel="nofollow">API Spec (OpenAPI)</a>
+              <a href="/llms.txt" rel="nofollow">llms.txt</a>
+              <a href="/.well-known/mcp" rel="nofollow">MCP Manifest</a>
+              <a
+                href="https://github.com/mayormankind/Theograder"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Code2 size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />
+                Source code
+              </a>
             </div>
           </div>
         </div>
         <div className="footer-bottom">
           <span>
-            © {new Date().getFullYear()} TheoGrader. All rights reserved.
+            © {new Date().getFullYear()} TheoGrader. Final-year research
+            project.
           </span>
-          <div className="footer-social">
-            {/* <a href="#"><Twitter size={16} /></a>
-            <a href="#"><Linkedin size={16} /></a>
-            <a href="#"><Github size={16} /></a> */}
-          </div>
+          <div className="footer-social"></div>
         </div>
       </div>
     </footer>

@@ -1,16 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Moon, Sun } from "lucide-react";
 import { useUser } from "@/hooks/useUser";
+import { useTheme } from "@/components/providers/ThemeProvider";
 
 export default function Navbar() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>("");
   const { user, loading } = useUser();
+  const { theme, mounted, toggleTheme } = useTheme();
 
   useEffect(() => {
     const sectionIds = ["features", "how-it-works", "preview", "faq"];
@@ -18,7 +20,7 @@ export default function Navbar() {
       setIsScrolled(window.scrollY > 50);
       if (window.scrollY < 100) setActiveSection("");
     };
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -37,19 +39,30 @@ export default function Navbar() {
     };
   }, []);
 
-  const toggleMobileMenu = () => {
-    setIsMobileMenuOpen(!isMobileMenuOpen);
-    if (!isMobileMenuOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-  };
-
-  const closeMobileMenu = () => {
+  const closeMobileMenu = useCallback(() => {
     setIsMobileMenuOpen(false);
     document.body.style.overflow = "";
+  }, []);
+
+  const toggleMobileMenu = () => {
+    setIsMobileMenuOpen((open) => {
+      document.body.style.overflow = open ? "" : "hidden";
+      return !open;
+    });
   };
+
+  // Close the mobile menu on Escape and restore scroll if it unmounts open.
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeMobileMenu();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = "";
+    };
+  }, [isMobileMenuOpen, closeMobileMenu]);
 
   return (
     <>
@@ -81,6 +94,14 @@ export default function Navbar() {
             </a>
           </div>
           <div className="nav-actions">
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {mounted && theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             {!loading && user ? (
               <Link href="/dashboard" className="btn-primary-sm">
                 Dashboard <ArrowRight size={14} />
@@ -100,6 +121,8 @@ export default function Navbar() {
             className={`mobile-toggle ${isMobileMenuOpen ? "active" : ""}`}
             onClick={toggleMobileMenu}
             aria-label="Toggle menu"
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="mobileMenu"
           >
             <span></span>
             <span></span>
@@ -111,6 +134,7 @@ export default function Navbar() {
       <div
         className={`mobile-menu ${isMobileMenuOpen ? "active" : ""}`}
         id="mobileMenu"
+        aria-hidden={!isMobileMenuOpen}
       >
         <div className="mobile-menu-inner">
           <a href="#features" className="mobile-link" onClick={closeMobileMenu}>
@@ -130,6 +154,15 @@ export default function Navbar() {
             FAQ
           </a>
           <div className="mobile-actions">
+            <button
+              type="button"
+              className="theme-toggle-btn theme-toggle-btn-mobile"
+              onClick={toggleTheme}
+              aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {mounted && theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+              <span>{mounted && theme === "dark" ? "Light mode" : "Dark mode"}</span>
+            </button>
             {!loading && user ? (
               <Link
                 href="/dashboard"

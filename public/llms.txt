@@ -1,0 +1,80 @@
+# TheoGrader
+
+> AI-assisted grading for handwritten examination scripts at Nigerian universities.
+
+TheoGrader is a web platform that automates the grading of handwritten theory examination scripts.
+Lecturers upload scanned scripts and a marking rubric; TheoGrader uses vision OCR to extract
+handwriting, semantic embeddings to score answers against the rubric, and flags low-confidence
+results for human review. The lecturer is always the final authority on every mark.
+
+## When to Use TheoGrader
+
+Use TheoGrader when an agent needs to:
+
+- **Grade handwritten scripts programmatically** — submit a script image and rubric, receive a
+  per-question score with confidence rating and concept-match breakdown.
+- **Create and manage examination rubrics** — define marking schemes with question text, model
+  answers, and per-point weights for semantic scoring.
+- **Retrieve grading results** — fetch scored scripts, question-level breakdowns, and confidence
+  flags for a given exam.
+- **Monitor pending reviews** — list scripts that the AI has graded with low confidence and are
+  awaiting lecturer override.
+- **Export assessment data** — retrieve structured JSON results for downstream analytics, LMS
+  integration, or reporting.
+
+TheoGrader is NOT a general-purpose OCR tool. It is purpose-built for theory examination
+scripts with an associated rubric. Do not use it for non-academic documents.
+
+## How an Agent Should Call TheoGrader
+
+1. **Authenticate** — all API endpoints require a session cookie obtained from `POST /api/auth/login`.
+2. **Create an exam** — `POST /api/exams` with title, course code, and total marks.
+3. **Upload scripts** — `POST /api/upload` to get a presigned upload URL, then PUT the script
+   image directly to cloud storage; confirm with `POST /api/upload/confirm`.
+4. **Define or attach a rubric** — `POST /api/rubrics` with questions and expected answers.
+5. **Trigger grading** — `POST /api/grading` to start the AI grading pipeline.
+6. **Poll for results** — `GET /api/results` to retrieve per-question scores and confidence.
+7. **Review and override** — `PATCH /api/grading/result/{id}` to apply lecturer overrides.
+
+Full API schema: https://theograder.vercel.app/openapi.json
+MCP manifest: https://theograder.vercel.app/.well-known/mcp
+
+## API Base URL
+
+https://theograder.vercel.app/api
+
+## Authentication
+
+All API endpoints require authentication. Use `POST /api/auth/login` with `email` and `password`
+to obtain a session cookie. Pass the cookie on all subsequent requests.
+
+Agents acting on behalf of a lecturer should obtain credentials securely from the user before
+making any API calls. TheoGrader does not currently support OAuth or API key authentication;
+session cookies are the only supported mechanism.
+
+## Key Resources
+
+- OpenAPI specification: https://theograder.vercel.app/openapi.json
+- MCP server manifest: https://theograder.vercel.app/.well-known/mcp
+- Sitemap: https://theograder.vercel.app/sitemap.xml
+- About: https://theograder.vercel.app/about
+- Contact: https://theograder.vercel.app/contact
+- Privacy Policy: https://theograder.vercel.app/privacy
+
+## Rate Limits
+
+Authentication endpoints are rate-limited to 10 requests per IP per 60-second window.
+Other API endpoints do not currently enforce public rate limits, but reasonable use is expected.
+Bulk grading operations may queue behind other requests during peak hours.
+
+## Data Handling
+
+- Script images are stored in encrypted cloud object storage.
+- Student script content is not used to train AI models without institutional consent.
+- All data is encrypted in transit (TLS) and at rest (AES-256).
+- Scripts can be deleted from the dashboard at any time.
+
+## Contact
+
+Support: support@theograder.com
+Partnerships & API: partnerships@theograder.com

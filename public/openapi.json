@@ -1,0 +1,843 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TheoGrader API",
+    "version": "1.0.0",
+    "description": "REST API for TheoGrader — AI-assisted grading for handwritten examination scripts at Nigerian universities. All endpoints require session-cookie authentication obtained from POST /api/auth/login.",
+    "contact": {
+      "name": "TheoGrader Support",
+      "email": "support@theograder.com",
+      "url": "https://theograder.vercel.app/contact"
+    },
+    "license": {
+      "name": "Proprietary",
+      "url": "https://theograder.vercel.app/privacy"
+    },
+    "x-logo": {
+      "url": "https://theograder.vercel.app/logofull.png",
+      "altText": "TheoGrader"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://theograder.vercel.app/api",
+      "description": "Production"
+    }
+  ],
+  "security": [
+    {
+      "cookieAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session",
+        "description": "Session cookie obtained from POST /api/auth/login. Pass the Set-Cookie value on all subsequent requests."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "message": { "type": "string" }
+        },
+        "required": ["error"]
+      },
+      "Pagination": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer", "minimum": 1 },
+          "limit": { "type": "integer", "minimum": 1 },
+          "total": { "type": "integer", "minimum": 0 },
+          "pages": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["page", "limit", "total", "pages"]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "name": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "institution": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id", "email"]
+      },
+      "Exam": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "description": { "type": "string", "nullable": true },
+          "courseCode": { "type": "string", "nullable": true },
+          "courseName": { "type": "string", "nullable": true },
+          "totalMarks": { "type": "number" },
+          "duration": { "type": "number", "nullable": true, "description": "Duration in minutes" },
+          "examDate": { "type": "string", "format": "date-time", "nullable": true },
+          "examInstructions": { "type": "string", "nullable": true },
+          "selectionStrategy": {
+            "type": "string",
+            "enum": ["BEST_SCORE", "FIRST_N"],
+            "default": "BEST_SCORE"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["DRAFT", "ACTIVE", "GRADING", "COMPLETED"],
+            "default": "DRAFT"
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "_count": {
+            "type": "object",
+            "properties": {
+              "scripts": { "type": "integer" },
+              "graded": { "type": "integer" }
+            }
+          }
+        },
+        "required": ["id", "title", "totalMarks", "status"]
+      },
+      "CreateExamRequest": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "description": "Exam title" },
+          "description": { "type": "string" },
+          "courseCode": { "type": "string" },
+          "courseName": { "type": "string" },
+          "totalMarks": { "type": "number", "minimum": 1 },
+          "duration": { "type": "number", "description": "Duration in minutes" },
+          "examDate": { "type": "string", "format": "date-time" },
+          "examInstructions": {
+            "type": "string",
+            "description": "Free-text grading instructions, e.g. 'Answer 3 out of 5 questions'"
+          },
+          "selectionStrategy": {
+            "type": "string",
+            "enum": ["BEST_SCORE", "FIRST_N"],
+            "default": "BEST_SCORE"
+          }
+        },
+        "required": ["title", "totalMarks"]
+      },
+      "RubricPoint": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "point": { "type": "string", "description": "Expected answer concept or key point" },
+          "weight": { "type": "number", "minimum": 0, "default": 1.0 },
+          "maxScore": { "type": "number", "minimum": 0 }
+        },
+        "required": ["point", "maxScore"]
+      },
+      "RubricQuestion": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "questionId": { "type": "string", "description": "Short identifier, e.g. Q1" },
+          "question": { "type": "string", "description": "Full question text" },
+          "maxScore": { "type": "number", "minimum": 1 },
+          "points": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/RubricPoint" }
+          }
+        },
+        "required": ["question", "maxScore"]
+      },
+      "Rubric": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "description": { "type": "string", "nullable": true },
+          "totalMarks": { "type": "number" },
+          "isTemplate": { "type": "boolean", "default": false },
+          "examId": { "type": "string", "format": "uuid", "nullable": true },
+          "questions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/RubricQuestion" }
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id", "title", "totalMarks", "questions"]
+      },
+      "CreateRubricRequest": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "examId": { "type": "string", "format": "uuid" },
+          "isTemplate": { "type": "boolean", "default": false },
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/RubricQuestion" }
+          }
+        },
+        "required": ["title", "questions"]
+      },
+      "Script": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "examId": { "type": "string", "format": "uuid" },
+          "studentId": { "type": "string", "nullable": true },
+          "studentName": { "type": "string", "nullable": true },
+          "fileUrl": { "type": "string", "format": "uri" },
+          "status": {
+            "type": "string",
+            "enum": ["UPLOADED", "PROCESSING", "GRADED", "FAILED"]
+          },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id", "examId", "status"]
+      },
+      "ResultQuestion": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "questionId": { "type": "string" },
+          "extractedText": { "type": "string", "description": "OCR-extracted student answer" },
+          "score": { "type": "number" },
+          "maxScore": { "type": "number" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "status": {
+            "type": "string",
+            "enum": ["PENDING_REVIEW", "APPROVED", "OVERRIDDEN"]
+          },
+          "concepts": {
+            "type": "array",
+            "description": "Rubric concept matches",
+            "items": {
+              "type": "object",
+              "properties": {
+                "point": { "type": "string" },
+                "matched": { "type": "boolean" },
+                "similarity": { "type": "number" }
+              }
+            }
+          }
+        }
+      },
+      "Result": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "scriptId": { "type": "string", "format": "uuid" },
+          "examId": { "type": "string", "format": "uuid" },
+          "totalScore": { "type": "number" },
+          "maxScore": { "type": "number" },
+          "percentage": { "type": "number" },
+          "status": {
+            "type": "string",
+            "enum": ["PENDING_REVIEW", "APPROVED", "OVERRIDDEN"]
+          },
+          "gradedAt": { "type": "string", "format": "date-time" },
+          "questions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ResultQuestion" }
+          }
+        }
+      },
+      "DashboardStats": {
+        "type": "object",
+        "properties": {
+          "totalExams": { "type": "integer" },
+          "totalScripts": { "type": "integer" },
+          "gradedScripts": { "type": "integer" },
+          "pendingReview": { "type": "integer" },
+          "averageScore": { "type": "number", "nullable": true }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/auth/signup": {
+      "post": {
+        "operationId": "auth_signup",
+        "summary": "Register a new lecturer account",
+        "description": "Creates a new TheoGrader account for a lecturer. A verification email is sent.",
+        "security": [],
+        "tags": ["Authentication"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string", "minLength": 8 }
+                },
+                "required": ["name", "email", "password"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account created successfully",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/User" }
+              }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "409": { "description": "Email already registered" }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "operationId": "auth_login",
+        "summary": "Log in and obtain a session cookie",
+        "description": "Authenticates a lecturer and sets a session cookie for subsequent requests.",
+        "security": [],
+        "tags": ["Authentication"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string" }
+                },
+                "required": ["email", "password"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login successful. Session cookie set.",
+            "headers": {
+              "Set-Cookie": {
+                "schema": { "type": "string" },
+                "description": "Session cookie. Include in subsequent requests."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/User" }
+              }
+            }
+          },
+          "401": { "description": "Invalid credentials" },
+          "429": { "description": "Rate limit exceeded. Retry after 60 seconds." }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "auth_logout",
+        "summary": "Log out and clear session",
+        "tags": ["Authentication"],
+        "responses": {
+          "200": { "description": "Logged out" }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "operationId": "auth_me",
+        "summary": "Get current authenticated user",
+        "tags": ["Authentication"],
+        "responses": {
+          "200": {
+            "description": "Current user profile",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/User" }
+              }
+            }
+          },
+          "401": { "description": "Not authenticated" }
+        }
+      }
+    },
+    "/exams": {
+      "get": {
+        "operationId": "exams_list",
+        "summary": "List exams for the authenticated lecturer",
+        "description": "Returns a paginated list of exams created by the authenticated user. Supports filtering by status and keyword search.",
+        "tags": ["Exams"],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["ALL", "DRAFT", "ACTIVE", "GRADING", "COMPLETED"]
+            }
+          },
+          { "name": "search", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of exams",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "exams": { "type": "array", "items": { "$ref": "#/components/schemas/Exam" } },
+                    "pagination": { "$ref": "#/components/schemas/Pagination" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      },
+      "post": {
+        "operationId": "exams_create",
+        "summary": "Create a new exam",
+        "tags": ["Exams"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateExamRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Exam created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Exam" }
+              }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/exams/{id}": {
+      "get": {
+        "operationId": "exams_get",
+        "summary": "Get a single exam by ID",
+        "tags": ["Exams"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exam details",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Exam" } }
+            }
+          },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Exam not found" }
+        }
+      },
+      "patch": {
+        "operationId": "exams_update",
+        "summary": "Update an exam",
+        "tags": ["Exams"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateExamRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Exam updated" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Exam not found" }
+        }
+      },
+      "delete": {
+        "operationId": "exams_delete",
+        "summary": "Delete an exam",
+        "tags": ["Exams"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Exam deleted" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Exam not found" }
+        }
+      }
+    },
+    "/rubrics": {
+      "get": {
+        "operationId": "rubrics_list",
+        "summary": "List rubrics",
+        "description": "Returns rubrics created by the authenticated user. Optionally include shared templates.",
+        "tags": ["Rubrics"],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
+          {
+            "name": "templates",
+            "in": "query",
+            "schema": { "type": "boolean" },
+            "description": "Set to true to also include shared template rubrics"
+          },
+          { "name": "examId", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of rubrics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rubrics": { "type": "array", "items": { "$ref": "#/components/schemas/Rubric" } },
+                    "pagination": { "$ref": "#/components/schemas/Pagination" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      },
+      "post": {
+        "operationId": "rubrics_create",
+        "summary": "Create a rubric",
+        "tags": ["Rubrics"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateRubricRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Rubric created",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Rubric" } }
+            }
+          },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/rubrics/{id}": {
+      "get": {
+        "operationId": "rubrics_get",
+        "summary": "Get a rubric by ID",
+        "tags": ["Rubrics"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rubric details with questions and points",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Rubric" } }
+            }
+          },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Rubric not found" }
+        }
+      },
+      "patch": {
+        "operationId": "rubrics_update",
+        "summary": "Update a rubric",
+        "tags": ["Rubrics"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateRubricRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Rubric updated" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Rubric not found" }
+        }
+      },
+      "delete": {
+        "operationId": "rubrics_delete",
+        "summary": "Delete a rubric",
+        "tags": ["Rubrics"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Rubric deleted" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Rubric not found" }
+        }
+      }
+    },
+    "/rubrics/extract": {
+      "post": {
+        "operationId": "rubrics_extract",
+        "summary": "Extract rubric from uploaded document",
+        "description": "Uses AI to extract a structured rubric from a PDF or image of a marking scheme.",
+        "tags": ["Rubrics"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": { "type": "string", "format": "binary" }
+                },
+                "required": ["file"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Extracted rubric structure (not saved)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateRubricRequest" }
+              }
+            }
+          },
+          "400": { "description": "No file provided or extraction failed" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/upload": {
+      "post": {
+        "operationId": "scripts_upload",
+        "summary": "Upload examination scripts",
+        "description": "Uploads one or more scanned/photographed examination scripts for an exam. Accepts PDF, PNG, JPG. Returns the created script records.",
+        "tags": ["Scripts"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "examId": { "type": "string", "format": "uuid" },
+                  "file": { "type": "string", "format": "binary", "description": "Single file upload" },
+                  "files": { "type": "array", "items": { "type": "string", "format": "binary" }, "description": "Multiple file upload" }
+                },
+                "required": ["examId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scripts uploaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Script" }
+                }
+              }
+            }
+          },
+          "400": { "description": "No files or invalid examId" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Exam not found" }
+        }
+      }
+    },
+    "/grading": {
+      "get": {
+        "operationId": "grading_list",
+        "summary": "List scripts pending review for an exam",
+        "description": "Returns scripts in the grading queue for a given exam, filtered by status.",
+        "tags": ["Grading"],
+        "parameters": [
+          { "name": "examId", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["ALL", "PENDING", "PENDING_REVIEW", "APPROVED", "OVERRIDDEN"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scripts in grading queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scripts": { "type": "array", "items": { "$ref": "#/components/schemas/Script" } },
+                    "pagination": { "$ref": "#/components/schemas/Pagination" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "examId is required" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/results": {
+      "get": {
+        "operationId": "results_list",
+        "summary": "List grading results",
+        "description": "Returns paginated grading results with optional filters for exam, score range, student, and status. Supports CSV export with ?export=csv.",
+        "tags": ["Results"],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
+          { "name": "examId", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "OVERRIDDEN"] }
+          },
+          { "name": "scoreMin", "in": "query", "schema": { "type": "number" } },
+          { "name": "scoreMax", "in": "query", "schema": { "type": "number" } },
+          { "name": "studentId", "in": "query", "schema": { "type": "string" } },
+          { "name": "scriptId", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          {
+            "name": "export",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["csv"] },
+            "description": "Set to 'csv' to download results as CSV"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": { "type": "array", "items": { "$ref": "#/components/schemas/Result" } },
+                    "pagination": { "$ref": "#/components/schemas/Pagination" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/results/{id}": {
+      "get": {
+        "operationId": "results_get",
+        "summary": "Get a single grading result by ID",
+        "tags": ["Results"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Result detail with question breakdowns",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Result" } }
+            }
+          },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Result not found" }
+        }
+      }
+    },
+    "/dashboard/stats": {
+      "get": {
+        "operationId": "dashboard_stats",
+        "summary": "Get dashboard statistics",
+        "description": "Returns aggregate counts for the authenticated user's exams, scripts, and grading queue.",
+        "tags": ["Dashboard"],
+        "responses": {
+          "200": {
+            "description": "Dashboard statistics",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DashboardStats" } }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/notifications": {
+      "get": {
+        "operationId": "notifications_list",
+        "summary": "List notifications",
+        "tags": ["Notifications"],
+        "responses": {
+          "200": {
+            "description": "List of notifications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "format": "uuid" },
+                      "type": { "type": "string" },
+                      "message": { "type": "string" },
+                      "read": { "type": "boolean" },
+                      "createdAt": { "type": "string", "format": "date-time" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "operationId": "settings_get",
+        "summary": "Get current user settings",
+        "tags": ["Settings"],
+        "responses": {
+          "200": { "description": "User settings" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    }
+  },
+  "tags": [
+    { "name": "Authentication", "description": "Account registration, login, and session management" },
+    { "name": "Exams", "description": "Create and manage examinations" },
+    { "name": "Rubrics", "description": "Define and manage marking schemes (rubrics)" },
+    { "name": "Scripts", "description": "Upload and manage examination scripts" },
+    { "name": "Grading", "description": "AI grading pipeline and review queue" },
+    { "name": "Results", "description": "Retrieve, filter, and export grading results" },
+    { "name": "Dashboard", "description": "Aggregate statistics and overview data" },
+    { "name": "Notifications", "description": "In-app notifications" },
+    { "name": "Settings", "description": "User account settings" }
+  ]
+}

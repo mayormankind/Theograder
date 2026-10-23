@@ -13,11 +13,15 @@ export default function LogosStrip() {
   return (
     <section className="logos-strip">
       <div className="container">
-        <p className="logos-label">Piloted across leading Nigerian institutions</p>
+        <p className="logos-label">Designed for universities across Nigeria</p>
         <div className="logos-track">
           <div className="logos-slide">
-            {institutions.concat(institutions).map((name, i) => (
+            {institutions.map((name, i) => (
               <div key={i} className="logo-item">{name}</div>
+            ))}
+            {/* Duplicate set for the seamless marquee loop */}
+            {institutions.map((name, i) => (
+              <div key={`dup-${i}`} className="logo-item" aria-hidden="true">{name}</div>
             ))}
           </div>
         </div>

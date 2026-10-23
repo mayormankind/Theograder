@@ -98,9 +98,9 @@ export default function Features() {
                 </div>
                 <h3>OCR Script Processing</h3>
                 <p>
-                  Advanced optical character recognition trained on Nigerian
-                  handwriting styles. Handles cursive, print, and mixed scripts
-                  across English examination papers.
+                  Vision-language OCR tuned for the Nigerian answer-booklet
+                  format. Handles cursive, print, and mixed scripts across
+                  handwritten examination papers.
                 </p>
               </div>
             </div>
@@ -162,7 +162,7 @@ export default function Features() {
               <div className="bento-visual semantic-visual">
                 <div className="semantic-demo">
                   <div className="semantic-node node-center">
-                    <span>SBERT</span>
+                    <span>Embeddings</span>
                   </div>
                   <div className="semantic-node node-1">
                     <span>Student Answer</span>
@@ -210,8 +210,8 @@ export default function Features() {
                 </div>
                 <h3>Semantic Similarity</h3>
                 <p>
-                  Powered by SBERT, we compare meaning — not just keywords.
-                  Students get credit for correct concepts expressed
+                  Powered by text embeddings, we compare meaning — not just
+                  keywords. Students get credit for correct concepts expressed
                   differently.
                 </p>
               </div>

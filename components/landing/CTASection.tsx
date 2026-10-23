@@ -15,8 +15,8 @@ export default function CTASection() {
           <div className="cta-content">
             <h2>Ready to transform how you grade?</h2>
             <p>
-              Join 200+ Nigerian lecturers who are grading smarter, faster, and
-              more consistently with TheoGrader.
+              Upload a script, watch it get scored against your rubric, and keep
+              the final say on every mark.
             </p>
             <div className="cta-actions">
               {!loading && user ? (

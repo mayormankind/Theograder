@@ -9,9 +9,19 @@ export default function HowItWorks() {
   const flowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // Reduced motion: show the completed flow instead of stepping through it.
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
+          if (reduceMotion) {
+            setActiveStep(5);
+            observer.disconnect();
+            return;
+          }
           let step = 0;
           const interval = setInterval(() => {
             if (step < 5) {
@@ -46,9 +56,9 @@ export default function HowItWorks() {
       desc: "Our engine reads each student's handwriting, extracting text answer-by-answer with region detection.",
     },
     {
-      title: "SBERT Analysis",
+      title: "Semantic Analysis",
       icon: Cpu,
-      desc: "Sentence-BERT compares each answer semantically against your model answers and rubric criteria.",
+      desc: "Embedding-based similarity compares each answer semantically against your rubric points and model answers.",
     },
     {
       title: "Intelligent Scoring",
@@ -91,7 +101,7 @@ export default function HowItWorks() {
                 <div className="step-pulse"></div>
               </div>
               <div className="step-content">
-                <h4>{step.title}</h4>
+                <h3>{step.title}</h3>
                 <p>{step.desc}</p>
               </div>
             </div>

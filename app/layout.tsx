@@ -12,12 +12,49 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
 });
 
+const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://theograder.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(appUrl),
   title: {
     template: "%s | TheoGrader",
-    default: "TheoGrader",
+    default: "TheoGrader — AI Exam Grading for Nigerian Universities",
   },
-  description: "Intelligent assessment grading for Nigerian universities.",
+  description:
+    "TheoGrader: AI-assisted grading for handwritten examination scripts. Upload scanned scripts, define your rubric, and get semantic scores with confidence ratings. Built for Nigerian universities.",
+  keywords: [
+    "TheoGrader",
+    "exam grading",
+    "AI grading",
+    "handwritten exam",
+    "Nigerian universities",
+    "rubric scoring",
+    "vision OCR",
+    "assessment automation",
+  ],
+};
+
+/**
+ * Organisation JSON-LD – satisfies audit items 8 & 13.
+ * Placed in the root layout so it appears on every page.
+ */
+const orgJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: "TheoGrader",
+  url: appUrl,
+  logo: `${appUrl}/logofull.png`,
+  description:
+    "TheoGrader provides AI-assisted grading for handwritten theoretical examination scripts, built for Nigerian universities.",
+  contactPoint: {
+    "@type": "ContactPoint",
+    email: "support@theograder.com",
+    contactType: "customer support",
+    availableLanguage: "English",
+  },
+  sameAs: [
+    "https://theograder.vercel.app",
+  ],
 };
 
 export default function RootLayout({
@@ -32,6 +69,10 @@ export default function RootLayout({
       className={cn("font-sans", geist.variable)}
     >
       <body className={`${jetbrainsMono.variable} antialiased`}>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        />
         <ThemeProvider>
           {children}
           <Toaster richColors position="top-right" />

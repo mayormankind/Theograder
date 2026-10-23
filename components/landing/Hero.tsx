@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { Brain, Check, PlayCircle } from "lucide-react";
+import { Check, ClipboardCheck, PlayCircle, ScanText, ShieldCheck } from "lucide-react";
 import { useUser } from "@/hooks/useUser";
 
 export default function Hero() {
@@ -10,6 +10,9 @@ export default function Hero() {
   const { user, loading } = useUser();
 
   useEffect(() => {
+    // Honour users who asked for less motion — parallax simply doesn't run.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
     const handleScroll = () => {
       const scrollY = window.scrollY;
       const floatingCards = rootRef.current?.querySelectorAll<HTMLElement>(".floating-card");
@@ -20,13 +23,13 @@ export default function Hero() {
       }
     };
 
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
   return (
     <section className="hero" ref={rootRef}>
-      <div className="hero-bg-elements">
+      <div className="hero-bg-elements" aria-hidden="true">
         <div className="hero-grid-overlay"></div>
         <div className="hero-gradient-orb orb-1"></div>
         <div className="hero-gradient-orb orb-2"></div>
@@ -44,8 +47,8 @@ export default function Hero() {
           <span className="fc-stat">94% Confidence</span>
         </div>
         <div className="floating-card card-3" id="floatCard3">
-          <div className="fc-icon fc-blue"><Brain size={12} /></div>
-          <span className="fc-label">SBERT Analysis</span>
+          <div className="fc-icon fc-blue"><ScanText size={12} /></div>
+          <span className="fc-label">Semantic Analysis</span>
           <span className="fc-value fc-active">Processing...</span>
         </div>
       </div>
@@ -60,7 +63,7 @@ export default function Hero() {
             scripts with
             <span className="title-highlight">
               <span className="highlight-text">AI precision</span>
-              <svg className="highlight-underline" viewBox="0 0 200 12" fill="none">
+              <svg className="highlight-underline" viewBox="0 0 200 12" fill="none" aria-hidden="true" focusable="false">
                 <path
                   d="M2 8C30 3 60 2 100 4C140 6 170 3 198 7"
                   stroke="url(#underline-grad)"
@@ -83,9 +86,10 @@ export default function Hero() {
             </span>
           </h1>
           <p className="hero-subtitle" data-animate="fade-up" data-delay="200">
-            Upload handwritten theory scripts, and let our SBERT-powered engine
-            analyze, score, and explain every mark — so you review with
-            confidence, not fatigue.
+            Upload handwritten theory scripts and a marking scheme — TheoGrader
+            transcribes, segments, and scores every answer against your rubric,
+            then flags low-confidence results for your review. The AI proposes;
+            you stay the final authority on every mark.
           </p>
           <div className="hero-cta" data-animate="fade-up" data-delay="300">
             {!loading && user ? (
@@ -104,29 +108,20 @@ export default function Hero() {
               See How It Works
             </a>
           </div>
-          <div className="hero-proof" data-animate="fade-up" data-delay="400">
-            <div className="proof-avatars">
-              <div className="proof-avatar" style={{ background: "#1a6b3c", zIndex: 5 }}>
-                OA
-              </div>
-              <div className="proof-avatar" style={{ background: "#2563eb", zIndex: 4 }}>
-                NK
-              </div>
-              <div className="proof-avatar" style={{ background: "#7c3aed", zIndex: 3 }}>
-                FA
-              </div>
-              <div className="proof-avatar" style={{ background: "#dc2626", zIndex: 2 }}>
-                IB
-              </div>
-              <div className="proof-avatar" style={{ background: "#f59e0b", zIndex: 1 }}>
-                +
-              </div>
-            </div>
-            <span className="proof-text"
-              >Trusted by <strong>200+ lecturers</strong> across 15 Nigerian
-              universities</span
-            >
-          </div>
+          <ul className="hero-proof" data-animate="fade-up" data-delay="400" aria-label="Product highlights">
+            <li className="proof-chip">
+              <ScanText size={13} />
+              Vision OCR for handwriting
+            </li>
+            <li className="proof-chip">
+              <ClipboardCheck size={13} />
+              Rubric-aware scoring
+            </li>
+            <li className="proof-chip">
+              <ShieldCheck size={13} />
+              Lecturer-in-the-loop review
+            </li>
+          </ul>
         </div>
       </div>
     </section>

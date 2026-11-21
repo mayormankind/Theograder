@@ -2,15 +2,23 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    # Runs at 00:00 UTC every Monday and Thursday (twice a week to comfortably beat the 7-day pause limit)
-    - cron: '0 0 * * 1,4'
-  workflow_dispatch: # Allows you to manually trigger the ping whenever you want
+    # Run daily; Supabase Free projects pause after low database activity.
+    - cron: '0 0 * * *'
+  workflow_dispatch:
 
 jobs:
   ping-db:
     runs-on: ubuntu-latest
     steps:
-      - name: Send Heartbeat Ping to Supabase API
+      - name: Query a table through Supabase PostgREST
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          curl --fail-with-body -i -X GET "${{ secrets.SUPABASE_URL }}/auth/v1/health" \
-          -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}"
+          test -n "$SUPABASE_URL" || { echo "SUPABASE_URL is not configured" >&2; exit 1; }
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "SUPABASE_SERVICE_ROLE_KEY is not configured" >&2; exit 1; }
+
+          curl --fail-with-body --show-error --silent \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            "$SUPABASE_URL/rest/v1/users?select=id&limit=1"

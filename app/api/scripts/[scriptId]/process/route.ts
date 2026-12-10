@@ -14,55 +14,7 @@ import { ParsedInstruction } from '@/lib/utils/instruction-parser';
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
 import { logActivity } from '@/lib/services/activity-log';
 
-// ---------------------------------------------------------------------------
-// Lenient matric normaliser (mirrors ai-service identity.py)
-// ---------------------------------------------------------------------------
-// Canonical form: LLL/DD/DDDD
-// Handles: spaces inside components, missing slashes, I/1/S/5 confusion,
-//          lowercase, dash-in-serial ("92-93" -> "9279").
-// Falls back to raw OCR text when normalization is impossible, so the
-// lecturer always has something editable instead of a blank field.
-function normalizeMatric(raw: string): string | undefined {
-  if (!raw) return undefined;
-
-  const upper = raw.toUpperCase();
-
-  // 1. Find the matric area near a label
-  const labelMatch = upper.match(
-    /(?:CANDIDATE['S?]*\s*NUMBER|MATRIC|ID|NO\.?)\s*[:\-]?\s*([^\n]+)/i,
-  );
-  const candidate = labelMatch ? labelMatch[1].trim() : upper.trim();
-
-  // 2. Strip spaces around separators and remove all spaces
-  const cleaned = candidate.replace(/\s*\/\s*/g, "/").replace(/\s+/g, "");
-
-  // 3. Try slash-separated form first
-  const slashParts = cleaned.split("/");
-  let dept: string | undefined;
-  let year: string | undefined;
-  let serial: string | undefined;
-
-  if (slashParts.length >= 3) {
-    dept = slashParts[0].replace(/[^A-Z]/g, "").slice(0, 5);
-    year = (slashParts[1] || "").replace(/\D/g, "").slice(-2);
-    serial = (slashParts.slice(2).join("") || "").replace(/\D/g, "").slice(0, 5);
-  } else {
-    // 4. Concatenated form: try to split by pattern LLL + DD + DDDD
-    const m = cleaned.match(/^([A-Z]{2,5})(\d{2})(\d{3,5})$/);
-    if (m) {
-      dept = m[1];
-      year = m[2];
-      serial = m[3];
-    }
-  }
-
-  if (dept && year && serial) {
-    return `${dept}/${year}/${serial}`;
-  }
-
-  // 5. Fallback: return the raw candidate text so the lecturer can edit it
-  return candidate.trim() || undefined;
-}
+import { normalizeMatric, isValidMatric } from "@/lib/utils/matric";
 
 // POST /api/scripts/[scriptId]/process - Process a single script (OCR, segment, grade)
 export async function POST(
@@ -186,15 +138,23 @@ export async function POST(
     }
 
     // Fallback Identity Extraction from the OCR'd text.
-    // Use the lenient parser to handle spaces, missing slashes, and
-    // common OCR confusions (I/1, S/5, O/0).
+    // Uses the canonical normaliser (lib/utils/matric.ts, twin of the AI
+    // service's app/utils/matric.py) to handle spaces, missing slashes, and
+    // common OCR confusions (I/1, S/5, O/0). Unlike the old local parser it
+    // returns undefined when no clean matric is present, instead of raw text.
     const fallbackMatric = normalizeMatric(extractedText);
 
-    // Check if we already have a valid student ID from the upload phase
-    const hasValidIdentity =
-      script.studentId &&
-      script.studentId !== "Not extracted" &&
-      script.studentId !== "Unknown";
+    // The stored matric is trusted only when it is a real value in canonical
+    // DEPT/YY/NNNN form. A missing/placeholder value, or one that merely
+    // looks like a matric (raw concatenated string with no slashes, bad
+    // format), is plausibly wrong and gets the fallback retry too.
+    const storedMatric = script.studentId;
+    const storedIsPlaceholder =
+      !storedMatric ||
+      storedMatric === "Not extracted" ||
+      storedMatric === "Unknown";
+    const storedIsCanonical = !!storedMatric && isValidMatric(storedMatric);
+    const hasValidIdentity = !storedIsPlaceholder && storedIsCanonical;
 
     const dataToUpdate: Prisma.ScriptUpdateInput = {
       extractedText: extractedText,
@@ -203,7 +163,78 @@ export async function POST(
     };
 
     if (!hasValidIdentity) {
-      if (fallbackMatric) dataToUpdate.studentId = fallbackMatric;
+      if (storedIsPlaceholder) {
+        if (fallbackMatric) dataToUpdate.studentId = fallbackMatric;
+      } else {
+        // Stored matric is present but plausibly wrong. Never overwrite a
+        // lecturer-confirmed value: if the script has an ActivityLog UPDATE
+        // for studentId (i.e. a lecturer corrected it by hand via PATCH),
+        // leave it alone and flag the script for review instead.
+        const priorEdits = await prisma.activityLog.findMany({
+          where: {
+            action: "UPDATE",
+            resource: "SCRIPT",
+            resourceId: scriptId,
+          },
+          select: { metadata: true },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        });
+        const lecturerConfirmed = priorEdits.some(
+          (log) =>
+            (log.metadata as Record<string, unknown> | null)?.field ===
+            "studentId",
+        );
+
+        if (lecturerConfirmed) {
+          await prisma.activityLog
+            .create({
+              data: {
+                userId: session.userId,
+                action: "IDENTITY_REVIEW_NEEDED",
+                resource: "SCRIPT",
+                resourceId: scriptId,
+                metadata: {
+                  field: "studentId",
+                  reviewNeeded: true,
+                  reason:
+                    "Stored matric fails the canonical DEPT/YY/NNNN check but was manually corrected by a lecturer, so it was left unchanged.",
+                  storedValue: storedMatric,
+                  fallbackValue: fallbackMatric ?? null,
+                },
+              },
+            })
+            .catch((err) =>
+              console.error("Failed to log matric review flag:", err),
+            );
+        } else if (fallbackMatric && fallbackMatric !== storedMatric) {
+          dataToUpdate.studentId = fallbackMatric;
+        } else {
+          // No better value could be extracted; leave the stored value and
+          // flag the script for review rather than silently keeping a
+          // plausibly wrong matric.
+          await prisma.activityLog
+            .create({
+              data: {
+                userId: session.userId,
+                action: "IDENTITY_REVIEW_NEEDED",
+                resource: "SCRIPT",
+                resourceId: scriptId,
+                metadata: {
+                  field: "studentId",
+                  reviewNeeded: true,
+                  reason:
+                    "Stored matric fails the canonical DEPT/YY/NNNN check and no clean matric could be re-extracted from the OCR text.",
+                  storedValue: storedMatric,
+                  fallbackValue: fallbackMatric ?? null,
+                },
+              },
+            })
+            .catch((err) =>
+              console.error("Failed to log matric review flag:", err),
+            );
+        }
+      }
     }
 
     // Save extracted text and potentially fallback identity
@@ -434,6 +465,16 @@ export async function POST(
                 countedInTotal: isCounted,
                 excludedReason: excludedReason,
                 rubricQuestionId: rubricQuestion.id,
+                // Attempted signal from the AI service: distinguishes
+                // "did not attempt" from "attempted but the answer could
+                // not be located". Falls back to segment presence when the
+                // service predates the new fields.
+                attempted:
+                  (question.attempted as boolean | undefined) ??
+                  !!answerFromSegments,
+                answerFound:
+                  (question.answer_found as boolean | undefined) ??
+                  !!answerFromSegments,
               },
             });
           }
@@ -476,6 +517,10 @@ export async function POST(
               countedInTotal: isCounted,
               excludedReason: excludedReason,
               rubricQuestionId: rq.id,
+              // No grading response for this question: it counts as
+              // attempted only if a segment was actually found for it.
+              attempted: !!answerFromSegments,
+              answerFound: !!answerFromSegments,
             },
           });
         }
@@ -506,7 +551,7 @@ export async function POST(
           type: "SCRIPT_FLAGGED",
           title: "Script Flagged for Manual Review",
           message: `Student matric number "${script.studentId || "Unknown"}" graded with ${avgConfidencePct}% confidence (threshold: ${threshold}%).`,
-          link: `/dashboard/grading?scriptId=${script.id}&examId=${script.examId}`,
+          link: `/dashboard/results?scriptId=${script.id}`,
           metadata: {
             scriptId: script.id,
             studentId: script.studentId,

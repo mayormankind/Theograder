@@ -70,6 +70,8 @@ export interface GradingResult {
   questionId: string;
   questionNumber: string;
   partLabel: string;
+  /** Raw AI label for the question (e.g. "Q1", "2(a)"); used to match overrides server-side. */
+  label?: string;
   studentAnswer: string;
   expectedAnswer: string;
   score: number;
@@ -79,6 +81,12 @@ export interface GradingResult {
   matchedConcepts: string[];
   partialConcepts: string[];
   missingConcepts: string[];
+  /** Per-concept similarity (0-1), aligned to rubric points by index; falls back to the average similarity when a concept has no rubric point. */
+  conceptSimilarities?: {
+    concept: string;
+    similarity: number;
+    status: 'matched' | 'partial' | 'missing';
+  }[];
   overrideScore?: number;
   answer?: string;
   questionText?: string;

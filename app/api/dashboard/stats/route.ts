@@ -52,10 +52,12 @@ export async function GET(request: NextRequest) {
         },
       }),
 
-      // Recent activity (last 5 activities)
+      // Recent activity (last 5 non-login activities, so sign-ins don't
+      // crowd out grading/upload/review events)
       prisma.activityLog.findMany({
         where: {
           userId: session.userId,
+          action: { not: 'USER_LOGIN' },
         },
         orderBy: {
           createdAt: 'desc',
@@ -70,7 +72,8 @@ export async function GET(request: NextRequest) {
         },
       }),
 
-      // Grading trends (last 30 days, grouped by calendar day)
+      // Grading trends (queried over the last 30 days, but the chart below
+      // only displays the last 7 days, so it is labelled "past 7 days")
       prisma.$queryRaw<Array<{ date: Date; count: number; avg_confidence: number | null }>>(Prisma.sql`
         SELECT
           DATE("gradedAt")   AS date,
@@ -94,13 +97,18 @@ export async function GET(request: NextRequest) {
         },
       }),
 
-      // Score distribution — joins exams so we avoid a second round-trip
-      prisma.$queryRaw<Array<{ examId: string; examTitle: string; totalMarks: number; avgScore: number | null }>>(Prisma.sql`
+      // Score distribution — joins exams so we avoid a second round-trip.
+      // Denominator is the per-script selection max stored on each result
+      // (e.g. 60 for answer-any-3-of-5 at 20 marks each), averaged per exam;
+      // exam.totalMarks (e.g. 100) is only the fallback when no result
+      // carries a maxScore.
+      prisma.$queryRaw<Array<{ examId: string; examTitle: string; totalMarks: number; avgScore: number | null; avgMaxScore: number | null }>>(Prisma.sql`
         SELECT
           r."examId",
           e.title          AS "examTitle",
           e."totalMarks",
-          AVG(r."totalScore") AS "avgScore"
+          AVG(r."totalScore") AS "avgScore",
+          AVG(r."maxScore")   AS "avgMaxScore"
         FROM results r
         JOIN exams e ON e.id = r."examId"
         WHERE r."gradedById" = ${session.userId}
@@ -134,8 +142,12 @@ export async function GET(request: NextRequest) {
     };
     
     scoreDistribution.forEach(stat => {
-      if (stat.totalMarks > 0) {
-        const percentage = ((stat.avgScore || 0) / stat.totalMarks) * 100;
+      // Selection max where available, exam totalMarks only as fallback.
+      const denominator = stat.avgMaxScore && stat.avgMaxScore > 0
+        ? stat.avgMaxScore
+        : stat.totalMarks;
+      if (denominator > 0) {
+        const percentage = ((stat.avgScore || 0) / denominator) * 100;
         if (percentage <= 40) bucketCounts['0–40']++;
         else if (percentage <= 50) bucketCounts['41–50']++;
         else if (percentage <= 60) bucketCounts['51–60']++;

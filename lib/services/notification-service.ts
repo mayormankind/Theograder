@@ -9,6 +9,34 @@ export interface CreateNotificationParams {
   message: string;
   link?: string;
   metadata?: Record<string, unknown>;
+  /**
+   * Dedupe key: when set (or present as metadata.scriptId), a notification
+   * of the same type for the same script updates the existing row instead of
+   * inserting a duplicate (e.g. re-grading must not re-fire SCRIPT_FLAGGED).
+   */
+  scriptId?: string;
+}
+
+function metadataScriptId(metadata: unknown): string | undefined {
+  if (!metadata || typeof metadata !== 'object') return undefined;
+  const scriptId = (metadata as Record<string, unknown>).scriptId;
+  return typeof scriptId === 'string' && scriptId.length > 0 ? scriptId : undefined;
+}
+
+function parseStoredMetadata(raw: unknown): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw as Record<string, unknown>;
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 class NotificationService {
@@ -33,19 +61,59 @@ class NotificationService {
         return { inAppSaved, emailSent };
       }
 
+      // Dedupe key: prefer the explicit scriptId, fall back to metadata.scriptId
+      // (existing callers such as the script grading flow pass it in metadata).
+      const dedupeScriptId = params.scriptId ?? metadataScriptId(metadata);
+      const storedMetadata = {
+        ...(metadata ?? {}),
+        ...(dedupeScriptId ? { scriptId: dedupeScriptId } : {}),
+      };
+
       // 2. If system (In-App) notifications are enabled, create database log
       if (user.systemNotif) {
-        await prisma.notification.create({
-          data: {
-            userId,
-            type,
-            title,
-            message,
-            link,
-            metadata: metadata ? JSON.stringify(metadata) : undefined
+        if (dedupeScriptId) {
+          // Upsert by (scriptId, type): re-grading the same script refreshes
+          // the existing notification instead of inserting a duplicate row.
+          const existing = await prisma.notification.findMany({
+            where: { userId, type },
+            orderBy: { createdAt: 'desc' },
+            take: 20,
+            select: { id: true, metadata: true },
+          });
+          const duplicate = existing.find(
+            (n) => metadataScriptId(parseStoredMetadata(n.metadata)) === dedupeScriptId
+          );
+
+          if (duplicate) {
+            await prisma.notification.update({
+              where: { id: duplicate.id },
+              data: {
+                title,
+                message,
+                link,
+                metadata: JSON.stringify(storedMetadata),
+                read: false,
+              },
+            });
+            inAppSaved = true;
           }
-        });
-        inAppSaved = true;
+        }
+
+        if (!inAppSaved) {
+          await prisma.notification.create({
+            data: {
+              userId,
+              type,
+              title,
+              message,
+              link,
+              metadata: Object.keys(storedMetadata).length > 0
+                ? JSON.stringify(storedMetadata)
+                : undefined,
+            },
+          });
+          inAppSaved = true;
+        }
       }
 
       // 3. If email notifications are enabled, dispatch relevant email templates
@@ -75,13 +143,15 @@ class NotificationService {
       switch (type) {
         case NotificationType.GRADING_COMPLETE:
           if (metadata?.examId) {
+            const flagged = (metadata.flagged as { studentId: string; reason: string; scriptId?: string }[]) ?? [];
             return await emailService.sendGradingCompleteEmail(email, name, {
               examTitle: String(metadata.examTitle ?? 'Exam'),
               examId: String(metadata.examId),
               total: Number(metadata.total ?? 0),
               successful: Number(metadata.successful ?? 0),
               failed: Number(metadata.failed ?? 0),
-              flagged: (metadata.flagged as { studentId: string; reason: string }[]) ?? []
+              flagged,
+              firstScriptId: flagged[0]?.scriptId,
             });
           }
           break;

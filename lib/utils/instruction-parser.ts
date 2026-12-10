@@ -11,18 +11,25 @@ export interface ParsedInstruction {
   compulsory: string[]       // e.g. ["Q1", "1"] if compulsory
   selectionStrategy: SelectionStrategy
   raw: string                // original instruction text
+  fellBack: boolean          // true when the parser could not derive a rule and defaulted to ANSWER_ALL
+  warning?: string           // human-readable reason for the fallback, when fellBack is true
 }
 
 export function parseExamInstruction(
   instruction: string
 ): ParsedInstruction {
   if (!instruction || !instruction.trim()) {
+    const warning =
+      'No exam instruction provided; defaulting to answer-all (all questions count).';
+    console.warn('[instruction-parser] ' + warning);
     return {
       type: 'ANSWER_ALL',
       choiceCount: 999,
       compulsory: [],
       selectionStrategy: 'BEST_SCORE',
-      raw: instruction || ''
+      raw: instruction || '',
+      fellBack: true,
+      warning,
     };
   }
 
@@ -68,7 +75,8 @@ export function parseExamInstruction(
       choiceCount: 999,
       compulsory: [],
       selectionStrategy: 'BEST_SCORE',
-      raw: instruction
+      raw: instruction,
+      fellBack: false,
     };
   }
 
@@ -87,7 +95,8 @@ export function parseExamInstruction(
         choiceCount,
         compulsory,
         selectionStrategy: 'BEST_SCORE',
-        raw: instruction
+        raw: instruction,
+        fellBack: false,
       };
     }
   }
@@ -105,7 +114,8 @@ export function parseExamInstruction(
         choiceCount,
         compulsory: [],
         selectionStrategy: 'BEST_SCORE',
-        raw: instruction
+        raw: instruction,
+        fellBack: false,
       };
     }
   }
@@ -123,17 +133,23 @@ export function parseExamInstruction(
         choiceCount,
         compulsory: [],
         selectionStrategy: 'BEST_SCORE',
-        raw: instruction
+        raw: instruction,
+        fellBack: false,
       };
     }
   }
 
   // Default: treat as answer all if parsing fails
+  const warning =
+    `Could not parse exam instruction "${instruction}"; defaulting to answer-all (all questions count).`;
+  console.warn('[instruction-parser] ' + warning);
   return {
     type: 'ANSWER_ALL',
     choiceCount: 999,
     compulsory: [],
     selectionStrategy: 'BEST_SCORE',
-    raw: instruction
+    raw: instruction,
+    fellBack: true,
+    warning,
   };
 }

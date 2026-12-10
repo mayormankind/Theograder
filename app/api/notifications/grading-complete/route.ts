@@ -18,12 +18,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Exam not found' }, { status: 404 });
     }
 
+    // Ownership check: only the exam owner may mint a notification naming it.
+    if (exam.createdById !== session.userId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    // Link to the first flagged script when one exists; the Results page
+    // honours ?scriptId=… and ignores ?examId=…. With nothing flagged there
+    // is no single script to deep-link to, so link to the Results list.
+    const firstScriptId = Array.isArray(flagged) && flagged.length > 0
+      ? flagged[0]?.scriptId
+      : undefined;
+    const link = typeof firstScriptId === 'string' && firstScriptId.length > 0
+      ? `/dashboard/results?scriptId=${firstScriptId}`
+      : '/dashboard/results';
+
     await notificationService.notify({
       userId: session.userId!,
       type: "GRADING_COMPLETE",
       title: 'Batch Grading Complete',
       message: `Batch grading for ${exam.title} finished. Processed: ${total}, Succeeded: ${successful}, Failed: ${failed}. Flagged scripts: ${flagged ? flagged.length : 0}.`,
-      link: `/dashboard/results?examId=${exam.id}`,
+      link,
       metadata: {
         examId: exam.id,
         examTitle: exam.title,

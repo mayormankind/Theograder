@@ -4,6 +4,28 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 // GET /api/results - List results with filtering and pagination
+
+// Split a raw AI question label into its question number (digits) and part
+// label (trailing letter, e.g. "Q1" -> { questionNumber: "1", partLabel: "" },
+// "2(a)" -> { questionNumber: "2", partLabel: "a" }).
+function parseQuestionLabel(label: string): {
+  questionNumber: string;
+  partLabel: string;
+} {
+  const trimmed = (label || "").trim();
+  const match = trimmed.match(/^Q?(\d+)(?:\((\w)\))?$/i);
+  if (match) {
+    return {
+      questionNumber: match[1],
+      partLabel: match[2] ?? "",
+    };
+  }
+  const digits = trimmed.match(/\d+/);
+  return {
+    questionNumber: digits ? digits[0] : trimmed,
+    partLabel: "",
+  };
+}
 export async function GET(request: NextRequest) {
   try {
     const session = await requireAuth(request);
@@ -22,7 +44,7 @@ export async function GET(request: NextRequest) {
 
     const skip = (page - 1) * limit;
 
-    // Special case: Fetch specific result by scriptId for ResultsPage
+    // Special case: Fetch specific result by scriptId for ResultsPageTwo
     if (scriptId) {
       const result = await prisma.result.findFirst({
         where: { scriptId, gradedById: session.userId },
@@ -74,21 +96,57 @@ export async function GET(request: NextRequest) {
               similarities.length
             : 0;
 
+        const { questionNumber, partLabel } = parseQuestionLabel(q.questionId);
+        const rubricPoints =
+          q.rubricQuestion?.points?.map((p) => p.point) ?? [];
+
+        // Align each concept to its rubric point by index and take that
+        // point's stored similarity; fall back to the average similarity
+        // when the concept has no matching rubric point.
+        const similarityFor = (concept: string): number => {
+          const idx = rubricPoints.indexOf(concept);
+          return idx >= 0 && similarities[idx] !== undefined
+            ? similarities[idx]
+            : avgSimilarity;
+        };
+
+        const matchedConcepts = (breakdown.matchedConcepts as string[]) || [];
+        const partialConcepts = (breakdown.partialConcepts as string[]) || [];
+        const missingConcepts = (breakdown.missingConcepts as string[]) || [];
+
         return {
           questionId: q.id,
-          questionNumber: q.questionId,
-          partLabel: q.questionId,
+          questionNumber,
+          partLabel,
+          label: q.questionId,
           studentAnswer: q.answer || "",
           expectedAnswer:
             q.rubricQuestion?.points?.map((p) => p.point).join("; ") ?? "",
-          questionText: q.question || "",
+          questionText: q.rubricQuestion?.question || q.question || "",
           score: q.score,
           maxScore: q.maxScore,
           similarityScore: Math.round(avgSimilarity * 100),
           confidence: Math.round(q.confidence * 100),
-          matchedConcepts: breakdown.matchedConcepts || [],
-          partialConcepts: breakdown.partialConcepts || [],
-          missingConcepts: breakdown.missingConcepts || [],
+          matchedConcepts,
+          partialConcepts,
+          missingConcepts,
+          conceptSimilarities: [
+            ...matchedConcepts.map((concept) => ({
+              concept,
+              similarity: similarityFor(concept),
+              status: "matched" as const,
+            })),
+            ...partialConcepts.map((concept) => ({
+              concept,
+              similarity: similarityFor(concept),
+              status: "partial" as const,
+            })),
+            ...missingConcepts.map((concept) => ({
+              concept,
+              similarity: similarityFor(concept),
+              status: "missing" as const,
+            })),
+          ],
           countedInTotal: q.countedInTotal,
           excludedReason: q.excludedReason || null,
         };
@@ -103,6 +161,8 @@ export async function GET(request: NextRequest) {
         studentId: result.script?.studentId || "Not extracted",
         courseCode: result.exam?.courseCode || "",
         courseName: result.exam?.courseName || result.exam?.title || "",
+        totalScore: result.totalScore,
+        maxScore: result.maxScore,
         results: mappedResults,
         selectionApplied,
       });

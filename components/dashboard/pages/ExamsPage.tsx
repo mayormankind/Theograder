@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Button } from '@/components/ui/button';
-import { PageLoader } from '@/components/ui/page-loader';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -253,7 +253,25 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
   };
 
   if (loading) {
-    return <PageLoader />;
+    return (
+      <div className="flex flex-col gap-6 p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="mt-2 h-4 w-64 max-w-full" />
+          </div>
+          <Skeleton className="h-9 w-28" />
+        </div>
+        <Skeleton className="h-9 w-full" />
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="rounded-lg border border-slate-200 p-4">
+            <Skeleton className="h-5 w-56 max-w-full" />
+            <Skeleton className="mt-2 h-4 w-80 max-w-full" />
+            <Skeleton className="mt-3 h-4 w-40" />
+          </div>
+        ))}
+      </div>
+    );
   }
 
   if (error) {
@@ -394,7 +412,7 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
                   View Scripts
                 </button>
                 <button
-                  onClick={() => onNavigate('rubrics')}
+                  onClick={() => onNavigate('rubrics', { examId: exam.id })}
                   className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                 >
                   <FileEdit size={12} />

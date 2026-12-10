@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   Plus,
   CheckCircle2,
@@ -19,6 +20,7 @@ import type { Page } from '@/types';
 import { rubricsApi, type Rubric } from '@/lib/api/rubrics';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 
 interface Exam {
   id: string;
@@ -31,6 +33,9 @@ interface RubricPageProps {
 }
 
 export default function RubricPage({ onNavigate }: RubricPageProps) {
+  const searchParams = useSearchParams();
+  // Preselect when arriving from an exam's "Edit Rubric" action.
+  const examIdParam = searchParams.get('examId');
   const [rubrics, setRubrics] = useState<Rubric[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +93,14 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       console.error('Error fetching exams:', err);
     }
   };
+
+  // When an examId is in the URL, show only that exam's rubric(s).
+  const displayedRubrics = examIdParam
+    ? rubrics.filter((r) => r.examId === examIdParam)
+    : rubrics;
+  const preselectedExam = examIdParam
+    ? exams.find((e) => e.id === examIdParam)
+    : undefined;
 
   const handleDelete = async (id: string) => {
     setConfirmState({
@@ -196,6 +209,27 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
         </div>
       )}
 
+      {/* Preselected exam banner */}
+      {examIdParam && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-teal-100 bg-teal-50 p-4">
+          <p className="text-xs text-teal-700">
+            Showing rubric{examIdParam && displayedRubrics.length !== 1 ? 's' : ''} for{' '}
+            <span className="font-semibold">
+              {preselectedExam
+                ? `${preselectedExam.title}${preselectedExam.courseCode ? ` (${preselectedExam.courseCode})` : ''}`
+                : 'this exam'}
+            </span>
+            {displayedRubrics.length === 0 && ' — no rubric linked yet.'}
+          </p>
+          <button
+            onClick={() => onNavigate('rubrics')}
+            className="shrink-0 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100/50 transition-colors"
+          >
+            Show all rubrics
+          </button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -221,7 +255,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
               <ClipboardList size={14} className="text-slate-500" />
               <p className="text-sm font-semibold text-slate-800">Your Rubrics</p>
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                {rubrics.length} rubrics
+                {displayedRubrics.length} rubrics
               </span>
             </div>
             <button
@@ -234,10 +268,15 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
           </div>
 
           {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="animate-spin text-slate-400" size={24} />
+            <div className="divide-y divide-slate-50 px-5 py-4">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="py-4">
+                  <Skeleton className="h-4 w-56 max-w-full" />
+                  <Skeleton className="mt-2 h-3 w-80 max-w-full" />
+                </div>
+              ))}
             </div>
-          ) : rubrics.length === 0 ? (
+          ) : displayedRubrics.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 px-5">
               <ClipboardList size={40} className="text-slate-300 mb-3" />
               <p className="text-sm font-medium text-slate-600">No rubrics yet</p>
@@ -245,7 +284,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
             </div>
           ) : (
             <div className="divide-y divide-slate-50">
-              {rubrics.map((rubric) => (
+              {displayedRubrics.map((rubric) => (
                 <div key={rubric.id} className="px-5 py-4 hover:bg-slate-50 transition-colors cursor-pointer">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex-1 min-w-0">

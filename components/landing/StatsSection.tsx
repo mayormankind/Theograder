@@ -71,11 +71,15 @@ function StatCard({
 }
 
 export default function StatsSection() {
-  // Real product facts — replace with measured pilot numbers when available.
+  // Real product facts. The old "100% AI scores you can override" stat was
+  // removed: it read as 100% accuracy. Every score is in fact reviewable
+  // and overrideable, so that is stated in words on the page instead of
+  // as a percentage. The pilot figure below is the measured one: 5 real
+  // scripts graded in the FUTA pilot, 79.75% agreement with the lecturer.
   const stats = [
     { target: 3, label: "Pipeline stages — OCR, segment, score", suffix: "" },
     { target: 1536, label: "Dimensions per answer embedding", suffix: "" },
-    { target: 100, label: "AI scores you can override", suffix: "%" },
+    { target: 5, label: "Real scripts graded in the FUTA pilot", suffix: "" },
     { target: 20, label: "Scripts per batch upload", suffix: "" },
   ];
 

@@ -62,7 +62,7 @@ export default function Hero() {
             Grade examination<br />
             scripts with
             <span className="title-highlight">
-              <span className="highlight-text">AI precision</span>
+              <span className="highlight-text">AI assistance</span>
               <svg className="highlight-underline" viewBox="0 0 200 12" fill="none" aria-hidden="true" focusable="false">
                 <path
                   d="M2 8C30 3 60 2 100 4C140 6 170 3 198 7"

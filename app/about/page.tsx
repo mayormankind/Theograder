@@ -76,8 +76,9 @@ export default function AboutPage() {
           examinations. Lecturers frequently teach large cohorts — sometimes 500 or more students —
           and are expected to mark scripts manually within tight timelines. TheoGrader was designed
           with this specific context in mind: unreliable internet, scanned images of varying
-          quality, diverse handwriting styles, and the need for local language and curriculum
-          alignment.
+          quality, diverse handwriting styles, and the need for curriculum
+          alignment. It currently grades in English only; local-language
+          support is a future goal, not a current feature.
         </p>
       </section>
 
@@ -107,8 +108,8 @@ export default function AboutPage() {
             embedding generation, and rubric-aware scoring logic.
           </li>
           <li>
-            <strong>Storage:</strong> Secure cloud object storage (AWS S3-compatible) for
-            examination scripts, with presigned upload URLs to protect student data.
+            <strong>Storage:</strong> Secure cloud object storage (Supabase Storage) for
+            examination scripts, with signed upload URLs to protect student data.
           </li>
           <li>
             <strong>Database:</strong> PostgreSQL via Prisma ORM for structured exam, rubric, and
@@ -137,6 +138,8 @@ export default function AboutPage() {
           <Link href="/" style={{ color: "#0f766e" }}>TheoGrader</Link>
           {" · "}
           <Link href="/privacy" style={{ color: "#0f766e" }}>Privacy Policy</Link>
+          {" · "}
+          <Link href="/terms" style={{ color: "#0f766e" }}>Terms of Service</Link>
           {" · "}
           <Link href="/contact" style={{ color: "#0f766e" }}>Contact</Link>
         </p>

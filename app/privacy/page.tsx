@@ -165,7 +165,7 @@ export default function PrivacyPage() {
             <strong>Vercel</strong> — Application hosting and serverless infrastructure.
           </li>
           <li>
-            <strong>AWS S3-compatible storage</strong> — Secure storage for examination script
+            <strong>Supabase Storage</strong> — Secure storage for examination script
             images.
           </li>
           <li>
@@ -243,6 +243,10 @@ export default function PrivacyPage() {
           {" · "}
           <Link href="/contact" style={{ color: "#0f766e" }}>
             Contact
+          </Link>
+          {" · "}
+          <Link href="/terms" style={{ color: "#0f766e" }}>
+            Terms of Service
           </Link>
         </p>
       </footer>

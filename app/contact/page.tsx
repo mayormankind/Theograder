@@ -136,8 +136,9 @@ export default function ContactPage() {
         </h2>
         <p style={{ lineHeight: 1.8, color: "#334155" }}>
           TheoGrader provides a documented REST API for programmatic access. AI agents and
-          third-party applications can integrate with TheoGrader using our API. For developer
-          questions, API keys, or integration support:
+          third-party applications can integrate with TheoGrader using our API. TheoGrader
+          does not currently issue API keys; access uses a session cookie from
+          sign-in. For developer questions or integration support:
         </p>
         <ul style={{ lineHeight: 2, color: "#334155", paddingLeft: "1.5rem", marginTop: "0.5rem" }}>
           <li>

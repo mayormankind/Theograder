@@ -263,11 +263,16 @@ class EmailService {
       flagged: { 
         studentId: string, 
         reason: string 
-      }[]
+      }[],
+      // First flagged script, when known: the Results page honours
+      // ?scriptId=… and ignores ?examId=….
+      firstScriptId?: string
     }
   ): Promise<boolean> {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-    const resultsUrl = `${appUrl}/dashboard/results?examId=${summary.examId}`;
+    const resultsUrl = summary.firstScriptId
+      ? `${appUrl}/dashboard/results?scriptId=${summary.firstScriptId}`
+      : `${appUrl}/dashboard/results`;
 
     const flaggedRows = summary.flagged.length > 0
       ? summary.flagged.map(f => `

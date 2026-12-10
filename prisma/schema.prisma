@@ -77,6 +77,7 @@ model Exam {
   examInstructions String?  // raw instruction text e.g. "Answer any 3 questions"
   parsedInstruction Json?    // structured parsed object
   selectionStrategy String   @default("BEST_SCORE")  // "BEST_SCORE" or "FIRST_N"
+  selectionMaxScore Int?     // max score after selection is applied; null when it cannot be derived at creation (choice-based rules need rubric per-question marks)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -236,6 +237,13 @@ model QuestionResult {
   originalScore Float?
   countedInTotal Boolean @default(true)
   excludedReason String?  // e.g. "Not selected - lower score"
+  // Attempted signal (from the AI service grading response): attempted is
+  // true when the student listed the question in the "NUMBERS OF THE
+  // ANSWERS" header or a segment was found for it; answerFound is true
+  // only when a non-empty answer segment was located. Distinguishes
+  // "did not attempt" from "attempted but OCR/segmentation missed it".
+  attempted    Boolean @default(false)
+  answerFound  Boolean @default(false)
 
   // Relations
   resultId    String
@@ -300,7 +308,10 @@ model Notification {
   title       String
   message     String
   read        Boolean          @default(false)
-  link        String?          // URL route to navigate to (e.g. /dashboard/results?examId=...)
+  // Set when a lecturer corrects the script's matric via PATCH
+  // /api/scripts/[scriptId], superseding the flag that was raised for it.
+  resolved    Boolean          @default(false)
+  link        String?          // URL route to navigate to (e.g. /dashboard/results?scriptId=...)
   metadata    Json?            // Extra parameters (e.g. { examId: "...", successCount: 12 })
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt

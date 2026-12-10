@@ -117,18 +117,45 @@ export async function POST(request: NextRequest) {
     const { examInstructions, selectionStrategy, ...rest } = validatedData;
 
     // Parse instruction if provided
-    const parsedInstruction = examInstructions 
+    const parsedInstruction = examInstructions
       ? parseExamInstruction(examInstructions)
       : null;
+
+    // Derive the post-selection max score at creation. ANSWER_ALL counts
+    // every question, so the max is the exam total. Choice-based rules
+    // (OPEN_CHOICE / COMPULSORY_PLUS_CHOICE) cannot be derived yet: the
+    // per-question marks live on the rubric, which does not exist at
+    // creation time. Store null so it is filled when a rubric is attached,
+    // rather than guessing.
+    let selectionMaxScore: number | null = null;
+    let selectionMaxScoreWarning: string | null = null;
+    if (parsedInstruction) {
+      if (parsedInstruction.type === 'ANSWER_ALL') {
+        selectionMaxScore = validatedData.totalMarks;
+      } else {
+        selectionMaxScoreWarning =
+          `Selection rule is ${parsedInstruction.type}; selectionMaxScore cannot be derived until a rubric is attached (per-question marks are not known yet).`;
+      }
+    }
+
+    if (parsedInstruction?.fellBack && parsedInstruction.warning) {
+      console.warn(
+        `[exams] Instruction fallback for exam "${validatedData.title}": ${parsedInstruction.warning}`,
+      );
+    }
+    if (selectionMaxScoreWarning) {
+      console.warn(`[exams] ${selectionMaxScoreWarning}`);
+    }
 
     const exam = await prisma.exam.create({
       data: {
         ...rest,
         examInstructions: examInstructions || null,
-        parsedInstruction: parsedInstruction 
-          ? JSON.parse(JSON.stringify(parsedInstruction)) 
+        parsedInstruction: parsedInstruction
+          ? JSON.parse(JSON.stringify(parsedInstruction))
           : null,
         selectionStrategy: selectionStrategy || 'BEST_SCORE',
+        selectionMaxScore,
         createdById: session.userId!,
       },
       include: {
@@ -150,7 +177,14 @@ export async function POST(request: NextRequest) {
       metadata: { examTitle: exam.title },
     });
 
-    return NextResponse.json(exam, { status: 201 });
+    return NextResponse.json(
+      {
+        ...exam,
+        instructionWarning: parsedInstruction?.warning ?? null,
+        selectionMaxScoreWarning,
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error('Error creating exam:', error);
     

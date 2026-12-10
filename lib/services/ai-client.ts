@@ -19,18 +19,6 @@ export interface ExtractedRubric {
   totalMarks: number;
 }
 
-export interface AIQuestionResult {
-  question: string;
-  score: number;
-  confidence: number;
-  breakdown: number[];
-}
-
-export interface AIGradingResult {
-  student_id: string;
-  questions: AIQuestionResult[];
-}
-
 export interface ExtractionResult {
   success: boolean;
   rubric?: ExtractedRubric;
@@ -252,79 +240,6 @@ class AIClient {
     }
   }
 
-  // Grading functionality
-  async gradeScript(
-    file: File,
-    rubricStr: string
-  ): Promise<AIGradingResult> {
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('rubric_str', rubricStr);
-
-      const response = await this.makeRequestWithRetry('/grade', {
-        method: 'POST',
-        body: formData,
-        headers: {}, // Let browser set Content-Type for FormData
-      }, 120000); // 2 minute timeout for grading
-
-      if (!response.ok) {
-        throw new Error(`Grading service error: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Error grading script:', error);
-      throw error;
-    }
-  }
-
-  // Batch grading
-  async batchGradeScripts(
-    files: File[],
-    rubricStr: string
-  ): Promise<{ job_id: string; message: string }> {
-    try {
-      const formData = new FormData();
-      files.forEach(file => formData.append('files', file));
-      formData.append('rubric_str', rubricStr);
-
-      const response = await this.makeRequestWithRetry('/batch-grade', {
-        method: 'POST',
-        body: formData,
-        headers: {}, // Let browser set Content-Type for FormData
-      }, 180000); // 3 minute timeout for batch grading
-
-      if (!response.ok) {
-        throw new Error(`Batch grading service error: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Error starting batch grading:', error);
-      throw error;
-    }
-  }
-
-  // Get batch grading status
-  async getBatchGradingStatus(jobId: string): Promise<{
-    job_id: string;
-    status: string;
-    results?: AIGradingResult[];
-  }> {
-    try {
-      const response = await this.makeRequestWithRetry(`/batch-status/${jobId}`, {}, 15000);
-
-      if (!response.ok) {
-        throw new Error(`Batch status service error: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error('Error getting batch grading status:', error);
-      throw error;
-    }
-  }
 }
 
 export const aiClient = new AIClient();

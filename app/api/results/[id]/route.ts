@@ -127,32 +127,24 @@ export async function PUT(
       );
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Update individual question scores if overrides provided
-      if (overrides && typeof overrides === 'object') {
-        for (const [qResultId, newScore] of Object.entries(overrides)) {
-          await tx.questionResult.update({
-            where: { id: qResultId },
-            data: { score: parseFloat(newScore as string) }
-          });
-        }
-      }
+    // Score overrides live on PUT /api/grading/result/[id], which validates
+    // ranges, requires a reason and audit-logs the change. This endpoint
+    // only approves/rejects; it no longer accepts overrides.
+    if (overrides !== undefined && overrides !== null) {
+      return NextResponse.json(
+        { error: 'Overrides are not accepted here. Use PUT /api/grading/result/[id] with a reason.' },
+        { status: 400 }
+      );
+    }
 
-      // 2. Update result status and total score
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Update result status
       const updated = await tx.result.update({
         where: { id: id },
-        data: { 
-          status,
-          ...(overrides ? {
-            totalScore: (await tx.questionResult.aggregate({
-              where: { resultId: id },
-              _sum: { score: true }
-            }))._sum.score || 0
-          } : {})
-        },
+        data: { status },
       });
 
-      // 3. Update script status to GRADED if approved
+      // 2. Update script status to GRADED if approved
       if (status === 'APPROVED') {
         await tx.script.update({
           where: { id: updated.scriptId },

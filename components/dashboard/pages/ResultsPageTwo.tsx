@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   XCircle,
   AlertTriangle,
-  Flag,
   ArrowRight,
   ArrowLeft,
   ChevronLeft,
@@ -41,6 +40,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const [error, setError] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [showOverride, setShowOverride] = useState<Record<string, boolean>>({});
+  const [overrideReason, setOverrideReason] = useState<Record<string, string>>({});
+  const [savingOverride, setSavingOverride] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const [studentId, setStudentId] = useState<string | null>(null);
   const [editingMatric, setEditingMatric] = useState(false);
@@ -48,7 +49,17 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const [savingMatric, setSavingMatric] = useState(false);
   const [courseCode, setCourseCode] = useState<string | null>(null);
   const [courseName, setCourseName] = useState<string | null>(null);
+  // Stored totals from the grading run (source of truth); null until loaded.
+  const [storedTotal, setStoredTotal] = useState<number | null>(null);
+  const [storedMax, setStoredMax] = useState<number | null>(null);
   const [activeKey, setActiveKey] = useState<string>("");
+
+  // Round to 2dp for display; avoids float artefacts like 59.999999.
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+  // Only questions counted in the total are listed and summed. Non-counted
+  // answers (e.g. dropped by a "best N" selection rule) are not shown here.
+  const countedResults = results.filter((r) => r.countedInTotal !== false);
 
   useEffect(() => {
     if (scriptId) {
@@ -59,11 +70,11 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   }, [scriptId]);
 
   useEffect(() => {
-    if (results.length > 0 && !activeKey) {
-      const firstResult = results[0];
+    if (countedResults.length > 0 && !activeKey) {
+      const firstResult = countedResults[0];
       setActiveKey(`${firstResult.questionId}-${firstResult.partLabel}`);
     }
-  }, [results, activeKey]);
+  }, [countedResults, activeKey]);
 
   const fetchResults = async (id: string) => {
     try {
@@ -79,6 +90,10 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       setStudentId(data.studentId || null);
       setCourseCode(data.courseCode || null);
       setCourseName(data.courseName || null);
+      setStoredTotal(
+        typeof data.totalScore === "number" ? data.totalScore : null,
+      );
+      setStoredMax(typeof data.maxScore === "number" ? data.maxScore : null);
     } catch (err) {
       console.error("Error fetching results:", err);
       setError("Failed to load results");
@@ -90,20 +105,22 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const handleFinalize = async () => {
     if (!resultId) return;
 
+    // Overrides are applied (with a reason) via PUT /api/grading/result/[id]
+    // as soon as they are confirmed, so finalizing only sends the status.
+    // A typed-but-unconfirmed override must not be silently dropped.
+    if (Object.keys(overrides).length > 0) {
+      toast.error("Confirm or discard the pending override before finalizing");
+      return;
+    }
+
     try {
       setFinalizing(true);
-      const overridePayload: Record<string, number> = {};
-      Object.entries(overrides).forEach(([key, val]) => {
-        const [qId] = key.split("-");
-        overridePayload[qId] = parseFloat(val);
-      });
 
       const response = await fetch(`/api/results/${resultId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: "APPROVED",
-          overrides: overridePayload,
         }),
       });
 
@@ -119,6 +136,93 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
     } finally {
       setFinalizing(false);
     }
+  };
+
+  const handleConfirmOverride = async () => {
+    if (!resultId || !activePart) return;
+
+    const rawScore = overrides[activeKey];
+    const newScore =
+      rawScore !== undefined ? parseFloat(rawScore) : activePart.score;
+    const reason = (overrideReason[activeKey] || "").trim();
+
+    if (!Number.isFinite(newScore)) {
+      toast.error("Enter a valid score");
+      return;
+    }
+    if (newScore < 0 || newScore > activePart.maxScore) {
+      toast.error(`Score must be between 0 and ${activePart.maxScore}`);
+      return;
+    }
+    if (!reason) {
+      toast.error("A reason is required for an override");
+      return;
+    }
+
+    try {
+      setSavingOverride(true);
+      const response = await fetch(`/api/grading/result/${resultId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionOverrides: [
+            {
+              questionId: activePart.label || `Q${activePart.questionNumber}`,
+              score: newScore,
+              feedback: reason,
+            },
+          ],
+          reason,
+        }),
+      });
+
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to save override");
+      }
+
+      // Apply the confirmed score locally and clear the draft.
+      setResults((prev) =>
+        prev.map((r) =>
+          `${r.questionId}-${r.partLabel}` === activeKey
+            ? { ...r, score: newScore }
+            : r,
+        ),
+      );
+      setOverrides((prev) => {
+        const next = { ...prev };
+        delete next[activeKey];
+        return next;
+      });
+      setOverrideReason((prev) => {
+        const next = { ...prev };
+        delete next[activeKey];
+        return next;
+      });
+      setShowOverride((prev) => ({ ...prev, [activeKey]: false }));
+      toast.success("Override saved");
+    } catch (err) {
+      console.error("Error saving override:", err);
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save override",
+      );
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
+  const handleDiscardOverride = () => {
+    setOverrides((prev) => {
+      const next = { ...prev };
+      delete next[activeKey];
+      return next;
+    });
+    setOverrideReason((prev) => {
+      const next = { ...prev };
+      delete next[activeKey];
+      return next;
+    });
+    setShowOverride((prev) => ({ ...prev, [activeKey]: false }));
   };
 
   const startEditMatric = () => {
@@ -166,16 +270,26 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
     }
   };
 
-  // Computations
-  const totalScore = results.reduce((sum, r) => {
-    const key = `${r.questionId}-${r.partLabel}`;
-    return (
-      sum +
-      (overrides[key] !== undefined ? parseFloat(overrides[key]) || 0 : r.score)
-    );
-  }, 0);
+  // Computations (counted-in-total questions only; non-counted answers do
+  // not contribute to the running total or the max)
+  const totalScore = round2(
+    countedResults.reduce((sum, r) => {
+      const key = `${r.questionId}-${r.partLabel}`;
+      return (
+        sum +
+        (overrides[key] !== undefined ? parseFloat(overrides[key]) || 0 : r.score)
+      );
+    }, 0),
+  );
 
-  const totalMax = results.reduce((sum, r) => sum + r.maxScore, 0);
+  const totalMax = round2(
+    countedResults.reduce((sum, r) => sum + r.maxScore, 0),
+  );
+
+  // Headline total: the stored totals from the grading run. Fall back to the
+  // computed counted-only total if the API did not return stored totals.
+  const headlineTotal = storedTotal !== null ? round2(storedTotal) : totalScore;
+  const headlineMax = storedMax !== null ? round2(storedMax) : totalMax;
 
   // Active question details
   const activePart = activeKey
@@ -261,6 +375,22 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             · {studentId}
           </span>
         )}
+        <div className="ml-auto flex items-center gap-2">
+          <a
+            href="/api/results?export=csv"
+            title="Exports all results, not just this script"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+          >
+            Export CSV
+          </a>
+          <a
+            href="/api/results?export=pdf"
+            title="Exports all results, not just this script"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+          >
+            Export PDF
+          </a>
+        </div>
       </div>
 
       {/* Master Detail Inner Body */}
@@ -270,12 +400,16 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           <div>
             {/* Sidebar Header (Course Meta) */}
             <div className="px-6 pb-4 border-b border-slate-200/80 mb-4">
-              <div className="text-lg font-bold text-slate-800 tracking-tight uppercase">
-                {courseCode || "BIO 301"}
-              </div>
-              <div className="text-xs text-slate-400 font-medium">
-                {courseName || "Cell Biology — 2024/2025"}
-              </div>
+              {courseCode && (
+                <div className="text-lg font-bold text-slate-800 tracking-tight uppercase">
+                  {courseCode}
+                </div>
+              )}
+              {courseName && (
+                <div className="text-xs text-slate-400 font-medium">
+                  {courseName}
+                </div>
+              )}
             </div>
 
             {/* Student Identification Profile Card (matric only) */}
@@ -358,7 +492,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
 
             {/* Interactive Navigation List */}
             <div className="flex flex-col gap-0.5">
-              {results.map((result) => {
+              {countedResults.map((result) => {
                 const key = `${result.questionId}-${result.partLabel}`;
                 const isActive = activeKey === key;
                 const displayScore =
@@ -380,12 +514,14 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       <span className="text-xs font-mono font-bold text-slate-400">
                         Q{result.questionNumber}
                       </span>
-                      <span className="text-sm text-slate-600">
-                        Part {result.partLabel}
-                      </span>
+                      {result.partLabel && (
+                        <span className="text-sm text-slate-600">
+                          Part {result.partLabel}
+                        </span>
+                      )}
                     </div>
                     <span className="text-xs font-mono text-emerald-600 font-bold bg-emerald-50/80 px-2 py-0.5 rounded-full border border-emerald-100">
-                      {displayScore}/{result.maxScore}
+                      {round2(displayScore)}/{result.maxScore}
                     </span>
                   </div>
                 );
@@ -415,7 +551,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               <div className="mb-6">
                 <div className="flex items-center justify-between flex-wrap gap-3 mb-3 select-none">
                   <h3 className="text-lg font-bold text-slate-800">
-                    Question {activePart.questionNumber}: Part {activePart.partLabel}
+                    Question {activePart.questionNumber}
+                    {activePart.partLabel ? `: Part ${activePart.partLabel}` : ""}
                   </h3>
                   <div className={cn("flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border shadow-sm", {
                     "bg-emerald-50 border-emerald-100 text-emerald-700": activePart.confidence >= 85,
@@ -446,7 +583,11 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 </div>
                 <p className="text-sm leading-relaxed text-slate-700 whitespace-pre-wrap font-medium pl-1">
                   {activePart.studentAnswer || (
-                    <span className="italic text-slate-400">No answer text extracted.</span>
+                    <span className="italic text-slate-400">
+                      {activePart.countedInTotal === false
+                        ? "Not Attempted"
+                        : "No text found — confirm"}
+                    </span>
                   )}
                 </p>
               </div>
@@ -460,7 +601,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   </h4>
                   <div className="score-display flex items-baseline select-none">
                     <span className="score-big text-3xl font-extrabold text-emerald-600 font-mono">
-                      {overrides[activeKey] !== undefined ? overrides[activeKey] : activePart.score}
+                      {overrides[activeKey] !== undefined
+                        ? round2(parseFloat(overrides[activeKey]) || 0)
+                        : round2(activePart.score)}
                     </span>
                     <span className="score-total text-sm text-slate-400 font-bold font-mono">
                       /{activePart.maxScore}
@@ -468,100 +611,75 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   </div>
                 </div>
 
-                {/* List of Concepts (Using static points/fills to match high-fidelity mockup) */}
+                {/* List of Concepts (similarities from the grading run) */}
                 <div className="concept-matches flex-1 divide-y divide-slate-200/80 bg-white">
-                  {/* Matched list */}
-                  {activePart.matchedConcepts.map((concept, idx) => (
-                    <div
-                      key={`matched-${idx}`}
-                      className="concept-item matched flex items-start justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/30"
-                    >
-                      <div className="concept-status text-emerald-500 text-base shrink-0 mt-0.5">
-                        <CheckCircle2 size={16} />
-                      </div>
-                      <div className="concept-detail flex-1 min-w-0">
-                        <span className="concept-name block text-sm font-bold text-slate-700 mb-1">
-                          {concept}
-                        </span>
-                        <span className="concept-explanation block text-xs text-slate-400 leading-normal">
-                          Key concept successfully matched with high semantic similarity.
-                        </span>
-                      </div>
-                      <div className="concept-sim flex items-center gap-3 shrink-0 select-none">
-                        <div className="sim-bar w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
-                          <div className="sim-fill h-full bg-emerald-500 rounded-full" style={{ width: "92%" }}></div>
+                  {(activePart.conceptSimilarities ?? []).map((item, idx) => {
+                    const statusConfig = {
+                      matched: {
+                        icon: <CheckCircle2 size={16} />,
+                        iconClass: "text-emerald-500",
+                        barClass: "bg-emerald-500",
+                        label: "Matched",
+                        labelClass: "text-emerald-600",
+                        explanation:
+                          "Key concept successfully matched with high semantic similarity.",
+                      },
+                      partial: {
+                        icon: <MinusCircle size={16} />,
+                        iconClass: "text-amber-500",
+                        barClass: "bg-amber-500",
+                        label: "Partial",
+                        labelClass: "text-amber-500",
+                        explanation:
+                          "Mentioned concept partially matched but lacks full clarification.",
+                      },
+                      missing: {
+                        icon: <XCircle size={16} />,
+                        iconClass: "text-red-500",
+                        barClass: "bg-red-400",
+                        label: "Missed",
+                        labelClass: "text-slate-400",
+                        explanation:
+                          "Concept missing or not detected in the student response text.",
+                      },
+                    }[item.status];
+                    return (
+                      <div
+                        key={`${item.status}-${idx}`}
+                        className="concept-item flex items-start justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/30"
+                      >
+                        <div
+                          className={`concept-status ${statusConfig.iconClass} text-base shrink-0 mt-0.5`}
+                        >
+                          {statusConfig.icon}
                         </div>
-                        <span className="sim-value text-xs font-mono font-bold text-slate-500 min-w-[28px]">
-                          0.92
-                        </span>
-                      </div>
-                      <span className="concept-points text-sm font-mono font-bold text-emerald-600 shrink-0 text-right">
-                        Matched
-                      </span>
-                    </div>
-                  ))}
-
-                  {/* Partially Matched list */}
-                  {activePart.partialConcepts?.map((concept, idx) => (
-                    <div
-                      key={`partial-${idx}`}
-                      className="concept-item partial flex items-start justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/30"
-                    >
-                      <div className="concept-status text-amber-500 text-base shrink-0 mt-0.5">
-                        <MinusCircle size={16} />
-                      </div>
-                      <div className="concept-detail flex-1 min-w-0">
-                        <span className="concept-name block text-sm font-bold text-slate-700 mb-1">
-                          {concept}
-                        </span>
-                        <span className="concept-explanation block text-xs text-slate-400 leading-normal">
-                          Mentioned concept partially matched but lacks full clarification.
-                        </span>
-                      </div>
-                      <div className="concept-sim flex items-center gap-3 shrink-0 select-none">
-                        <div className="sim-bar w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
-                          <div className="sim-fill bg-amber-500 rounded-full h-full" style={{ width: "54%" }}></div>
+                        <div className="concept-detail flex-1 min-w-0">
+                          <span className="concept-name block text-sm font-bold text-slate-700 mb-1">
+                            {item.concept}
+                          </span>
+                          <span className="concept-explanation block text-xs text-slate-400 leading-normal">
+                            {statusConfig.explanation}
+                          </span>
                         </div>
-                        <span className="sim-value text-xs font-mono font-bold text-slate-500 min-w-[28px]">
-                          0.54
-                        </span>
-                      </div>
-                      <span className="concept-points text-sm font-mono font-bold text-amber-500 shrink-0 text-right">
-                        Partial
-                      </span>
-                    </div>
-                  ))}
-
-                  {/* Missing list */}
-                  {activePart.missingConcepts.map((concept, idx) => (
-                    <div
-                      key={`missing-${idx}`}
-                      className="concept-item missed flex items-start justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/30"
-                    >
-                      <div className="concept-status text-red-500 text-base shrink-0 mt-0.5">
-                        <XCircle size={16} />
-                      </div>
-                      <div className="concept-detail flex-1 min-w-0">
-                        <span className="concept-name block text-sm font-bold text-slate-700 mb-1">
-                          {concept}
-                        </span>
-                        <span className="concept-explanation block text-xs text-slate-400 leading-normal">
-                          Concept missing or not detected in the student response text.
-                        </span>
-                      </div>
-                      <div className="concept-sim flex items-center gap-3 shrink-0 select-none">
-                        <div className="sim-bar w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
-                          <div className="sim-fill bg-red-400 rounded-full h-full" style={{ width: "12%" }}></div>
+                        <div className="concept-sim flex items-center gap-3 shrink-0 select-none">
+                          <div className="sim-bar w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
+                            <div
+                              className={`sim-fill h-full ${statusConfig.barClass} rounded-full`}
+                              style={{ width: `${Math.round(item.similarity * 100)}%` }}
+                            ></div>
+                          </div>
+                          <span className="sim-value text-xs font-mono font-bold text-slate-500 min-w-[28px]">
+                            {item.similarity.toFixed(2)}
+                          </span>
                         </div>
-                        <span className="sim-value text-xs font-mono font-bold text-slate-500 min-w-[28px]">
-                          0.12
+                        <span
+                          className={`concept-points text-sm font-mono font-bold ${statusConfig.labelClass} shrink-0 text-right`}
+                        >
+                          {statusConfig.label}
                         </span>
                       </div>
-                      <span className="concept-points text-sm font-mono font-bold text-slate-400 shrink-0 text-right">
-                        Missed
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {/* Empty State Concepts */}
                   {activePart.matchedConcepts.length === 0 &&
@@ -576,26 +694,62 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
 
                 {/* Interactive Score Override & Comment boxes */}
                 {showOverride[activeKey] && (
-                  <div className="mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60 flex items-center justify-between gap-4 animate-in fade-in duration-200">
-                    <div className="flex items-center gap-2 text-amber-800 select-none">
-                      <Pen size={10} />
-                      <span className="text-xs font-bold uppercase tracking-wider">Override Marks:</span>
+                  <div className="mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60 flex flex-col gap-3 animate-in fade-in duration-200">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-2 text-amber-800 select-none">
+                        <Pen size={10} />
+                        <span className="text-xs font-bold uppercase tracking-wider">Override Marks:</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={activePart.maxScore}
+                          value={overrides[activeKey] ?? round2(activePart.score)}
+                          onChange={(e) =>
+                            setOverrides((prev) => ({
+                              ...prev,
+                              [activeKey]: e.target.value,
+                            }))
+                          }
+                          className="h-8 w-16 text-center font-bold text-sm bg-white border border-amber-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-200 text-slate-800"
+                        />
+                        <span className="text-xs text-slate-400 font-bold">/ {activePart.maxScore} marks</span>
+                      </div>
                     </div>
+                    <input
+                      type="text"
+                      value={overrideReason[activeKey] ?? ""}
+                      onChange={(e) =>
+                        setOverrideReason((prev) => ({
+                          ...prev,
+                          [activeKey]: e.target.value,
+                        }))
+                      }
+                      placeholder="Reason for override (required)"
+                      disabled={savingOverride}
+                      className="h-8 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-amber-200 disabled:opacity-50"
+                    />
                     <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={activePart.maxScore}
-                        value={overrides[activeKey] ?? activePart.score}
-                        onChange={(e) =>
-                          setOverrides((prev) => ({
-                            ...prev,
-                            [activeKey]: e.target.value,
-                          }))
-                        }
-                        className="h-8 w-16 text-center font-bold text-sm bg-white border border-amber-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-200 text-slate-800"
-                      />
-                      <span className="text-xs text-slate-400 font-bold">/ {activePart.maxScore} marks</span>
+                      <button
+                        onClick={handleConfirmOverride}
+                        disabled={savingOverride}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+                      >
+                        {savingOverride ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Check size={12} />
+                        )}
+                        Confirm Override
+                      </button>
+                      <button
+                        onClick={handleDiscardOverride}
+                        disabled={savingOverride}
+                        className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                      >
+                        Discard
+                      </button>
                     </div>
                   </div>
                 )}
@@ -631,20 +785,14 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     <Pen size={10} />
                     Override
                   </button>
-
-                  {/* Flag button */}
-                  <button className="flex items-center justify-center gap-1.5 ml-auto border border-slate-200 bg-white hover:bg-slate-50 transition-colors px-3 py-2.5 rounded-lg text-xs font-bold text-slate-400">
-                    <Flag size={11} className="text-slate-400" />
-                    Flag
-                  </button>
                 </div>
               </div>
 
-              {/* Bottom Finalize Button Box (Matches ResultsPage.tsx bottom action) */}
+              {/* Bottom Finalize Button Box */}
               <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
                 <div>
                   <p className="text-sm font-bold text-slate-800">
-                    Total marks finalized: {totalScore}/{totalMax}
+                    Total marks finalized: {headlineTotal}/{headlineMax}
                   </p>
                   <p className="text-xs text-slate-400 mt-0.5">
                     Average verification confidence: {activePart.confidence}%

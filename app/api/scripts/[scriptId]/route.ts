@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { normalizeMatric, isValidMatric } from '@/lib/utils/matric';
 
 // GET /api/scripts/[scriptId] - Get a single script
 export async function GET(
@@ -76,7 +77,21 @@ export async function PATCH(
       );
     }
 
-    const studentId = rawStudentId.trim();
+    // Normalise with the canonical rule (lib/utils/matric.ts, twin of the
+    // AI service's app/utils/matric.py). Accepts the canonical DEPT/YY/NNNN
+    // form and common variants that normalise cleanly (e.g. "IFS12419279",
+    // "1FS/24/9293"); anything else is rejected so a malformed value can
+    // never be saved as a matric number.
+    const studentId = normalizeMatric(rawStudentId);
+    if (!studentId || !isValidMatric(studentId)) {
+      return NextResponse.json(
+        {
+          error:
+            'Matric number must look like DEPT/YY/NNNN, e.g. IFS/24/9293',
+        },
+        { status: 400 }
+      );
+    }
 
     // Ensure the script exists and belongs to one of the lecturer's exams
     const script = await prisma.script.findFirst({
@@ -86,7 +101,7 @@ export async function PATCH(
           createdById: session.userId,
         },
       },
-      select: { id: true },
+      select: { id: true, studentId: true },
     });
 
     if (!script) {
@@ -95,6 +110,8 @@ export async function PATCH(
         { status: 404 }
       );
     }
+
+    const oldStudentId = script.studentId ?? null;
 
     const updated = await prisma.script.update({
       where: { id: scriptId },
@@ -109,9 +126,34 @@ export async function PATCH(
         action: 'UPDATE',
         resource: 'SCRIPT',
         resourceId: scriptId,
-        metadata: { field: 'studentId', value: studentId },
+        metadata: {
+          field: 'studentId',
+          oldValue: oldStudentId,
+          newValue: studentId,
+        },
       },
     }).catch((err) => console.error('Failed to log matric update:', err));
+
+    // A corrected matric supersedes any flag raised for this script's
+    // identity: mark its SCRIPT_FLAGGED notification resolved and rewrite
+    // its message to the corrected value, so the lecturer is not still
+    // chased about a problem that has been fixed.
+    await prisma.notification
+      .updateMany({
+        where: {
+          userId: session.userId,
+          type: 'SCRIPT_FLAGGED',
+          resolved: false,
+          link: { contains: scriptId },
+        },
+        data: {
+          resolved: true,
+          message: `Matric corrected to "${studentId}" for this script.`,
+        },
+      })
+      .catch((err) =>
+        console.error('Failed to resolve flagged notification:', err)
+      );
 
     return NextResponse.json(updated);
   } catch (error) {

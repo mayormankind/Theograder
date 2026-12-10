@@ -2,16 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { logActivity } from '@/lib/services/activity-log';
 
 const updateResultSchema = z.object({
   status: z.enum(['PENDING', 'REVIEWED', 'APPROVED', 'REJECTED']).optional(),
   feedback: z.string().optional(),
+  // Required whenever questionOverrides are present: every manual score
+  // change must be justified for the audit trail.
+  reason: z.string().min(1, 'Reason is required when overriding scores').optional(),
   questionOverrides: z.array(z.object({
     questionId: z.string(),
     score: z.number(),
     feedback: z.string().optional(),
   })).optional(),
-});
+}).refine(
+  (data) =>
+    !(data.questionOverrides && data.questionOverrides.length > 0) ||
+    (data.reason !== undefined && data.reason.trim().length > 0),
+  {
+    message: 'Reason is required when overriding scores',
+    path: ['reason'],
+  },
+);
 
 // GET /api/grading/result/[id] - Get full result detail
 export async function GET(
@@ -113,34 +125,84 @@ export async function PUT(
     const body = await request.json();
     const validatedData = updateResultSchema.parse(body);
 
-    const updatedResult = await prisma.$transaction(async (tx) => {
-      let totalScore = existingResult.totalScore;
+    // Validate overrides up front: every override must target a known
+    // question and stay within 0..maxScore for that question.
+    const newScores = new Map<string, number>();
+    const overrideDetails: {
+      questionResultId: string;
+      questionId: string;
+      previousScore: number;
+      newScore: number;
+      feedback?: string;
+    }[] = [];
 
-      // Update question overrides if provided
-      if (validatedData.questionOverrides && validatedData.questionOverrides.length > 0) {
-        for (const override of validatedData.questionOverrides) {
-          const questionResult = existingResult.questions.find(
-            q => q.questionId === override.questionId
+    if (validatedData.questionOverrides && validatedData.questionOverrides.length > 0) {
+      for (const override of validatedData.questionOverrides) {
+        const questionResult = existingResult.questions.find(
+          q => q.questionId === override.questionId
+        );
+
+        if (!questionResult) {
+          return NextResponse.json(
+            { error: `Unknown question: ${override.questionId}` },
+            { status: 400 }
           );
-
-          if (questionResult) {
-            // Calculate score difference
-            const scoreDiff = override.score - questionResult.score;
-            totalScore += scoreDiff;
-
-            // Update question result
-            await tx.questionResult.update({
-              where: { id: questionResult.id },
-              data: {
-                score: override.score,
-                feedback: override.feedback,
-                overridden: true,
-                originalScore: questionResult.score,
-              },
-            });
-          }
         }
+
+        if (
+          !Number.isFinite(override.score) ||
+          override.score < 0 ||
+          override.score > questionResult.maxScore
+        ) {
+          return NextResponse.json(
+            { error: `Score for ${override.questionId} must be between 0 and ${questionResult.maxScore}` },
+            { status: 400 }
+          );
+        }
+
+        newScores.set(questionResult.id, override.score);
+        overrideDetails.push({
+          questionResultId: questionResult.id,
+          questionId: override.questionId,
+          previousScore: questionResult.score,
+          newScore: override.score,
+          feedback: override.feedback,
+        });
       }
+    }
+
+    const updatedResult = await prisma.$transaction(async (tx) => {
+      // Apply question overrides, preserving the first original score so a
+      // repeat override does not overwrite the audit trail.
+      for (const detail of overrideDetails) {
+        const questionResult = existingResult.questions.find(
+          q => q.id === detail.questionResultId
+        )!;
+
+        await tx.questionResult.update({
+          where: { id: questionResult.id },
+          data: {
+            score: detail.newScore,
+            feedback: detail.feedback,
+            overridden: true,
+            originalScore: questionResult.overridden
+              ? (questionResult.originalScore ?? questionResult.score)
+              : questionResult.score,
+          },
+        });
+      }
+
+      // Recompute the total from counted-in-total questions only, using the
+      // new scores where an override was applied. A status-only update
+      // (no overrides) leaves the stored total untouched.
+      const totalScore = overrideDetails.length > 0
+        ? existingResult.questions
+            .filter(q => q.countedInTotal)
+            .reduce(
+              (sum, q) => sum + (newScores.get(q.id) ?? q.score),
+              0
+            )
+        : existingResult.totalScore;
 
       // Update main result
       const result = await tx.result.update({
@@ -165,6 +227,22 @@ export async function PUT(
 
       return result;
     });
+
+    // Audit-log every override with its reason and before/after scores.
+    for (const detail of overrideDetails) {
+      await logActivity({
+        userId: session.userId,
+        action: 'RESULT_OVERRIDDEN',
+        resource: 'RESULT',
+        resourceId: id,
+        metadata: {
+          reason: validatedData.reason,
+          questionId: detail.questionId,
+          previousScore: detail.previousScore,
+          newScore: detail.newScore,
+        },
+      });
+    }
 
     // Log recent activity
     await prisma.activityLog.create({

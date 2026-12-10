@@ -11,7 +11,7 @@ import {
   ArrowUpRight,
   Activity,
   BookOpen,
-  Loader2,
+  LogIn,
 } from "lucide-react";
 import {
   AreaChart,
@@ -28,7 +28,14 @@ import {
 import type { Page } from "@/types";
 import { useUser } from "@/hooks/useUser";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+
+// No shared query provider exists in this repo (no lib/providers/
+// QueryClientProvider), so dashboard stats use a small module-level
+// in-memory cache with a short TTL instead of refetching on every mount.
+const STATS_CACHE_TTL_MS = 60_000;
+let statsCache: { data: DashboardStats; fetchedAt: number } | null = null;
 
 interface DashboardPageProps {
   onNavigate: (page: Page) => void;
@@ -73,7 +80,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
     fetchDashboardStats();
   }, []);
 
-  const fetchDashboardStats = async () => {
+  const fetchDashboardStats = async (forceRefresh = false) => {
+    // Serve a fresh-enough cached copy instead of refetching on every mount.
+    if (!forceRefresh && statsCache && Date.now() - statsCache.fetchedAt < STATS_CACHE_TTL_MS) {
+      setStats(statsCache.data);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
@@ -85,6 +99,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
       }
 
       const statsData = await statsResponse.json();
+      statsCache = { data: statsData, fetchedAt: Date.now() };
       setStats(statsData);
     } catch (err) {
       console.error("Error fetching dashboard data:", err);
@@ -96,8 +111,53 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <Loader2 className="animate-spin text-slate-400" size={24} />
+      <div className="flex flex-col gap-4 p-4 md:p-6" aria-label="Loading dashboard">
+        {/* Welcome banner skeleton */}
+        <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+          <Skeleton className="h-5 w-56" />
+          <Skeleton className="mt-2 h-4 w-80 max-w-full" />
+        </div>
+        {/* Stat cards skeleton */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <Skeleton className="h-10 w-10 rounded-lg" />
+              <Skeleton className="h-7 w-20" />
+              <Skeleton className="h-4 w-28" />
+            </div>
+          ))}
+        </div>
+        {/* Charts skeleton */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="mt-4 h-[180px] w-full" />
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="mt-4 h-[180px] w-full" />
+          </div>
+        </div>
+        {/* Recent activity skeleton */}
+        <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className="border-b border-slate-100 px-5 py-4">
+            <Skeleton className="h-4 w-32" />
+          </div>
+          <div className="divide-y divide-slate-50 px-5 py-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3 py-3.5">
+                <Skeleton className="h-7 w-7 rounded-lg" />
+                <div className="flex-1">
+                  <Skeleton className="h-4 w-64 max-w-full" />
+                  <Skeleton className="mt-1.5 h-3 w-24" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -106,12 +166,18 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
         <p className="text-slate-600">Failed to load dashboard data</p>
-        <Button onClick={fetchDashboardStats}>Retry</Button>
+        <Button onClick={() => fetchDashboardStats(true)}>Retry</Button>
       </div>
     );
   }
 
   if (!stats) return null;
+
+  // Logins are filtered out of Recent Activity so grading/upload/review
+  // events stay visible (the stats API also excludes them server-side).
+  const visibleActivity = stats.recentActivity.filter(
+    (item) => item.action !== "USER_LOGIN",
+  );
 
   const statCards = [
     {
@@ -156,6 +222,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
     },
   ];
 
+  // Keys are the real action names written by lib/services/activity-log.ts.
   const activityIcons: Record<
     string,
     {
@@ -164,27 +231,29 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
       bg: string;
     }
   > = {
-    upload: { icon: Upload, color: "text-blue-600", bg: "bg-blue-50" },
-    processed: { icon: CheckCircle2, color: "text-teal-600", bg: "bg-teal-50" },
-    reviewed: { icon: Activity, color: "text-amber-600", bg: "bg-amber-50" },
-    exam_created: {
+    SCRIPT_UPLOADED: { icon: Upload, color: "text-blue-600", bg: "bg-blue-50" },
+    GRADING_COMPLETED: { icon: CheckCircle2, color: "text-teal-600", bg: "bg-teal-50" },
+    GRADING_STARTED: { icon: Activity, color: "text-amber-600", bg: "bg-amber-50" },
+    EXAM_CREATED: {
       icon: BookOpen,
       color: "text-violet-600",
       bg: "bg-violet-50",
     },
+    USER_LOGIN: { icon: LogIn, color: "text-slate-600", bg: "bg-slate-50" },
   };
 
   const getActionDescription = (action: string, resource: string): string => {
-    const actionLower = action.toLowerCase();
-    switch (actionLower) {
-      case "upload":
+    switch (action) {
+      case "SCRIPT_UPLOADED":
         return `Uploaded script: ${resource}`;
-      case "processed":
-        return `Script processed: ${resource}`;
-      case "reviewed":
-        return `Reviewed script: ${resource}`;
-      case "exam_created":
+      case "GRADING_COMPLETED":
+        return `Script graded: ${resource}`;
+      case "GRADING_STARTED":
+        return `Grading started: ${resource}`;
+      case "EXAM_CREATED":
         return `Created exam: ${resource}`;
+      case "USER_LOGIN":
+        return `Signed in`;
       default:
         return `${action}: ${resource}`;
     }
@@ -284,7 +353,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                 Grading Trends
               </p>
               <p className="text-xs text-slate-400 mt-0.5">
-                Scripts graded — past 30 days
+                Scripts graded — past 7 days
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px]">
@@ -410,38 +479,43 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           </p>
         </div>
         <div className="divide-y divide-slate-50">
-          {stats.recentActivity.map((item) => {
-            const actionType = item.action.toLowerCase();
-            const cfg = activityIcons[actionType] || activityIcons.upload;
-            const Icon = cfg.icon;
-            return (
-              <div key={item.id} className="flex items-start gap-3 px-5 py-3.5">
-                <div
-                  className={cn(
-                    "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-                    cfg.bg,
-                  )}
-                >
-                  <Icon size={13} className={cfg.color} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[12px] font-medium text-slate-700 leading-snug">
-                    {getActionDescription(item.action, item.resource)}
-                  </p>
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <p className="text-[10px] text-slate-400">You</p>
-                    <span className="text-slate-200">·</span>
-                    <p className="text-[10px] text-slate-400">
-                      {new Date(item.createdAt).toLocaleTimeString("en-US", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+          {visibleActivity.length === 0 ? (
+            <p className="px-5 py-6 text-xs text-slate-400">
+              No recent grading or upload activity yet.
+            </p>
+          ) : (
+            visibleActivity.map((item) => {
+              const cfg = activityIcons[item.action] || activityIcons.SCRIPT_UPLOADED;
+              const Icon = cfg.icon;
+              return (
+                <div key={item.id} className="flex items-start gap-3 px-5 py-3.5">
+                  <div
+                    className={cn(
+                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+                      cfg.bg,
+                    )}
+                  >
+                    <Icon size={13} className={cfg.color} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-medium text-slate-700 leading-snug">
+                      {getActionDescription(item.action, item.resource)}
                     </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <p className="text-[10px] text-slate-400">You</p>
+                      <span className="text-slate-200">·</span>
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(item.createdAt).toLocaleTimeString("en-US", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
     </div>

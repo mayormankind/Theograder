@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { generateIndividualReportPDF } from "@/lib/pdf-report";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Script {
   id: string;
@@ -396,6 +397,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
           const flaggedScripts = scripts
             .filter((s) => s.status === "PENDING_REVIEW")
             .map((s) => ({
+              scriptId: s.id,
               studentId: s.studentId || "Unknown",
               reason: "Flagged for manual review",
             }));
@@ -774,8 +776,17 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
       {/* Table */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
         {loading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="animate-spin text-slate-400" size={32} />
+          <div className="divide-y divide-slate-50 px-5 py-4" aria-label="Loading scripts">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-4 py-3.5">
+                <Skeleton className="h-4 w-4 shrink-0 rounded" />
+                <Skeleton className="h-4 w-40 shrink-0" />
+                <Skeleton className="h-4 w-24 shrink-0" />
+                <Skeleton className="h-4 w-32 shrink-0" />
+                <Skeleton className="h-6 w-20 shrink-0 rounded-full" />
+                <Skeleton className="h-4 w-16 shrink-0 ml-auto" />
+              </div>
+            ))}
           </div>
         ) : (
           <table className="w-full text-sm">

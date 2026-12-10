@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import RubricsPage from "@/components/dashboard/pages/RubricsPage";
 import { useRouter } from "next/navigation";
 import type { Page } from "@/types";
+
+function RubricsPageWrapper({
+  onNavigate,
+}: {
+  onNavigate: (page: Page, params?: Record<string, string>) => void;
+}) {
+  return <RubricsPage onNavigate={onNavigate} />;
+}
 
 export default function Page() {
   const router = useRouter();
@@ -17,5 +25,15 @@ export default function Page() {
     router.push(url);
   };
 
-  return <RubricsPage onNavigate={handleNavigate} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-100">
+          Loading...
+        </div>
+      }
+    >
+      <RubricsPageWrapper onNavigate={handleNavigate} />
+    </Suspense>
+  );
 }

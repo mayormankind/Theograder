@@ -38,6 +38,11 @@ export default function SignupPage() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  // Terms agreement is tracked in state, not by the native `required`
+  // attribute: the form uses noValidate, so native validation never runs
+  // and an unchecked box previously submitted silently.
+  const [termsAgreed, setTermsAgreed] = useState(false);
+  const [termsError, setTermsError] = useState(false);
 
   const {
     register,
@@ -50,6 +55,10 @@ export default function SignupPage() {
   });
 
   const onSubmit = async (data: SignupFormData) => {
+    if (!termsAgreed) {
+      setTermsError(true);
+      return;
+    }
     try {
       const response = await fetch("/api/auth/signup", {
         method: "POST",
@@ -107,7 +116,7 @@ export default function SignupPage() {
     {
       type: "card" as const,
       icon: ShieldCheck,
-      content: "NDPR Compliant",
+      content: "Secure and private",
     },
   ];
 
@@ -278,7 +287,17 @@ export default function SignupPage() {
         {/* ── Terms ── */}
         <div className="form-group checkbox-group">
           <label className="checkbox-label">
-            <input type="checkbox" required disabled={isSubmitting} />
+            <input
+              type="checkbox"
+              checked={termsAgreed}
+              onChange={(e) => {
+                setTermsAgreed(e.target.checked);
+                if (e.target.checked) setTermsError(false);
+              }}
+              disabled={isSubmitting}
+              aria-invalid={termsError}
+              aria-describedby={termsError ? "terms-error" : undefined}
+            />
             <span className="checkmark" />I agree to the{" "}
             <Link href="/terms" className="form-link">
               Terms of Service
@@ -288,6 +307,12 @@ export default function SignupPage() {
               Privacy Policy
             </Link>
           </label>
+          {termsError && (
+            <span id="terms-error" className="form-error" role="alert">
+              Please agree to the Terms of Service and Privacy Policy to
+              create an account.
+            </span>
+          )}
         </div>
 
         <button type="submit" className="btn-submit" disabled={isSubmitting}>

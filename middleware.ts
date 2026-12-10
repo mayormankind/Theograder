@@ -28,7 +28,7 @@ function isRateLimited(ip: string, pathname: string): boolean {
 
 // ── Paths eligible for Markdown content negotiation ──────────────────────────
 // These are the public page routes that agents may request as Markdown.
-const MARKDOWN_NEGOTIABLE_PATHS = new Set(['/', '/about', '/contact', '/privacy']);
+const MARKDOWN_NEGOTIABLE_PATHS = new Set(['/', '/about', '/contact', '/privacy', '/terms']);
 
 /** Inline Markdown representations of public pages for Accept: text/markdown */
 function getMarkdownBody(pathname: string, baseUrl: string): string | null {
@@ -138,6 +138,18 @@ associated data at any time.
 Contact for privacy concerns: support@theograder.com
 
 Full policy: ${baseUrl}/privacy
+`;
+
+    case '/terms':
+      return `# TheoGrader Terms of Service
+
+TheoGrader is an AI-assisted grading tool for handwritten examination scripts. It proposes
+scores; the lecturer reviews every score and is the final authority on every mark. We do not
+guarantee any level of accuracy. In a small pilot on 5 real scripts, TheoGrader agreed with
+the lecturer in 79.75% of cases, with a mean absolute error of 4.05 marks on 20-mark
+questions. TheoGrader is currently in early access and free while early access lasts.
+
+Full terms: ${baseUrl}/terms
 `;
 
     default:

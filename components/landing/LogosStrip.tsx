@@ -13,7 +13,7 @@ export default function LogosStrip() {
   return (
     <section className="logos-strip">
       <div className="container">
-        <p className="logos-label">Designed for universities across Nigeria</p>
+        <p className="logos-label">Built for Nigerian universities</p>
         <div className="logos-track">
           <div className="logos-slide">
             {institutions.map((name, i) => (

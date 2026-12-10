@@ -376,20 +376,22 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <a
-            href="/api/results?export=csv"
+          <button
+            type="button"
+            onClick={() => window.open("/api/results?export=csv", "_blank", "noopener,noreferrer")}
             title="Exports all results, not just this script"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
           >
             Export CSV
-          </a>
-          <a
-            href="/api/results?export=pdf"
+          </button>
+          <button
+            type="button"
+            onClick={() => window.open("/api/results?export=pdf", "_blank", "noopener,noreferrer")}
             title="Exports all results, not just this script"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
           >
             Export PDF
-          </a>
+          </button>
         </div>
       </div>
 

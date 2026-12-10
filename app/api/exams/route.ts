@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { parseExamInstruction } from '@/lib/utils/instruction-parser';
 import { logActivity } from '@/lib/services/activity-log';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 
 // Validation schemas
 const createExamSchema = z.object({
@@ -52,31 +53,68 @@ export async function GET(request: NextRequest) {
       ];
     }
 
-    // Get exams with counts
-    const [exams, total] = await Promise.all([
-      prisma.exam.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          _count: {
-            select: {
-              scripts: true,
+    // Get exams with counts. Prisma selects every Exam column unless told
+    // otherwise, including selectionMaxScore, which does not exist on the
+    // live DB until migration 20261210161858 is applied. Retry without it
+    // so the Exams page loads instead of 500ing; the page never reads that
+    // field. The fallback fills it back in as null (its legitimate
+    // "not derived yet" value) so both branches return the same shape.
+    // Remove the fallback once the migration is deployed.
+    // Count only aggregates; it never selects columns, so it is unaffected
+    // by the missing column. Started up front so it still runs in parallel
+    // with the list query, as before.
+    const totalPromise = prisma.exam.count({ where });
+    const exams = await withMissingColumnFallback(
+      () =>
+        prisma.exam.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            _count: {
+              select: {
+                scripts: true,
+              },
+            },
+            scripts: {
+              where: {
+                status: 'GRADED',
+              },
+              select: {
+                id: true,
+              },
             },
           },
-          scripts: {
-            where: {
-              status: 'GRADED',
+        }),
+      async () => {
+        const rows = await prisma.exam.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          omit: { selectionMaxScore: true },
+          include: {
+            _count: {
+              select: {
+                scripts: true,
+              },
             },
-            select: {
-              id: true,
+            scripts: {
+              where: {
+                status: 'GRADED',
+              },
+              select: {
+                id: true,
+              },
             },
           },
-        },
-      }),
-      prisma.exam.count({ where }),
-    ]);
+        });
+        return rows.map((row) => ({ ...row, selectionMaxScore: null }));
+      },
+      "exams.selectionMaxScore",
+    );
+    const total = await totalPromise;
 
     const mappedExams = exams.map(exam => ({
       ...exam,
@@ -147,27 +185,60 @@ export async function POST(request: NextRequest) {
       console.warn(`[exams] ${selectionMaxScoreWarning}`);
     }
 
-    const exam = await prisma.exam.create({
-      data: {
-        ...rest,
-        examInstructions: examInstructions || null,
-        parsedInstruction: parsedInstruction
-          ? JSON.parse(JSON.stringify(parsedInstruction))
-          : null,
-        selectionStrategy: selectionStrategy || 'BEST_SCORE',
-        selectionMaxScore,
-        createdById: session.userId!,
-      },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
+    // The create writes selectionMaxScore and reads the new row back, so it
+    // fails on the live DB until migration 20261210161858 is applied.
+    // Retry without the column (it stays null until a rubric is attached,
+    // which is its legitimate "not derived yet" state). Remove the fallback
+    // once the migration is deployed.
+    const exam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.create({
+          data: {
+            ...rest,
+            examInstructions: examInstructions || null,
+            parsedInstruction: parsedInstruction
+              ? JSON.parse(JSON.stringify(parsedInstruction))
+              : null,
+            selectionStrategy: selectionStrategy || 'BEST_SCORE',
+            selectionMaxScore,
+            createdById: session.userId!,
           },
-        },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        }),
+      async () => {
+        const row = await prisma.exam.create({
+          data: {
+            ...rest,
+            examInstructions: examInstructions || null,
+            parsedInstruction: parsedInstruction
+              ? JSON.parse(JSON.stringify(parsedInstruction))
+              : null,
+            selectionStrategy: selectionStrategy || 'BEST_SCORE',
+            createdById: session.userId!,
+          },
+          omit: { selectionMaxScore: true },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        });
+        return { ...row, selectionMaxScore: null };
       },
-    });
+      "exams.selectionMaxScore",
+    );
 
     void logActivity({
       userId: session.userId,

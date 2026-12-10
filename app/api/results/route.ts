@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
+import { withMissingColumnFallback } from "@/lib/db-compat";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -46,40 +47,94 @@ export async function GET(request: NextRequest) {
 
     // Special case: Fetch specific result by scriptId for ResultsPageTwo
     if (scriptId) {
-      const result = await prisma.result.findFirst({
-        where: { scriptId, gradedById: session.userId },
-        // Always return the most recent grading for this script. (Re-grading
-        // now replaces prior results, but this ordering also protects any
-        // legacy duplicates from being shown non-deterministically.)
-        orderBy: { gradedAt: "desc" },
-        include: {
-          script: {
-            select: {
-              studentId: true,
-              studentName: true,
-            },
-          },
-          exam: {
-            select: {
-              title: true,
-              courseCode: true,
-              courseName: true,
-            },
-          },
-          questions: {
+      // The questions include selects every QuestionResult column, including
+      // attempted/answerFound, which do not exist on the live DB until
+      // migration 20261210171500 is applied. Retry without them so the
+      // Results page loads instead of 500ing; the page never reads those
+      // two fields. Remove the fallback once the migration is deployed.
+      const result = await withMissingColumnFallback(
+        () =>
+          prisma.result.findFirst({
+            where: { scriptId, gradedById: session.userId },
+            // Always return the most recent grading for this script. (Re-grading
+            // now replaces prior results, but this ordering also protects any
+            // legacy duplicates from being shown non-deterministically.)
+            orderBy: { gradedAt: "desc" },
             include: {
-              rubricQuestion: {
+              script: {
+                select: {
+                  studentId: true,
+                  studentName: true,
+                },
+              },
+              exam: {
+                select: {
+                  title: true,
+                  courseCode: true,
+                  courseName: true,
+                },
+              },
+              questions: {
                 include: {
-                  points: true,
+                  rubricQuestion: {
+                    include: {
+                      points: true,
+                    },
+                  },
+                },
+                orderBy: {
+                  questionId: "asc",
                 },
               },
             },
-            orderBy: {
-              questionId: "asc",
+          }),
+        async () => {
+          const row = await prisma.result.findFirst({
+            where: { scriptId, gradedById: session.userId },
+            orderBy: { gradedAt: "desc" },
+            include: {
+              script: {
+                select: {
+                  studentId: true,
+                  studentName: true,
+                },
+              },
+              exam: {
+                select: {
+                  title: true,
+                  courseCode: true,
+                  courseName: true,
+                },
+              },
+              questions: {
+                omit: { attempted: true, answerFound: true },
+                include: {
+                  rubricQuestion: {
+                    include: {
+                      points: true,
+                    },
+                  },
+                },
+                orderBy: {
+                  questionId: "asc",
+                },
+              },
             },
-          },
+          });
+          // Fill the omitted columns back in with their schema defaults so
+          // both branches return the same shape.
+          if (!row) return row;
+          return {
+            ...row,
+            questions: row.questions.map((q) => ({
+              ...q,
+              attempted: false,
+              answerFound: false,
+            })),
+          };
         },
-      });
+        "question_results.attempted, question_results.answerFound",
+      );
 
       if (!result) {
         return NextResponse.json({ results: [] });
@@ -196,45 +251,103 @@ export async function GET(request: NextRequest) {
     // If export format is requested, return all results without pagination
     if (exportFormat === "csv" || exportFormat === "pdf" || exportFormat === "json") {
       if (exportFormat === "json") {
-        const results = await prisma.result.findMany({
-          where,
-          include: {
-            script: {
-              select: {
-                id: true,
-                filename: true,
-                originalName: true,
-                studentId: true,
-                studentName: true,
-                extractedText: true,
-                filePath: true,
-                status: true,
-              },
-            },
-            exam: {
-              select: {
-                id: true,
-                title: true,
-                courseCode: true,
-                courseName: true,
-                totalMarks: true,
-              },
-            },
-            questions: {
+        // Same missing-column fallback as the scriptId branch above: the
+        // questions include would otherwise 500 on the unmigrated live DB.
+        const results = await withMissingColumnFallback(
+          () =>
+            prisma.result.findMany({
+              where,
               include: {
-                rubricQuestion: {
+                script: {
+                  select: {
+                    id: true,
+                    filename: true,
+                    originalName: true,
+                    studentId: true,
+                    studentName: true,
+                    extractedText: true,
+                    filePath: true,
+                    status: true,
+                  },
+                },
+                exam: {
+                  select: {
+                    id: true,
+                    title: true,
+                    courseCode: true,
+                    courseName: true,
+                    totalMarks: true,
+                  },
+                },
+                questions: {
                   include: {
-                    points: true,
+                    rubricQuestion: {
+                      include: {
+                        points: true,
+                      },
+                    },
+                  },
+                  orderBy: {
+                    questionId: "asc",
                   },
                 },
               },
-              orderBy: {
-                questionId: "asc",
+              orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
+            }),
+          async () => {
+            const rows = await prisma.result.findMany({
+              where,
+              include: {
+                script: {
+                  select: {
+                    id: true,
+                    filename: true,
+                    originalName: true,
+                    studentId: true,
+                    studentName: true,
+                    extractedText: true,
+                    filePath: true,
+                    status: true,
+                  },
+                },
+                exam: {
+                  select: {
+                    id: true,
+                    title: true,
+                    courseCode: true,
+                    courseName: true,
+                    totalMarks: true,
+                  },
+                },
+                questions: {
+                  omit: { attempted: true, answerFound: true },
+                  include: {
+                    rubricQuestion: {
+                      include: {
+                        points: true,
+                      },
+                    },
+                  },
+                  orderBy: {
+                    questionId: "asc",
+                  },
+                },
               },
-            },
+              orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
+            });
+            // Fill the omitted columns back in with their schema defaults so
+            // both branches return the same shape.
+            return rows.map((row) => ({
+              ...row,
+              questions: row.questions.map((q) => ({
+                ...q,
+                attempted: false,
+                answerFound: false,
+              })),
+            }));
           },
-          orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
-        });
+          "question_results.attempted, question_results.answerFound",
+        );
 
         // Map the breakdown JSON for easier consumption in the frontend
         const mappedResults = results.map((result) => {

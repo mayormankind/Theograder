@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 
 // GET /api/exams/[id]/scripts - Get all scripts for an exam
 export async function GET(
@@ -13,13 +14,29 @@ export async function GET(
     
     const { id } = await params;
 
-    // Verify exam belongs to user
-    const exam = await prisma.exam.findFirst({
-      where: {
-        id: id,
-        createdById: session.userId,
-      },
-    });
+    // Verify exam belongs to user. A bare findFirst selects every Exam
+    // column, including selectionMaxScore, which does not exist on the live
+    // DB until migration 20261210161858 is applied. Retry without it; the
+    // row is only used for its totalMarks below. Remove the fallback once
+    // the migration is deployed.
+    const exam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+        }),
+      () =>
+        prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+          omit: { selectionMaxScore: true },
+        }),
+      "exams.selectionMaxScore",
+    );
 
     if (!exam) {
       return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });

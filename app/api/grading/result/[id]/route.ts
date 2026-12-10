@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { logActivity } from '@/lib/services/activity-log';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 
 const updateResultSchema = z.object({
   status: z.enum(['PENDING', 'REVIEWED', 'APPROVED', 'REJECTED']).optional(),
@@ -36,46 +37,109 @@ export async function GET(
     
     const { id } = await params;
 
-    const result = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
-      },
-      include: {
-        script: {
-          select: {
-            id: true,
-            filename: true,
-            originalName: true,
-            studentId: true,
-            studentName: true,
-            extractedText: true,
-            filePath: true,
+    // The questions include selects every QuestionResult column, including
+    // attempted/answerFound, which do not exist on the live DB until
+    // migration 20261210171500 is applied. Retry without them so this
+    // endpoint loads instead of 500ing. Remove the fallback once the
+    // migration is deployed.
+    const result = await withMissingColumnFallback(
+      () =>
+        prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
           },
-        },
-        exam: {
-          select: {
-            id: true,
-            title: true,
-            courseCode: true,
-            courseName: true,
-            totalMarks: true,
-          },
-        },
-        questions: {
           include: {
-            rubricQuestion: {
+            script: {
+              select: {
+                id: true,
+                filename: true,
+                originalName: true,
+                studentId: true,
+                studentName: true,
+                extractedText: true,
+                filePath: true,
+              },
+            },
+            exam: {
+              select: {
+                id: true,
+                title: true,
+                courseCode: true,
+                courseName: true,
+                totalMarks: true,
+              },
+            },
+            questions: {
               include: {
-                points: true,
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+              orderBy: {
+                questionId: 'asc',
               },
             },
           },
-          orderBy: {
-            questionId: 'asc',
+        }),
+      async () => {
+        const row = await prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
           },
-        },
+          include: {
+            script: {
+              select: {
+                id: true,
+                filename: true,
+                originalName: true,
+                studentId: true,
+                studentName: true,
+                extractedText: true,
+                filePath: true,
+              },
+            },
+            exam: {
+              select: {
+                id: true,
+                title: true,
+                courseCode: true,
+                courseName: true,
+                totalMarks: true,
+              },
+            },
+            questions: {
+              omit: { attempted: true, answerFound: true },
+              include: {
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+              orderBy: {
+                questionId: 'asc',
+              },
+            },
+          },
+        });
+        // Fill the omitted columns back in with their schema defaults so
+        // both branches return the same shape.
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+          })),
+        };
       },
-    });
+      "question_results.attempted, question_results.answerFound",
+    );
 
     if (!result) {
       return NextResponse.json(
@@ -105,15 +169,47 @@ export async function PUT(
     
     const { id } = await params;
 
-    const existingResult = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
+    // `questions: true` selects every QuestionResult column, including
+    // attempted/answerFound, which do not exist on the live DB until
+    // migration 20261210171500 is applied. Retry without them so overrides
+    // keep working. Remove the fallback once the migration is deployed.
+    const existingResult = await withMissingColumnFallback(
+      () =>
+        prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
+          },
+          include: {
+            questions: true,
+          },
+        }),
+      async () => {
+        const row = await prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
+          },
+          include: {
+            questions: {
+              omit: { attempted: true, answerFound: true },
+            },
+          },
+        });
+        // Fill the omitted columns back in with their schema defaults so
+        // both branches return the same shape.
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+          })),
+        };
       },
-      include: {
-        questions: true,
-      },
-    });
+      "question_results.attempted, question_results.answerFound",
+    );
 
     if (!existingResult) {
       return NextResponse.json(
@@ -171,62 +267,90 @@ export async function PUT(
       }
     }
 
-    const updatedResult = await prisma.$transaction(async (tx) => {
-      // Apply question overrides, preserving the first original score so a
-      // repeat override does not overwrite the audit trail.
-      for (const detail of overrideDetails) {
-        const questionResult = existingResult.questions.find(
-          q => q.id === detail.questionResultId
-        )!;
+    // The final update reads back every QuestionResult column, including
+    // attempted/answerFound, which do not exist on the live DB until
+    // migration 20261210171500 is applied. If the read-back fails for that
+    // reason the whole transaction rolls back, so retrying it without those
+    // columns is safe. Remove the fallback once the migration is deployed.
+    // (The per-question updates select only id: their return value is
+    // unused, so they never touch the missing columns in either mode.)
+    const runUpdate = (tolerant: boolean) =>
+      prisma.$transaction(async (tx) => {
+        // Apply question overrides, preserving the first original score so a
+        // repeat override does not overwrite the audit trail.
+        for (const detail of overrideDetails) {
+          const questionResult = existingResult.questions.find(
+            q => q.id === detail.questionResultId
+          )!;
 
-        await tx.questionResult.update({
-          where: { id: questionResult.id },
-          data: {
-            score: detail.newScore,
-            feedback: detail.feedback,
-            overridden: true,
-            originalScore: questionResult.overridden
-              ? (questionResult.originalScore ?? questionResult.score)
-              : questionResult.score,
-          },
-        });
-      }
+          await tx.questionResult.update({
+            where: { id: questionResult.id },
+            data: {
+              score: detail.newScore,
+              feedback: detail.feedback,
+              overridden: true,
+              originalScore: questionResult.overridden
+                ? (questionResult.originalScore ?? questionResult.score)
+                : questionResult.score,
+            },
+            select: { id: true },
+          });
+        }
 
-      // Recompute the total from counted-in-total questions only, using the
-      // new scores where an override was applied. A status-only update
-      // (no overrides) leaves the stored total untouched.
-      const totalScore = overrideDetails.length > 0
-        ? existingResult.questions
-            .filter(q => q.countedInTotal)
-            .reduce(
-              (sum, q) => sum + (newScores.get(q.id) ?? q.score),
-              0
-            )
-        : existingResult.totalScore;
+        // Recompute the total from counted-in-total questions only, using the
+        // new scores where an override was applied. A status-only update
+        // (no overrides) leaves the stored total untouched.
+        const totalScore = overrideDetails.length > 0
+          ? existingResult.questions
+              .filter(q => q.countedInTotal)
+              .reduce(
+                (sum, q) => sum + (newScores.get(q.id) ?? q.score),
+                0
+              )
+          : existingResult.totalScore;
 
-      // Update main result
-      const result = await tx.result.update({
-        where: { id: id },
-        data: {
-          status: validatedData.status || existingResult.status,
-          feedback: validatedData.feedback,
-          totalScore,
-        },
-        include: {
-          questions: {
-            include: {
-              rubricQuestion: {
-                include: {
-                  points: true,
+        const questionsInclude = tolerant
+          ? {
+              omit: { attempted: true, answerFound: true },
+              include: {
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
                 },
               },
-            },
+            }
+          : {
+              include: {
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+            };
+
+        // Update main result
+        const result = await tx.result.update({
+          where: { id: id },
+          data: {
+            status: validatedData.status || existingResult.status,
+            feedback: validatedData.feedback,
+            totalScore,
           },
-        },
+          include: {
+            questions: questionsInclude,
+          },
+        });
+
+        return result;
       });
 
-      return result;
-    });
+    const updatedResult = await withMissingColumnFallback(
+      () => runUpdate(false),
+      () => runUpdate(true),
+      "question_results.attempted, question_results.answerFound",
+    );
 
     // Audit-log every override with its reason and before/after scores.
     for (const detail of overrideDetails) {

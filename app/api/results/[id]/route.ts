@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 
 // GET /api/results/[id] - Get individual result details
 export async function GET(
@@ -14,47 +15,111 @@ export async function GET(
     
     const { id } = await params;
 
-    const result = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
-      },
-      include: {
-        script: {
-          select: {
-            id: true,
-            filename: true,
-            originalName: true,
-            studentId: true,
-            studentName: true,
-            extractedText: true,
-            filePath: true,
-            status: true,
+    // The questions include selects every QuestionResult column, including
+    // attempted/answerFound, which do not exist on the live DB until
+    // migration 20261210171500 is applied. Retry without them so this
+    // endpoint loads instead of 500ing. Remove the fallback once the
+    // migration is deployed.
+    const result = await withMissingColumnFallback(
+      () =>
+        prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
           },
-        },
-        exam: {
-          select: {
-            id: true,
-            title: true,
-            courseCode: true,
-            courseName: true,
-            totalMarks: true,
-          },
-        },
-        questions: {
           include: {
-            rubricQuestion: {
+            script: {
+              select: {
+                id: true,
+                filename: true,
+                originalName: true,
+                studentId: true,
+                studentName: true,
+                extractedText: true,
+                filePath: true,
+                status: true,
+              },
+            },
+            exam: {
+              select: {
+                id: true,
+                title: true,
+                courseCode: true,
+                courseName: true,
+                totalMarks: true,
+              },
+            },
+            questions: {
               include: {
-                points: true,
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+              orderBy: {
+                questionId: 'asc',
               },
             },
           },
-          orderBy: {
-            questionId: 'asc',
+        }),
+      async () => {
+        const row = await prisma.result.findFirst({
+          where: {
+            id: id,
+            gradedById: session.userId,
           },
-        },
+          include: {
+            script: {
+              select: {
+                id: true,
+                filename: true,
+                originalName: true,
+                studentId: true,
+                studentName: true,
+                extractedText: true,
+                filePath: true,
+                status: true,
+              },
+            },
+            exam: {
+              select: {
+                id: true,
+                title: true,
+                courseCode: true,
+                courseName: true,
+                totalMarks: true,
+              },
+            },
+            questions: {
+              omit: { attempted: true, answerFound: true },
+              include: {
+                rubricQuestion: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+              orderBy: {
+                questionId: 'asc',
+              },
+            },
+          },
+        });
+        // Fill the omitted columns back in with their schema defaults so
+        // both branches return the same shape.
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+          })),
+        };
       },
-    });
+      "question_results.attempted, question_results.answerFound",
+    );
 
     if (!result) {
       return NextResponse.json(

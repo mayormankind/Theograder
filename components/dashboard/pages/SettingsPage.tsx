@@ -14,12 +14,14 @@ import {
   Eye,
   EyeOff,
   Camera,
+  Compass,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Page } from "@/types";
 import { toast } from "sonner";
 import Image from "next/image";
 import { useUser } from "@/hooks/useUser";
+import { showTourAgain } from "@/lib/onboarding";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -93,6 +95,7 @@ export default function SettingsPage({}: SettingsPageProps) {
     confirm: false,
   });
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [tourReopening, setTourReopening] = useState(false);
   
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -186,6 +189,20 @@ export default function SettingsPage({}: SettingsPageProps) {
       toast.error(err instanceof Error ? err.message : "Failed to upload avatar");
     } finally {
       setAvatarUploading(false);
+    }
+  };
+
+  const handleShowTourAgain = async () => {
+    try {
+      setTourReopening(true);
+      await showTourAgain();
+    } catch (err) {
+      console.error("Error reopening tour:", err);
+      toast.error(
+        err instanceof Error ? err.message : "Could not reopen the tour",
+      );
+    } finally {
+      setTourReopening(false);
     }
   };
 
@@ -655,6 +672,36 @@ export default function SettingsPage({}: SettingsPageProps) {
           </div>
         </div>
       )}
+
+      {/* Getting Started — reopen the first-time tour */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-center gap-2 mb-2">
+          <Compass size={15} className="text-teal-500" />
+          <p className="text-sm font-semibold text-slate-800">
+            Getting started
+          </p>
+        </div>
+        <p className="text-sm text-slate-500">
+          Walk through the five steps to grade your first exam: create an
+          exam, add a rubric, upload scripts, review results and export.
+        </p>
+        <div className="mt-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleShowTourAgain}
+            disabled={tourReopening}
+            className="gap-2"
+          >
+            {tourReopening ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Compass size={14} />
+            )}
+            {tourReopening ? "Opening..." : "Show tour again"}
+          </Button>
+        </div>
+      </div>
 
       {/* Save Button */}
       <div className="flex justify-end">

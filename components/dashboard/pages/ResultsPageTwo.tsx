@@ -375,7 +375,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         className={cn(
           "px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
           isActive
-            ? "bg-emerald-50/40 border-emerald-500 font-semibold"
+            ? "bg-teal-50/40 border-teal-500 font-semibold"
             : "border-transparent text-slate-600",
         )}
         onClick={() => setActiveKey(key)}
@@ -395,7 +395,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             className={cn(
               "text-xs font-mono font-bold px-2 py-0.5 rounded-full border",
               counted
-                ? "text-emerald-600 bg-emerald-50/80 border-emerald-100"
+                ? "text-teal-600 bg-teal-50/80 border-teal-100"
                 : "text-slate-500 bg-slate-100 border-slate-200",
             )}
           >
@@ -430,8 +430,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
     return (
       <div className="flex items-center justify-center min-h-[500px] w-full px-4">
         <div className="flex flex-col items-center justify-center max-w-md w-full gap-5 px-6 py-10 text-center bg-white rounded-2xl border border-slate-100 shadow-sm animate-in fade-in zoom-in duration-300">
-          <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/50 shadow-inner">
-            <FileText size={22} className="text-emerald-600" />
+          <div className="w-14 h-14 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center border border-teal-100/50 shadow-inner">
+            <FileText size={22} className="text-teal-600" />
           </div>
           <div className="space-y-1.5">
             <h3 className="text-base font-bold text-slate-800 tracking-tight">No Script Selected</h3>
@@ -554,7 +554,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   <button
                     onClick={startEditMatric}
                     title="Edit matric number"
-                    className="text-slate-400 hover:text-emerald-600 transition-colors"
+                    className="text-slate-400 hover:text-teal-600 transition-colors"
                   >
                     <Pen size={12} />
                   </button>
@@ -573,13 +573,13 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     placeholder="e.g. BIO/2021/047"
                     autoFocus
                     disabled={savingMatric}
-                    className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono text-slate-800 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 disabled:opacity-50"
+                    className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono text-slate-800 outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100 disabled:opacity-50"
                   />
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleSaveMatric}
                       disabled={savingMatric}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors"
                     >
                       {savingMatric ? (
                         <Loader2 size={12} className="animate-spin" />
@@ -599,7 +599,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 </div>
               ) : (
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-emerald-600 flex items-center justify-center text-white shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-teal-600 flex items-center justify-center text-white shrink-0">
                     <Hash size={16} />
                   </div>
                   <div className="flex flex-col min-w-0">
@@ -641,12 +641,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           </div>
 
           {/* Sidebar Running Total Box */}
-          <div className="mx-4 p-4 bg-emerald-50/50 border border-emerald-100 rounded-xl shadow-sm select-none">
+          <div className="mx-4 p-4 bg-teal-50/50 border border-teal-100 rounded-xl shadow-sm select-none">
             <div className="flex justify-between items-center">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                 Running Total
               </span>
-              <span className="text-xl font-extrabold text-emerald-600 font-mono">
+              <span className="text-xl font-extrabold text-teal-600 font-mono">
                 {totalScore}
                 <span className="text-xs text-slate-400 font-semibold font-mono">
                   /{totalMax}
@@ -709,7 +709,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     {activePart.partLabel ? `: Part ${activePart.partLabel}` : ""}
                   </h3>
                   <div className={cn("flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border shadow-sm", {
-                    "bg-emerald-50 border-emerald-100 text-emerald-700": activePart.confidence >= 85,
+                    "bg-teal-50 border-teal-100 text-teal-700": activePart.confidence >= 85,
                     "bg-blue-50 border-blue-100 text-blue-700": activePart.confidence >= 70 && activePart.confidence < 85,
                     "bg-amber-50 border-amber-100 text-amber-700": activePart.confidence >= 55 && activePart.confidence < 70,
                     "bg-red-50 border-red-100 text-red-700": activePart.confidence < 55,
@@ -733,7 +733,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       the lowest counted answer will drop out.
                     </p>
                   ) : (
-                    <p className="text-xs font-semibold text-emerald-700">
+                    <p className="text-xs font-semibold text-teal-700">
                       Counted in total
                     </p>
                   )}
@@ -792,7 +792,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     AI Concept Verification
                   </h4>
                   <div className="score-display flex items-baseline select-none">
-                    <span className="score-big text-3xl font-extrabold text-emerald-600 font-mono">
+                    <span className="score-big text-3xl font-extrabold text-teal-600 font-mono">
                       {overrides[activeKey] !== undefined
                         ? round2(parseFloat(overrides[activeKey]) || 0)
                         : round2(activePart.score)}
@@ -809,10 +809,10 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     const statusConfig = {
                       matched: {
                         icon: <CheckCircle2 size={16} />,
-                        iconClass: "text-emerald-500",
-                        barClass: "bg-emerald-500",
+                        iconClass: "text-teal-500",
+                        barClass: "bg-teal-500",
                         label: "Matched",
-                        labelClass: "text-emerald-600",
+                        labelClass: "text-teal-600",
                         explanation:
                           "Key concept successfully matched with high semantic similarity.",
                       },
@@ -961,7 +961,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   <button
                     onClick={handleFinalize}
                     disabled={finalizeBlocked}
-                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs text-white bg-emerald-600 shadow-sm transition-all hover:bg-emerald-700 disabled:opacity-50"
+                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs text-white bg-teal-600 shadow-sm transition-all hover:bg-teal-700 disabled:opacity-50"
                   >
                     {finalizing ? (
                       <Loader2 size={12} className="animate-spin" />

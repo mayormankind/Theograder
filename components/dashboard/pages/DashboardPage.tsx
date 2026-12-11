@@ -222,9 +222,9 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
       delta: "",
       positive: true,
       icon: TrendingUp,
-      color: "text-violet-600",
-      bg: "bg-violet-50",
-      ring: "ring-violet-100",
+      color: "text-slate-600",
+      bg: "bg-slate-50",
+      ring: "ring-slate-100",
     },
   ];
 
@@ -242,8 +242,8 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
     GRADING_STARTED: { icon: Activity, color: "text-amber-600", bg: "bg-amber-50" },
     EXAM_CREATED: {
       icon: BookOpen,
-      color: "text-violet-600",
-      bg: "bg-violet-50",
+      color: "text-slate-600",
+      bg: "bg-slate-50",
     },
     USER_LOGIN: { icon: LogIn, color: "text-slate-600", bg: "bg-slate-50" },
   };

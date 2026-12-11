@@ -311,7 +311,7 @@ html[data-theme="dark"]
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
-  :is(.bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/80, .bg-teal-50\/20, .bg-teal-50\/50, .hover\:bg-teal-50\/30:hover, .hover\:bg-teal-50\/80:hover, .hover\:bg-teal-100\/50:hover) {
+  :is(.bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/80, .bg-teal-50\/20, .bg-teal-50\/40, .bg-teal-50\/50, .bg-teal-50\/80, .hover\:bg-teal-50\/30:hover, .hover\:bg-teal-50\/80:hover, .hover\:bg-teal-100\/50:hover) {
   background-color: rgba(45, 212, 168, 0.12);
 }
 html[data-theme="dark"]

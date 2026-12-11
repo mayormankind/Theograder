@@ -497,10 +497,10 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
                   <div className="flex items-center gap-4 flex-1 min-w-0">
                     <div className={cn(
                       'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                      isImg ? 'bg-violet-50 ring-1 ring-violet-200' : 'bg-blue-50 ring-1 ring-blue-200',
+                      isImg ? 'bg-slate-50 ring-1 ring-slate-200' : 'bg-blue-50 ring-1 ring-blue-200',
                     )}>
                       {isImg ? (
-                        <ImageIcon size={15} className="text-violet-600" />
+                        <ImageIcon size={15} className="text-slate-600" />
                       ) : (
                         <FileText size={15} className="text-blue-600" />
                       )}

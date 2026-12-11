@@ -9,14 +9,14 @@ export default function Testimonials() {
       author: "Human-in-the-loop by design",
       role: "You are always the final authority",
       icon: Scale,
-      color: "#1a6b3c",
+      color: "#0f766e",
     },
     {
       text: "An unanswered question gets an explicit zero — never a silent gap. And when the AI provider is unreachable, grading aborts instead of fabricating a score.",
       author: "Grading integrity",
       role: "Deterministic pipeline, honest failures",
       icon: ShieldCheck,
-      color: "#2563eb",
+      color: "#38618c",
       featured: true,
     },
     {
@@ -24,7 +24,7 @@ export default function Testimonials() {
       author: "Local by design",
       role: "Built around actual exam scripts",
       icon: MapPin,
-      color: "#7c3aed",
+      color: "#0f1f3d",
     },
   ];
 

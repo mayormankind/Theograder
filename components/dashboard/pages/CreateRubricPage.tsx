@@ -405,8 +405,8 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
       description: 'Copy and paste your marking scheme from any document',
       icon: Type,
       subtitle: 'Fast • 2-minute setup',
-      color: 'bg-green-50 border-green-200 hover:bg-green-100',
-      iconColor: 'text-green-600',
+      color: 'bg-teal-50 border-teal-200 hover:bg-teal-100',
+      iconColor: 'text-teal-600',
     },
     {
       id: 'manual' as InputMethod,
@@ -821,7 +821,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   method.color
                 )}
               >
-                <div className={cn('flex h-12 w-12 items-center justify-center rounded-lg', method.iconColor === 'text-blue-600' ? 'bg-blue-100' : method.iconColor === 'text-green-600' ? 'bg-green-100' : 'bg-slate-100')}>
+                <div className={cn('flex h-12 w-12 items-center justify-center rounded-lg', method.iconColor === 'text-blue-600' ? 'bg-blue-100' : method.iconColor === 'text-teal-600' ? 'bg-teal-100' : 'bg-slate-100')}>
                   <Icon size={20} className={method.iconColor} />
                 </div>
                 <div className="flex-1">
@@ -922,7 +922,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   onChange={(e) => setPastedText(e.target.value)}
                   placeholder="Copy and paste your marking scheme from any document (Word, PDF, email, etc.)..."
                   rows={12}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 outline-none focus:border-green-400 focus:bg-white focus:ring-2 focus:ring-green-100 transition-all resize-none"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all resize-none"
                 />
                 <div className="flex items-center justify-between mt-4">
                   <p className="text-xs text-slate-400">
@@ -931,7 +931,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   <button
                     onClick={handleTextExtraction}
                     disabled={loading || !pastedText.trim()}
-                    className="flex items-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                    className="flex items-center gap-2 rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                   >
                     {loading ? (
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />

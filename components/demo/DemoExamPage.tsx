@@ -13,9 +13,9 @@ import {
   CheckCircle2,
   ChevronRight,
   FileText,
-  Hash,
+  Check,
+  Flag,
   MinusCircle,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   XCircle,
@@ -37,7 +37,7 @@ function isNotAttempted(r: GradingResult): boolean {
 
 function confidenceBadge(confidence: number): string {
   if (confidence >= 85) return "bg-teal-50 border-teal-100 text-teal-700";
-  if (confidence >= 70) return "bg-blue-50 border-blue-100 text-blue-700";
+  if (confidence >= 70) return "bg-slate-100 border-slate-200 text-slate-700";
   if (confidence >= 55) return "bg-amber-50 border-amber-100 text-amber-700";
   return "bg-red-50 border-red-100 text-red-700";
 }
@@ -50,7 +50,7 @@ const STATUS_CONFIG = {
     label: "Matched",
     labelClass: "text-teal-600",
     explanation:
-      "Key concept successfully matched with high semantic similarity.",
+      "This point from the marking scheme is in the answer.",
   },
   partial: {
     icon: <MinusCircle size={16} />,
@@ -59,16 +59,16 @@ const STATUS_CONFIG = {
     label: "Partial",
     labelClass: "text-amber-500",
     explanation:
-      "Mentioned concept partially matched but lacks full clarification.",
+      "Partly there, but the answer does not fully explain this point.",
   },
   missing: {
     icon: <XCircle size={16} />,
     iconClass: "text-red-500",
     barClass: "bg-red-400",
     label: "Missed",
-    labelClass: "text-slate-400",
+    labelClass: "text-slate-600",
     explanation:
-      "Concept missing or not detected in the student response text.",
+      "This point is not in the student's answer.",
   },
 } as const;
 
@@ -97,13 +97,13 @@ export default function DemoExamPage() {
   ).length;
 
   return (
-    <div className="demo-shell min-h-screen text-foreground pt-[82px]">
+    <div className="demo-shell min-h-screen bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100 pt-[82px]">
       {/* Demo banner: on every demo screen, sample data is labelled. */}
       <div className="bg-amber-50 border-b border-amber-200">
         <div className="mx-auto max-w-6xl px-4 py-3 flex items-start gap-3">
           <Sparkles size={16} className="text-amber-600 mt-0.5 shrink-0" />
           <p className="text-sm text-amber-800 leading-relaxed">
-            <span className="font-bold">Demo data: sample only.</span>{" "}
+            <span className="font-semibold">Demo data: sample only.</span>{" "}
             These scripts, matric numbers, answers and marks are fictional
             samples written for this demo. They are not real student results,
             and no grading run was performed to produce them.
@@ -114,36 +114,36 @@ export default function DemoExamPage() {
       <div className="mx-auto max-w-6xl px-4 py-8">
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors mb-6"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-800 transition-colors mb-6"
         >
-          <ArrowLeft size={15} className="opacity-75" />
+          <ArrowLeft size={16} className="opacity-75" />
           Back to home
         </Link>
 
         {/* Exam header */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm px-6 py-6 mb-6">
+        <div className="bg-[#fffdf8] rounded-lg border border-[#e3ddd0] shadow-sm px-6 py-6 mb-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-lg font-bold text-slate-800 tracking-tight uppercase">
+                <span className="text-lg font-semibold text-slate-800 tracking-tight uppercase">
                   {DEMO_EXAM.courseCode}
                 </span>
-                <span className="rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
+                <span className="rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
                   Demo data
                 </span>
-                <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-500">
+                <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
                   {DEMO_EXAM.examLabel}
                 </span>
               </div>
-              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+              <h1 className="text-2xl font-semibold text-slate-900 mt-1">
                 {DEMO_EXAM.examTitle}
               </h1>
-              <p className="text-sm text-slate-500 mt-1">
+              <p className="text-sm text-slate-600 mt-1">
                 {DEMO_EXAM.courseName} · {DEMO_EXAM.instructions}
               </p>
             </div>
-            <div className="text-right shrink-0">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            <div className="text-left sm:text-right shrink-0">
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-600">
                 Grading rule
               </div>
               <div className="text-sm font-semibold text-slate-700 mt-1">
@@ -175,18 +175,18 @@ export default function DemoExamPage() {
                   className={cn(
                     "inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors",
                     isActive
-                      ? "bg-teal-600 border-teal-600 text-white shadow-sm"
-                      : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50",
+                      ? "bg-[#0f766e] border-[#0f766e] text-white shadow-sm"
+                      : "bg-[#fffdf8] border-[#e3ddd0] text-slate-600 hover:bg-[#f7f2e7]",
                   )}
                 >
-                  <Hash size={14} className={isActive ? "text-white" : "text-slate-400"} />
-                  <span className="font-mono">{script.matricNumber}</span>
+                  <span className="font-mono tabular-nums">{script.matricNumber}</span>
                   <span
                     className={cn(
-                      "font-mono text-xs",
-                      isActive ? "text-teal-100" : "text-slate-400",
+                      "inline-flex items-center gap-1.5 font-mono tabular-nums text-xs",
+                      isActive ? "text-white" : "text-slate-600",
                     )}
                   >
+                    <Check size={14} className={isActive ? "text-white" : "text-teal-600"} />
                     {totals.total}/{totals.max}
                   </span>
                 </button>
@@ -196,16 +196,16 @@ export default function DemoExamPage() {
         </div>
 
         {/* Result viewer: modelled on the dashboard results review screen */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="bg-[#fffdf8] rounded-lg border border-[#e3ddd0] shadow-sm overflow-hidden">
           {/* Breadcrumb */}
           <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-200 text-sm">
-            <span className="font-medium text-slate-500">Scripts</span>
+            <span className="font-medium text-slate-600">Scripts</span>
             <ChevronRight size={14} className="text-slate-300" />
             <span className="font-semibold text-slate-700">Review Script</span>
-            <span className="font-mono text-xs text-slate-400 truncate">
+            <span className="font-mono tabular-nums text-xs text-slate-600 truncate">
               · {activeScript.matricNumber}
             </span>
-            <span className="ml-auto rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
+            <span className="ml-auto rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
               Demo data
             </span>
           </div>
@@ -215,13 +215,13 @@ export default function DemoExamPage() {
             <div className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-slate-200 bg-[#f8fafc] flex flex-col justify-between py-6 shrink-0">
               <div>
                 <div className="px-6 pb-4 border-b border-slate-200/80 mb-4">
-                  <div className="text-lg font-bold text-slate-800 tracking-tight uppercase">
+                  <div className="text-lg font-semibold text-slate-800 tracking-tight uppercase">
                     {DEMO_EXAM.courseCode}
                   </div>
-                  <div className="text-xs text-slate-400 font-medium">
+                  <div className="text-xs text-slate-600 font-medium">
                     {DEMO_EXAM.courseName}
                   </div>
-                  <div className="text-xs text-slate-400 font-medium mt-1">
+                  <div className="text-xs text-slate-600 font-medium mt-1">
                     {attemptedCount} of {activeScript.results.length} questions attempted
                   </div>
                 </div>
@@ -237,7 +237,7 @@ export default function DemoExamPage() {
                       <div
                         key={key}
                         className={cn(
-                          "flex items-center justify-between px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
+                          "flex items-center justify-between px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
                           isActive
                             ? "bg-teal-50/40 border-teal-500 font-semibold"
                             : "border-transparent text-slate-600",
@@ -245,32 +245,38 @@ export default function DemoExamPage() {
                         onClick={() => setActiveKey(key)}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="text-xs font-mono font-bold text-slate-400">
+                          <span className="text-xs font-mono tabular-nums font-semibold text-slate-600">
                             Q{result.questionNumber}
                           </span>
                           {notAttempted ? (
-                            <span className="text-sm text-slate-400 italic">
+                            <span className="text-sm text-slate-600 italic">
                               Not attempted
                             </span>
                           ) : dropped ? (
-                            <span className="text-sm text-slate-400">
+                            <span className="text-sm text-slate-600">
                               Dropped · best 3 rule
                             </span>
                           ) : null}
                         </div>
                         {notAttempted ? (
-                          <span className="text-xs font-mono text-slate-400 font-bold bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                          <span className="text-xs font-mono tabular-nums text-slate-600 font-semibold">
                             0/{result.maxScore}
                           </span>
                         ) : (
                           <span
                             className={cn(
-                              "text-xs font-mono font-bold px-2 py-0.5 rounded-full border",
+                              "inline-flex items-center gap-1.5 text-xs font-mono tabular-nums font-semibold",
                               dropped
-                                ? "text-slate-400 bg-slate-100 border-slate-200 line-through"
-                                : "text-teal-600 bg-teal-50/80 border-teal-100",
+                                ? "text-slate-600 line-through"
+                                : "text-slate-800",
                             )}
                           >
+                            {!dropped &&
+                              (result.needsReview ? (
+                                <Flag size={14} className="shrink-0 text-amber-600" />
+                              ) : (
+                                <Check size={14} className="shrink-0 text-teal-600" />
+                              ))}
                             {round2(result.score)}/{result.maxScore}
                           </span>
                         )}
@@ -282,12 +288,12 @@ export default function DemoExamPage() {
 
               {/* Running total: counted questions only */}
               <div className="mx-4 p-4 bg-teal-50/50 border border-teal-100 rounded-xl flex justify-between items-center shadow-sm select-none">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-600">
                   Running Total
                 </span>
-                <span className="text-xl font-extrabold text-teal-600 font-mono">
+                <span className="text-xl font-semibold text-teal-700 font-mono tabular-nums">
                   {total}
-                  <span className="text-xs text-slate-400 font-semibold font-mono">
+                  <span className="text-xs text-slate-600 font-semibold font-mono tabular-nums">
                     /{max}
                   </span>
                 </span>
@@ -300,11 +306,11 @@ export default function DemoExamPage() {
                 <div className="flex-1 flex flex-col min-w-0">
                   <div className="mb-6">
                     <div className="flex items-center justify-between flex-wrap gap-3 mb-3 select-none">
-                      <h3 className="text-lg font-bold text-slate-800">
+                      <h3 className="text-lg font-semibold text-slate-800">
                         Question {activePart.questionNumber}
                       </h3>
                       {isNotAttempted(activePart) ? (
-                        <span className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border shadow-sm bg-slate-50 border-slate-200 text-slate-500">
+                        <span className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border shadow-sm bg-slate-50 border-slate-200 text-slate-600">
                           Not attempted
                         </span>
                       ) : (
@@ -314,17 +320,25 @@ export default function DemoExamPage() {
                             confidenceBadge(activePart.confidence),
                           )}
                         >
-                          <ShieldCheck size={10} />
-                          {activePart.confidence}% Confident
+                          <ShieldCheck size={14} />
+                          Marking confidence {activePart.confidence}%
                         </div>
                       )}
                     </div>
-                    <p className="text-sm italic text-slate-500 leading-relaxed border-l-4 border-slate-300 pl-4 py-2 bg-slate-50 rounded-r-lg">
+                    <p className="text-sm italic text-slate-600 leading-relaxed border-l-4 border-slate-300 pl-4 py-2 bg-slate-50 rounded-r-lg">
                       &quot;{activePart.questionText}&quot;
                     </p>
+                    {activePart.needsReview && !isNotAttempted(activePart) && (
+                      <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-amber-700">
+                        <Flag size={14} className="mt-0.5 shrink-0" />
+                        <span>
+                          Needs review: {activePart.reviewReason || "check this answer against the original script before finalising."}
+                        </span>
+                      </p>
+                    )}
                     {activePart.countedInTotal === false &&
                       !isNotAttempted(activePart) && (
-                        <p className="text-xs text-slate-500 mt-3 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                        <p className="text-xs text-slate-600 mt-3 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                           Dropped from the total by the best 3 rule: this
                           student attempted 4 questions and this was the
                           lowest score ({round2(activePart.score)}/
@@ -334,20 +348,20 @@ export default function DemoExamPage() {
                   </div>
 
                   {/* Student written response */}
-                  <div className="rounded-xl border border-slate-200 p-5 mb-6 bg-white shadow-sm">
+                  <div className="rounded-lg border border-[#e3ddd0] border-l-4 border-l-[#e8c9c0] p-5 mb-6 bg-[#fffdf8] shadow-sm dark:border-[#2a332e] dark:border-l-[#4a3530]">
                     <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-                      <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Student&apos;s Written Answer
+                      <h4 className="text-xs font-medium text-slate-600">
+                        Student&apos;s written answer, as read from the script
                       </h4>
                       {!isNotAttempted(activePart) && (
-                        <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200/50 px-3 py-0.5 text-xs font-semibold flex items-center gap-1.5 font-mono">
-                          <RefreshCw size={10} className="text-slate-400" />
-                          {activePart.similarityScore}% match
+                        <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200/50 px-3 py-0.5 text-xs font-semibold flex items-center gap-1.5 font-mono tabular-nums">
+                          <Check size={14} className="text-teal-600" />
+                          Checked against the marking scheme
                         </span>
                       )}
                     </div>
                     {isNotAttempted(activePart) ? (
-                      <p className="text-sm leading-relaxed text-slate-400 italic pl-1">
+                      <p className="text-sm leading-relaxed text-slate-600 italic pl-1">
                         Not Attempted: no answer was written for this question,
                         so it scores 0 and does not count towards the total.
                       </p>
@@ -361,16 +375,16 @@ export default function DemoExamPage() {
                   {/* Grading breakdown */}
                   <div className="border border-slate-200 rounded-xl bg-slate-50/50 overflow-hidden shadow-sm flex-1 flex flex-col mb-6">
                     <div className="flex justify-between items-center px-6 py-4 bg-white border-b border-slate-200">
-                      <h4 className="text-sm font-bold text-slate-800 tracking-wide">
-                        AI Concept Verification
+                      <h4 className="text-sm font-semibold text-slate-800">
+                        Marking scheme check
                       </h4>
                       <div className="flex items-baseline select-none">
-                        <span className="text-3xl font-extrabold text-teal-600 font-mono">
+                        <span className="text-3xl font-semibold text-teal-700 font-mono tabular-nums">
                           {isNotAttempted(activePart)
                             ? 0
                             : round2(activePart.score)}
                         </span>
-                        <span className="text-sm text-slate-400 font-bold font-mono">
+                        <span className="text-sm text-slate-600 font-semibold font-mono tabular-nums">
                           /{activePart.maxScore}
                         </span>
                       </div>
@@ -391,10 +405,10 @@ export default function DemoExamPage() {
                                 {statusConfig.icon}
                               </div>
                               <div className="flex-1 min-w-0">
-                                <span className="block text-sm font-bold text-slate-700 mb-1">
+                                <span className="block text-sm font-semibold text-slate-700 mb-1">
                                   {item.concept}
                                 </span>
-                                <span className="block text-xs text-slate-400 leading-normal">
+                                <span className="block text-xs text-slate-600 leading-normal">
                                   {statusConfig.explanation}
                                 </span>
                               </div>
@@ -407,12 +421,9 @@ export default function DemoExamPage() {
                                     }}
                                   ></div>
                                 </div>
-                                <span className="text-xs font-mono font-bold text-slate-500 min-w-[28px]">
-                                  {item.similarity.toFixed(2)}
-                                </span>
                               </div>
                               <span
-                                className={`text-sm font-mono font-bold ${statusConfig.labelClass} shrink-0 text-right`}
+                                className={`text-sm font-mono tabular-nums font-semibold ${statusConfig.labelClass} shrink-0 text-right`}
                               >
                                 {statusConfig.label}
                               </span>
@@ -422,7 +433,7 @@ export default function DemoExamPage() {
                       )}
                       {(activePart.conceptSimilarities ?? []).length ===
                         0 && (
-                        <div className="p-8 text-center text-slate-400 italic">
+                        <div className="p-8 text-center text-slate-600 italic">
                           <Sparkles
                             size={24}
                             className="mx-auto mb-2 text-slate-300"
@@ -437,10 +448,10 @@ export default function DemoExamPage() {
                   {/* Bottom total + note */}
                   <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none flex-wrap gap-3">
                     <div>
-                      <p className="text-sm font-bold text-slate-800">
+                      <p className="text-sm font-semibold text-slate-800">
                         Total marks: {total}/{max}
                       </p>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                      <p className="text-xs text-slate-600 mt-0.5">
                         Best 3 of {activeScript.results.length} questions
                         count · In the real product, a lecturer reviews every
                         score and can override it before finalising.
@@ -449,8 +460,8 @@ export default function DemoExamPage() {
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex items-center justify-center text-slate-400 italic">
-                  <FileText size={20} className="mr-2" />
+                <div className="flex-1 flex items-center justify-center text-slate-600 italic">
+                  <FileText size={18} className="mr-2" />
                   Select a question from the sidebar to inspect grading details.
                 </div>
               )}
@@ -459,12 +470,12 @@ export default function DemoExamPage() {
         </div>
 
         {/* CTA */}
-        <div className="mt-6 bg-white rounded-2xl border border-slate-200 shadow-sm px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="mt-6 bg-[#fffdf8] rounded-lg border border-[#e3ddd0] shadow-sm px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-slate-800">
+            <h2 className="text-base font-semibold text-slate-800">
               Grade your own scripts this way
             </h2>
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-600 mt-1">
               Upload scanned scripts and a marking scheme, and TheoGrader
               scores every answer against your rubric. You stay the final
               authority on every mark.
@@ -473,13 +484,13 @@ export default function DemoExamPage() {
           <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#e3ddd0] bg-[#fffdf8] px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
             >
               Back to home
             </Link>
             <Link
               href="/auth/signup"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-700 transition-colors shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#115e59] transition-colors shadow-sm"
             >
               Create a free account
               <ArrowRight size={14} />
@@ -487,12 +498,12 @@ export default function DemoExamPage() {
           </div>
         </div>
 
-        <p className="text-xs text-slate-400 mt-6 leading-relaxed">
+        <p className="text-xs text-slate-600 mt-6 leading-relaxed">
           About this demo: the answers, scores and confidence values above are
           illustrative samples, not the output of a live grading run. Real
-          grading uses vision OCR on scanned handwriting and semantic scoring
-          against a lecturer supplied rubric, and every score is reviewed by
-          the lecturer before it counts.
+          grading reads the scanned handwriting and marks each answer
+          against the lecturer&apos;s marking scheme, and every score is reviewed
+          by the lecturer before it counts.
         </p>
       </div>
     </div>

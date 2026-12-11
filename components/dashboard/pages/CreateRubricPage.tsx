@@ -396,8 +396,8 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
       description: 'Upload your model answer sheet (PDF, Word, or image)',
       icon: Upload,
       subtitle: 'Best UX • 2-minute setup',
-      color: 'bg-blue-50 border-blue-200 hover:bg-blue-100',
-      iconColor: 'text-blue-600',
+      color: 'bg-slate-50 border-slate-200 hover:bg-slate-100',
+      iconColor: 'text-slate-600',
     },
     {
       id: 'paste' as InputMethod,
@@ -480,7 +480,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
         {/* Confidence Indicator */}
         {extractionResult?.confidence && (
           <div className="flex items-center gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4">
-            <FileWarning size={15} className="text-amber-500" />
+            <FileWarning size={16} className="text-amber-500" />
             <div>
               <p className="text-xs font-semibold text-amber-800">
                 AI Confidence: {Math.round(extractionResult.confidence * 100)}%
@@ -495,7 +495,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
         {/* Error Display */}
         {error && (
           <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-            <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+            <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
             <div>
               <p className="text-xs font-semibold text-red-800">Error</p>
               <p className="text-xs text-red-600 mt-0.5">{error}</p>
@@ -507,17 +507,17 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 Rubric Title
               </label>
               <input
                 value={extractedRubric.title}
                 onChange={(e) => setExtractedRubric({ ...extractedRubric, title: e.target.value })}
-                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 Associate with Exam
               </label>
               <div className="relative">
@@ -525,7 +525,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   value={selectedExamId}
                   onChange={(e) => setSelectedExamId(e.target.value)}
                   disabled={examsLoading}
-                  className="h-9 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-3 pr-10 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all disabled:opacity-50"
+                  className="h-9 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-3 pr-10 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors disabled:opacity-50"
                 >
                   <option value="">Save as Template</option>
                   {exams.map((exam) => (
@@ -538,26 +538,26 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
               </div>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 Course Code
               </label>
               <input
                 value={extractedRubric.courseCode || ''}
                 onChange={(e) => setExtractedRubric({ ...extractedRubric, courseCode: e.target.value })}
-                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
               />
             </div>
             <div className="grid grid-cols-2 gap-4 sm:col-span-2">
               <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Total Marks
                 </label>
                 <div className="flex h-9 items-center rounded-lg border border-teal-200 bg-teal-50 px-3">
-                  <span className="text-sm font-bold text-teal-700">{extractedRubric.totalMarks} marks</span>
+                  <span className="text-sm font-semibold text-teal-700">{extractedRubric.totalMarks} marks</span>
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Questions
                 </label>
                 <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-3">
@@ -575,14 +575,14 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
             const qTotal = question.parts.reduce((a, p) => a + p.marks, 0);
 
             return (
-              <div key={qIndex} className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden transition-all duration-200 hover:border-slate-300">
+              <div key={qIndex} className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden transition-colors duration-200 hover:border-slate-300">
                 {/* Question Header */}
                 <div
                   className="flex items-center gap-3 px-5 py-4 cursor-pointer hover:bg-slate-50/50 transition-colors select-none"
                   onClick={() => toggleQuestion(qIndex)}
                 >
                   <GripVertical size={14} className="text-slate-300 shrink-0 cursor-grab" />
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f1f3d] text-xs font-bold text-white">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0f1f3d] text-xs font-semibold text-white">
                     {qIndex + 1}
                   </div>
                   <div className="flex-1 min-w-0">
@@ -596,7 +596,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                             setExtractedRubric({ ...extractedRubric, questions: updatedQuestions });
                           }}
                           placeholder="Q1"
-                          className="w-16 font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-sm outline-none focus:border-teal-400 focus:bg-white"
+                          className="w-16 font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-sm outline-none focus:border-teal-400 focus:bg-white"
                         />
                         <input
                           value={question.questionText}
@@ -611,7 +611,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                       </div>
                     ) : (
                       <div className="flex gap-2 items-center">
-                        <span className="text-sm font-bold text-slate-800 shrink-0">{question.questionNumber || `Q${qIndex + 1}`}:</span>
+                        <span className="text-sm font-semibold text-slate-800 shrink-0">{question.questionNumber || `Q${qIndex + 1}`}:</span>
                         <p className="text-sm font-medium text-slate-800 truncate">
                           {question.questionText || <span className="text-slate-400 italic">No question text yet</span>}
                         </p>
@@ -619,10 +619,10 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                     )}
                   </div>
                   <div className="flex items-center gap-3 shrink-0" onClick={(e) => e.stopPropagation()}>
-                    <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700 ring-1 ring-teal-200">
+                    <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700 ring-1 ring-teal-200">
                       {qTotal} marks
                     </span>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-xs text-slate-400">
                       {question.parts.length} part{question.parts.length !== 1 ? 's' : ''}
                     </span>
                     <button
@@ -631,14 +631,14 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-red-50 hover:text-red-450 transition-colors"
                       title="Delete Question"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={14} />
                     </button>
                     <button
                       type="button"
                       onClick={() => toggleQuestion(qIndex)}
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors"
                     >
-                      {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                     </button>
                   </div>
                 </div>
@@ -649,15 +649,15 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                     {question.parts.map((part, pIndex) => (
                       <div key={pIndex} className="px-5 py-4">
                         <div className="flex items-center gap-3 mb-3">
-                          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-teal-50 ring-1 ring-teal-200 text-[11px] font-bold text-teal-600">
+                          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-teal-50 ring-1 ring-teal-200 text-xs font-semibold text-teal-600">
                             {part.label || String.fromCharCode(97 + pIndex)}
                           </div>
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                             Part {(part.label || String.fromCharCode(97 + pIndex)).toUpperCase()}
                           </p>
                           <div className="ml-auto flex items-center gap-3">
                             <div className="flex items-center gap-1.5">
-                              <label className="text-[11px] text-slate-500 font-medium">Label:</label>
+                              <label className="text-xs text-slate-500 font-medium">Label:</label>
                               <input
                                 type="text"
                                 value={part.label}
@@ -670,7 +670,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                               />
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <label className="text-[11px] text-slate-500 font-medium">Marks:</label>
+                              <label className="text-xs text-slate-500 font-medium">Marks:</label>
                               <input
                                 type="number"
                                 value={part.marks}
@@ -704,14 +704,14 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                               className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-red-50 hover:text-red-400 transition-colors"
                               title="Delete Part"
                             >
-                              <Trash2 size={12} />
+                              <Trash2 size={14} />
                             </button>
                           </div>
                         </div>
 
                         <div>
-                          <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 mb-1.5">
-                            <BookOpen size={11} className="text-slate-400" /> Expected Answer / Model Answer
+                          <label className="flex items-center gap-1 text-xs font-semibold text-slate-500 mb-1.5">
+                            <BookOpen size={14} className="text-slate-400" /> Expected Answer / Model Answer
                           </label>
                           <textarea
                             value={part.expectedAnswer}
@@ -722,7 +722,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                             }}
                             placeholder="Enter the model answer or key explanation…"
                             rows={3}
-                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all resize-none placeholder:text-slate-400"
+                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors resize-none placeholder:text-slate-400"
                           />
                         </div>
                       </div>
@@ -735,7 +735,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                         onClick={() => addPart(qIndex)}
                         className="flex items-center gap-1.5 text-xs font-medium text-teal-600 hover:text-teal-700 transition-colors"
                       >
-                        <Plus size={13} />
+                        <Plus size={14} />
                         Add Sub-Part
                       </button>
                     </div>
@@ -750,18 +750,18 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
         <button
           type="button"
           onClick={addQuestion}
-          className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-white py-4 text-sm font-medium text-slate-500 hover:border-teal-300 hover:text-teal-600 hover:bg-teal-50/30 transition-all w-full animate-fadeIn"
+          className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-white py-4 text-sm font-medium text-slate-500 hover:border-teal-300 hover:text-teal-600 hover:bg-teal-50/30 transition-colors w-full animate-fadeIn"
         >
-          <Plus size={15} />
+          <Plus size={16} />
           Add Question
         </button>
 
         {/* Info Banner */}
-        <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-          <HelpCircle size={15} className="mt-0.5 shrink-0 text-blue-500" />
+        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <HelpCircle size={16} className="mt-0.5 shrink-0 text-slate-500" />
           <div>
-            <p className="text-xs font-semibold text-blue-800">How the rubric is used</p>
-            <p className="text-xs text-blue-600 mt-0.5 leading-relaxed">
+            <p className="text-xs font-semibold text-slate-800">How the rubric is used</p>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
               The expected answers are fed into the Sentence-BERT model for semantic similarity analysis.
               Similarity scores are computed per sub-part, weighted by the mark allocation defined here.
             </p>
@@ -776,14 +776,14 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
               setExtractedRubric(null);
               setExtractionResult(null);
             }}
-            className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-all"
+            className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
           >
             Cancel
           </button>
           <button
             onClick={handleSaveRubric}
             disabled={loading}
-            className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {loading ? (
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -817,17 +817,17 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                 key={method.id}
                 onClick={() => setSelectedMethod(method.id)}
                 className={cn(
-                  'flex flex-col items-start gap-4 rounded-xl border-2 p-5 text-left transition-all',
+                  'flex flex-col items-start gap-4 rounded-xl border-2 p-5 text-left transition-colors',
                   method.color
                 )}
               >
-                <div className={cn('flex h-12 w-12 items-center justify-center rounded-lg', method.iconColor === 'text-blue-600' ? 'bg-blue-100' : method.iconColor === 'text-teal-600' ? 'bg-teal-100' : 'bg-slate-100')}>
-                  <Icon size={20} className={method.iconColor} />
+                <div className={cn('flex h-12 w-12 items-center justify-center rounded-lg', method.iconColor === 'text-teal-600' ? 'bg-teal-100' : 'bg-slate-100')}>
+                  <Icon size={18} className={method.iconColor} />
                 </div>
                 <div className="flex-1">
                   <h3 className="text-sm font-semibold text-slate-800">{method.title}</h3>
                   <p className="text-xs text-slate-600 mt-1">{method.description}</p>
-                  <p className="text-[11px] font-medium text-slate-500 mt-2">{method.subtitle}</p>
+                  <p className="text-xs font-medium text-slate-500 mt-2">{method.subtitle}</p>
                 </div>
                 <ChevronRight size={16} className="text-slate-400" />
               </button>
@@ -850,8 +850,8 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
             <div className="flex flex-col gap-6">
               <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
                 <div className="flex flex-col items-center gap-4">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100">
-                    <Upload size={28} className="text-blue-600" />
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-50">
+                    <Upload size={28} className="text-slate-600" />
                   </div>
                   <div className="text-center">
                     <h3 className="text-sm font-semibold text-slate-800">Upload Your Marking Scheme</h3>
@@ -872,7 +872,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   <button
                     onClick={() => fileInputRef.current?.click()}
                     disabled={loading}
-                    className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                    className="flex items-center gap-2 rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     {loading ? (
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -883,13 +883,13 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   </button>
                   <div className="flex items-center gap-4 text-xs text-slate-400">
                     <span className="flex items-center gap-1">
-                      <FileText size={11} /> PDF
+                      <FileText size={14} /> PDF
                     </span>
                     <span className="flex items-center gap-1">
-                      <FileText size={11} /> Word
+                      <FileText size={14} /> Word
                     </span>
                     <span className="flex items-center gap-1">
-                      <ImageIcon size={11} /> Image
+                      <ImageIcon size={14} /> Image
                     </span>
                     <span>Max 10MB</span>
                   </div>
@@ -897,11 +897,11 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
               </div>
 
               {uploadedFile && (
-                <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-                  <FileText size={15} className="text-blue-600" />
+                <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <FileText size={16} className="text-slate-600" />
                   <div className="flex-1">
-                    <p className="text-sm font-medium text-blue-800">{uploadedFile.name}</p>
-                    <p className="text-xs text-blue-600">
+                    <p className="text-sm font-medium text-slate-800">{uploadedFile.name}</p>
+                    <p className="text-xs text-slate-600">
                       {(uploadedFile.size / 1024 / 1024).toFixed(1)} MB
                     </p>
                   </div>
@@ -922,7 +922,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   onChange={(e) => setPastedText(e.target.value)}
                   placeholder="Copy and paste your marking scheme from any document (Word, PDF, email, etc.)..."
                   rows={12}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all resize-none"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors resize-none"
                 />
                 <div className="flex items-center justify-between mt-4">
                   <p className="text-xs text-slate-400">
@@ -931,7 +931,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                   <button
                     onClick={handleTextExtraction}
                     disabled={loading || !pastedText.trim()}
-                    className="flex items-center gap-2 rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                    className="flex items-center gap-2 rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     {loading ? (
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -958,7 +958,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
                 </p>
                 <button
                   onClick={handleManualCreate}
-                  className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] transition-all mx-auto"
+                  className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] transition-colors mx-auto"
                 >
                   <Edit3 size={14} />
                   Open Rubric Builder
@@ -970,7 +970,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
           {/* Error Display */}
           {error && (
             <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-              <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+              <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
               <div>
                 <p className="text-xs font-semibold text-red-800">Error</p>
                 <p className="text-xs text-red-600 mt-0.5">{error}</p>

@@ -3,16 +3,17 @@
 import React, { useState, useEffect } from "react";
 
 import {
+  Check,
   CheckCircle2,
-  Clock,
-  TrendingUp,
+  Flag,
   Upload,
   Plus,
-  ArrowUpRight,
   Activity,
   BookOpen,
-  LogIn,
   Compass,
+  ClipboardList,
+  PenLine,
+  Settings,
 } from "lucide-react";
 import {
   AreaChart,
@@ -27,8 +28,12 @@ import {
   Cell,
 } from "recharts";
 import type { Page } from "@/types";
-import { useUser } from "@/hooks/useUser";
 import { showTourAgain } from "@/lib/onboarding";
+import {
+  activityTimeLabel,
+  describeActivity,
+  groupActivity,
+} from "@/lib/utils/activity-sentences";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -41,7 +46,7 @@ const STATS_CACHE_TTL_MS = 60_000;
 let statsCache: { data: DashboardStats; fetchedAt: number } | null = null;
 
 interface DashboardPageProps {
-  onNavigate: (page: Page) => void;
+  onNavigate: (page: Page, params?: Record<string, string>) => void;
 }
 
 interface DashboardStats {
@@ -54,9 +59,19 @@ interface DashboardStats {
   recentActivity: Array<{
     id: string;
     action: string;
-    resource: string;
-    resourceId: string;
     createdAt: string;
+    scriptId: string | null;
+    examId: string | null;
+    examTitle: string | null;
+    scriptLabel: string | null;
+    count: number | null;
+    totalScore: number | null;
+    maxScore: number | null;
+    resultStatus: string | null;
+    previousScore: number | null;
+    newScore: number | null;
+    oldMatric: string | null;
+    newMatric: string | null;
   }>;
   gradingTrends: Array<{
     date: string;
@@ -75,12 +90,11 @@ interface DashboardStats {
 
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   const { theme } = useTheme();
-  const chartGrid = theme === "dark" ? "#2a2a40" : "#f1f5f9";
-  const chartTick = theme === "dark" ? "#8f97ad" : "#94a3b8";
+  const chartGrid = theme === "dark" ? "#2a4256" : "#f1f5f9";
+  const chartTick = theme === "dark" ? "#9db2c0" : "#94a3b8";
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const { user } = useUser();
 
   useEffect(() => {
     fetchDashboardStats();
@@ -118,7 +132,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   if (loading) {
     return (
       <div className="flex flex-col gap-4 p-4 md:p-6" aria-label="Loading dashboard">
-        {/* Welcome banner skeleton */}
+        {/* Marking desk header skeleton */}
         <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
           <Skeleton className="h-5 w-56" />
           <Skeleton className="mt-2 h-4 w-80 max-w-full" />
@@ -130,7 +144,6 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               key={i}
               className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
             >
-              <Skeleton className="h-10 w-10 rounded-lg" />
               <Skeleton className="h-7 w-20" />
               <Skeleton className="h-4 w-28" />
             </div>
@@ -155,7 +168,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           <div className="divide-y divide-slate-50 px-5 py-2">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="flex items-center gap-3 py-3.5">
-                <Skeleton className="h-7 w-7 rounded-lg" />
+                <Skeleton className="h-4 w-4 rounded" />
                 <div className="flex-1">
                   <Skeleton className="h-4 w-64 max-w-full" />
                   <Skeleton className="mt-1.5 h-3 w-24" />
@@ -181,108 +194,67 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   // Logins are filtered out of Recent Activity so grading/upload/review
   // events stay visible (the stats API also excludes them server-side).
-  const visibleActivity = stats.recentActivity.filter(
-    (item) => item.action !== "USER_LOGIN",
-  );
+  // Repeated grading runs on the same script collapse into one honest
+  // grouped row; five distinct rows still show.
+  const visibleActivity = groupActivity(
+    stats.recentActivity.filter((item) => item.action !== "USER_LOGIN"),
+  ).slice(0, 5);
 
+  const pendingReview = stats.overview.pendingReview;
   const statCards = [
+    { label: "Total exams", value: stats.overview.totalExams.toString(), warning: false },
+    { label: "Scripts graded", value: stats.overview.totalScriptsGraded.toString(), warning: false },
+    { label: "Pending reviews", value: pendingReview.toString(), warning: pendingReview > 0 },
     {
-      label: "Total Exams",
-      value: stats.overview.totalExams.toString(),
-      delta: "",
-      positive: true,
-      icon: BookOpen,
-      color: "text-blue-600",
-      bg: "bg-blue-50",
-      ring: "ring-blue-100",
-    },
-    {
-      label: "Scripts Graded",
-      value: stats.overview.totalScriptsGraded.toString(),
-      delta: "",
-      positive: true,
-      icon: CheckCircle2,
-      color: "text-teal-600",
-      bg: "bg-teal-50",
-      ring: "ring-teal-100",
-    },
-    {
-      label: "Pending Reviews",
-      value: stats.overview.pendingReview.toString(),
-      delta: "",
-      positive: false,
-      icon: Clock,
-      color: "text-amber-600",
-      bg: "bg-amber-50",
-      ring: "ring-amber-100",
-    },
-    {
-      label: "Avg. Confidence Score",
+      label: "Avg. confidence score",
       value: `${(stats.overview.avgConfidence * 100).toFixed(1)}%`,
-      delta: "",
-      positive: true,
-      icon: TrendingUp,
-      color: "text-slate-600",
-      bg: "bg-slate-50",
-      ring: "ring-slate-100",
+      warning: false,
     },
   ];
 
-  // Keys are the real action names written by lib/services/activity-log.ts.
+  // One icon per kind of event, coloured by meaning only: teal when
+  // something finished, amber when it waits on the lecturer, slate for
+  // plain records. The sentence itself comes from describeActivity.
   const activityIcons: Record<
     string,
-    {
-      icon: React.ComponentType<{ size?: number; className?: string }>;
-      color: string;
-      bg: string;
-    }
+    React.ComponentType<{ size?: number; className?: string }>
   > = {
-    SCRIPT_UPLOADED: { icon: Upload, color: "text-blue-600", bg: "bg-blue-50" },
-    GRADING_COMPLETED: { icon: CheckCircle2, color: "text-teal-600", bg: "bg-teal-50" },
-    GRADING_STARTED: { icon: Activity, color: "text-amber-600", bg: "bg-amber-50" },
-    EXAM_CREATED: {
-      icon: BookOpen,
-      color: "text-slate-600",
-      bg: "bg-slate-50",
-    },
-    USER_LOGIN: { icon: LogIn, color: "text-slate-600", bg: "bg-slate-50" },
-  };
-
-  const getActionDescription = (action: string, resource: string): string => {
-    switch (action) {
-      case "SCRIPT_UPLOADED":
-        return `Uploaded script: ${resource}`;
-      case "GRADING_COMPLETED":
-        return `Script graded: ${resource}`;
-      case "GRADING_STARTED":
-        return `Grading started: ${resource}`;
-      case "EXAM_CREATED":
-        return `Created exam: ${resource}`;
-      case "USER_LOGIN":
-        return `Signed in`;
-      default:
-        return `${action}: ${resource}`;
-    }
+    UPLOAD: Upload,
+    SCRIPT_UPLOADED: Upload,
+    GRADING_COMPLETED: CheckCircle2,
+    GRADING_STARTED: Activity,
+    EXAM_CREATED: BookOpen,
+    EXAM_UPDATED: BookOpen,
+    EXAM_DELETED: BookOpen,
+    RUBRIC_CREATED: ClipboardList,
+    RUBRIC_EXTRACTED: ClipboardList,
+    RESULT_OVERRIDDEN: PenLine,
+    REVIEWED: CheckCircle2,
+    UPDATE: PenLine,
+    SETTINGS_UPDATED: Settings,
   };
 
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
-      {/* Welcome Banner */}
+      {/* Marking desk header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-4 gap-4">
         <div className="text-center sm:text-left">
           <h2 className="text-[15px] md:text-base font-semibold text-slate-800">
-            Welcome back, {user?.name || "User"}! 👋
+            Marking desk
           </h2>
-          <p className="text-xs md:text-sm text-slate-500 mt-0.5">
-            You have{" "}
-            <span className="font-semibold text-amber-600">
-              {stats.overview.pendingReview} scripts
+          <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-300">
+              {pendingReview}
             </span>{" "}
-            awaiting review and{" "}
-            <span className="font-semibold text-blue-600">
-              {stats.overview.totalExams} total exams
+            {pendingReview === 1 ? "script" : "scripts"} in the review queue
+            {" · "}
+            <span className="font-mono tabular-nums">{stats.overview.totalExams}</span>{" "}
+            {stats.overview.totalExams === 1 ? "exam" : "exams"}
+            {" · "}
+            <span className="font-mono tabular-nums">
+              {stats.overview.totalScriptsGraded}
             </span>{" "}
-            created.
+            graded.
           </p>
         </div>
         <div className="flex items-center justify-center gap-2">
@@ -308,7 +280,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             size="sm"
             data-tour="create-exam"
             onClick={() => onNavigate("exams")}
-            className="flex flex-1 sm:flex-none items-center gap-2"
+            className="flex flex-1 sm:flex-none items-center gap-2 bg-[#0f766e] text-white hover:bg-[#115e59] dark:bg-teal-700 dark:text-white dark:hover:bg-teal-600"
           >
             <Plus size={14} />
             New Exam
@@ -316,47 +288,71 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         </div>
       </div>
 
+      {/* Review queue leads: flagged / needs-review / pending scripts
+          are the work waiting on the lecturer. The stats API exposes
+          this as a single pendingReview count, so no separate flagged
+          count is invented here. */}
+      <section
+        aria-label="Review queue"
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border bg-white px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between",
+          pendingReview > 0
+            ? "border-amber-200 dark:border-amber-800"
+            : "border-slate-200",
+        )}
+      >
+        <div className="flex items-start gap-3">
+          {pendingReview > 0 ? (
+            <Flag size={16} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" />
+          ) : (
+            <Check size={16} className="mt-0.5 shrink-0 text-teal-600 dark:text-teal-300" />
+          )}
+          <div>
+            <h3 className="text-sm font-semibold text-slate-800">
+              Review queue
+              <span className="ml-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {pendingReview}
+              </span>
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {pendingReview > 0
+                ? `${pendingReview} ${pendingReview === 1 ? "script is" : "scripts are"} flagged as needing review and waiting on your check before the marks are final.`
+                : "Nothing is flagged or pending review right now. New scripts that need a second look will land here."}
+            </p>
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onNavigate("scripts")}
+          className="shrink-0"
+        >
+          {pendingReview > 0 ? "Review scripts" : "View scripts"}
+        </Button>
+      </section>
+
       {/* Stat Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {statCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.label}
-              className="group flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md transition-shadow"
+        {statCards.map((card) => (
+          <div
+            key={card.label}
+            className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <p
+              className={cn(
+                "tabular-nums text-2xl font-semibold tracking-tight",
+                card.warning
+                  ? "text-amber-700 dark:text-amber-300"
+                  : "text-slate-800",
+              )}
             >
-              <div className="flex items-center justify-between">
-                <div
-                  className={cn(
-                    "flex h-10 w-10 items-center justify-center rounded-lg ring-1",
-                    card.bg,
-                    card.ring,
-                  )}
-                >
-                  <Icon size={18} className={card.color} />
-                </div>
-                <ArrowUpRight
-                  size={15}
-                  className="text-slate-300 group-hover:text-slate-400 transition-colors"
-                />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-800 tracking-tight">
-                  {card.value}
-                </p>
-                <p className="text-xs text-slate-500 mt-0.5">{card.label}</p>
-              </div>
-              <div
-                className={cn(
-                  "text-[11px] font-medium",
-                  card.positive ? "text-teal-600" : "text-amber-600",
-                )}
-              >
-                {card.delta}
-              </div>
-            </div>
-          );
-        })}
+              {card.value}
+            </p>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {card.label}
+            </p>
+          </div>
+        ))}
       </div>
 
       {/* Charts Row */}
@@ -372,13 +368,13 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                 Scripts graded — past 7 days
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px]">
+            <div className="flex items-center gap-3 text-xs">
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#0f1f3d]" />
+                <span className="h-2 w-2 rounded-full bg-teal-600 dark:bg-teal-300" />
                 <p className="text-slate-600">Graded</p>
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-teal-500" />
+                <span className="h-2 w-2 rounded-full bg-slate-300 dark:bg-slate-300" />
                 <p className="text-slate-600">Confidence</p>
               </span>
             </div>
@@ -390,12 +386,12 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             >
               <defs>
                 <linearGradient id="graded" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#0f1f3d" stopOpacity={0.15} />
-                  <stop offset="95%" stopColor="#0f1f3d" stopOpacity={0} />
+                  <stop offset="5%" stopColor={theme === "dark" ? "#45c4b0" : "#0f766e"} stopOpacity={0.15} />
+                  <stop offset="95%" stopColor={theme === "dark" ? "#45c4b0" : "#0f766e"} stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="confidence" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.2} />
-                  <stop offset="95%" stopColor="#14b8a6" stopOpacity={0} />
+                  <stop offset="5%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0.25} />
+                  <stop offset="95%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} />
@@ -413,9 +409,9 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
-                  color: theme === "dark" ? "#eef1f7" : "#111118",
+                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
+                  color: theme === "dark" ? "#e8f0f2" : "#111118",
                   fontSize: 12,
                   boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1)",
                 }}
@@ -423,14 +419,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Area
                 type="monotone"
                 dataKey="count"
-                stroke="#0f1f3d"
+                stroke={theme === "dark" ? "#45c4b0" : "#0f766e"}
                 strokeWidth={2}
                 fill="url(#graded)"
               />
               <Area
                 type="monotone"
                 dataKey="avgConfidence"
-                stroke="#14b8a6"
+                stroke={theme === "dark" ? "#7d99a8" : "#cbd5e1"}
                 strokeWidth={2}
                 fill="url(#confidence)"
               />
@@ -472,15 +468,15 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
-                  color: theme === "dark" ? "#eef1f7" : "#111118",
+                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
+                  color: theme === "dark" ? "#e8f0f2" : "#111118",
                   fontSize: 12,
                 }}
               />
               <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
                 {stats.scoreDistribution.map((_, i) => (
-                  <Cell key={i} fill={i % 2 === 0 ? "#14b8a6" : theme === "dark" ? "#3a4152" : "#e2e8f0"} />
+                  <Cell key={i} fill={i % 2 === 0 ? (theme === "dark" ? "#17877a" : "#0f766e") : theme === "dark" ? "#466b7a" : "#cbd5e1"} />
                 ))}
               </Bar>
             </BarChart>
@@ -488,56 +484,98 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         </div>
       </div>
 
-      {/* Recent Activity */}
-      <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      {/* Recent activity: plain sentences, newest first. Each row says
+          what happened, to which exam or script, and what needs doing
+          next, instead of raw log values like "Uploaded script: SCRIPT". */}
+      <section
+        aria-label="Recent activity"
+        className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+      >
         <div className="border-b border-slate-100 px-5 py-4">
-          <p className="text-sm font-semibold text-slate-800">
-            Recent Activity
-          </p>
-          <p className="text-xs text-slate-400 mt-0.5">
-            System & lecturer actions
+          <h3 className="text-sm font-semibold text-slate-800">Recent activity</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            What has happened on your marking desk, newest first.
           </p>
         </div>
-        <div className="divide-y divide-slate-50">
-          {visibleActivity.length === 0 ? (
-            <p className="px-5 py-6 text-xs text-slate-400">
-              No recent grading or upload activity yet.
+        {visibleActivity.length === 0 ? (
+          <div className="px-5 py-6">
+            <p className="text-sm text-slate-600">
+              Nothing has happened yet. When you create an exam, upload scripts
+              or finish grading, it will show up here in plain words.
             </p>
-          ) : (
-            visibleActivity.map((item) => {
-              const cfg = activityIcons[item.action] || activityIcons.SCRIPT_UPLOADED;
-              const Icon = cfg.icon;
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => onNavigate("upload")}
+            >
+              Upload scripts
+            </Button>
+          </div>
+        ) : (
+          <ol className="divide-y divide-slate-50">
+            {visibleActivity.map((group) => {
+              const item = group.item;
+              const Icon = activityIcons[item.action] || Activity;
+              const described = describeActivity(item);
+              const earlierRuns =
+                group.count > 1
+                  ? group.items
+                      .slice(1)
+                      .map((run) => activityTimeLabel(run.createdAt))
+                      .join("; ")
+                  : null;
               return (
-                <div key={item.id} className="flex items-start gap-3 px-5 py-3.5">
-                  <div
+                <li key={item.id} className="flex items-start gap-3 px-5 py-3.5">
+                  <span
                     className={cn(
-                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-                      cfg.bg,
+                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
+                      described.tone === "done" &&
+                        "bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300",
+                      described.tone === "attention" &&
+                        "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+                      described.tone === "neutral" &&
+                        "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
                     )}
                   >
-                    <Icon size={13} className={cfg.color} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-medium text-slate-700 leading-snug">
-                      {getActionDescription(item.action, item.resource)}
+                    <Icon size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-slate-700 leading-snug">
+                      {described.sentence}
                     </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <p className="text-[10px] text-slate-400">You</p>
-                      <span className="text-slate-200">·</span>
-                      <p className="text-[10px] text-slate-400">
-                        {new Date(item.createdAt).toLocaleTimeString("en-US", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                    {described.detail && (
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                        {described.detail}
                       </p>
-                    </div>
+                    )}
+                    {group.count > 1 && (
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                        Graded {group.count} times. Earlier runs: {earlierRuns}.
+                      </p>
+                    )}
+                    <p className="mt-1 text-xs text-slate-400">
+                      {activityTimeLabel(item.createdAt)}
+                      {described.page && described.actionLabel && (
+                        <>
+                          <span className="mx-1.5 text-slate-200">·</span>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(described.page as Page, described.params)}
+                            className="font-medium text-teal-700 hover:underline dark:text-teal-300"
+                          >
+                            {described.actionLabel}
+                          </button>
+                        </>
+                      )}
+                    </p>
                   </div>
-                </div>
+                </li>
               );
-            })
-          )}
-        </div>
-      </div>
+            })}
+          </ol>
+        )}
+      </section>
     </div>
   );
 }

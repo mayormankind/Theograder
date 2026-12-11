@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Hash,
+  Flag,
   FileText,
   MinusCircle,
   Pen,
@@ -373,7 +373,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       <div
         key={key}
         className={cn(
-          "px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
+          "px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
           isActive
             ? "bg-teal-50/40 border-teal-500 font-semibold"
             : "border-transparent text-slate-600",
@@ -382,7 +382,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="text-xs font-mono font-bold text-slate-400">
+            <span className="text-xs font-mono tabular-nums font-semibold text-slate-400">
               Q{result.questionNumber}
             </span>
             {result.partLabel && (
@@ -393,32 +393,35 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           </div>
           <span
             className={cn(
-              "text-xs font-mono font-bold px-2 py-0.5 rounded-full border",
+              "inline-flex items-center gap-1.5 text-xs font-mono tabular-nums font-semibold",
               counted
-                ? "text-teal-600 bg-teal-50/80 border-teal-100"
-                : "text-slate-500 bg-slate-100 border-slate-200",
+                ? "text-slate-800"
+                : "text-slate-500 dark:text-slate-400",
             )}
           >
+            {counted && (
+              <Check size={14} className="shrink-0 text-teal-600 dark:text-teal-300" />
+            )}
             {round2(displayScore)}/{result.maxScore}
           </span>
         </div>
         {(result.needsReview || result.suspectedMergedAnswer) && (
           <p className="mt-1">
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
-              <AlertTriangle size={10} />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+              <Flag size={14} className="shrink-0" />
               Needs review
             </span>
           </p>
         )}
         {result.overridden && (
-          <p className="mt-1 text-[11px] font-semibold text-amber-700">
+          <p className="mt-1 text-xs font-semibold text-amber-700">
             Corrected by lecturer
             {typeof result.originalScore === "number" &&
               ` (was ${round2(result.originalScore)})`}
           </p>
         )}
         {!counted && (
-          <p className="mt-1 text-[11px] leading-snug text-slate-400">
+          <p className="mt-1 text-xs leading-snug text-slate-400">
             {plainNotCountedReason(result)}
           </p>
         )}
@@ -431,10 +434,10 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       <div className="flex items-center justify-center min-h-[500px] w-full px-4">
         <div className="flex flex-col items-center justify-center max-w-md w-full gap-5 px-6 py-10 text-center bg-white rounded-2xl border border-slate-100 shadow-sm animate-in fade-in zoom-in duration-300">
           <div className="w-14 h-14 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center border border-teal-100/50 shadow-inner">
-            <FileText size={22} className="text-teal-600" />
+            <FileText size={18} className="text-teal-600" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-base font-bold text-slate-800 tracking-tight">No Script Selected</h3>
+            <h3 className="text-base font-semibold text-slate-800 tracking-tight">No Script Selected</h3>
             <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
               Please choose a student script from the submissions panel to view its grading breakdown.
             </p>
@@ -442,7 +445,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           <Button
             onClick={() => onNavigate("scripts")}
           >
-            <ArrowLeft size={13} className="opacity-75" />
+            <ArrowLeft size={14} className="opacity-75" />
             Go to Submissions
           </Button>
         </div>
@@ -495,13 +498,13 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           onClick={() => onNavigate("scripts")}
           className="inline-flex items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800 transition-colors"
         >
-          <ArrowLeft size={15} className="opacity-75" />
+          <ArrowLeft size={16} className="opacity-75" />
           Scripts
         </button>
         <ChevronRight size={14} className="text-slate-300" />
         <span className="font-semibold text-slate-700">Review Script</span>
         {studentId && studentId !== "Not extracted" && (
-          <span className="font-mono text-xs text-slate-400 truncate">
+          <span className="font-mono tabular-nums text-xs text-slate-400 truncate">
             · {studentId}
           </span>
         )}
@@ -533,7 +536,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             {/* Sidebar Header (Course Meta) */}
             <div className="px-6 pb-4 border-b border-slate-200/80 mb-4">
               {courseCode && (
-                <div className="text-lg font-bold text-slate-800 tracking-tight uppercase">
+                <div className="text-lg font-semibold text-slate-800 tracking-tight uppercase">
                   {courseCode}
                 </div>
               )}
@@ -547,7 +550,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             {/* Student Identification Profile Card (matric only) */}
             <div className="flex flex-col gap-2 px-4 py-3 bg-white/50 border border-slate-100 rounded-xl mx-4 mb-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Matric Number
                 </span>
                 {!editingMatric && (
@@ -556,7 +559,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     title="Edit matric number"
                     className="text-slate-400 hover:text-teal-600 transition-colors"
                   >
-                    <Pen size={12} />
+                    <Pen size={14} />
                   </button>
                 )}
               </div>
@@ -573,18 +576,18 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     placeholder="e.g. BIO/2021/047"
                     autoFocus
                     disabled={savingMatric}
-                    className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono text-slate-800 outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100 disabled:opacity-50"
+                    className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono tabular-nums text-slate-800 outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100 disabled:opacity-50"
                   />
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleSaveMatric}
                       disabled={savingMatric}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors"
                     >
                       {savingMatric ? (
-                        <Loader2 size={12} className="animate-spin" />
+                        <Loader2 size={14} className="animate-spin" />
                       ) : (
-                        <Check size={12} />
+                        <Check size={14} />
                       )}
                       Save
                     </button>
@@ -598,26 +601,21 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-teal-600 flex items-center justify-center text-white shrink-0">
-                    <Hash size={16} />
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    {studentId && studentId !== "Not extracted" ? (
-                      <span className="text-sm font-bold font-mono text-slate-700 truncate">
-                        {studentId}
+                <div className="flex flex-col min-w-0">
+                  {studentId && studentId !== "Not extracted" ? (
+                    <span className="text-sm font-semibold font-mono tabular-nums text-slate-700 truncate">
+                      {studentId}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-sm font-semibold text-slate-400 italic truncate">
+                        Not extracted
                       </span>
-                    ) : (
-                      <>
-                        <span className="text-sm font-bold text-slate-400 italic truncate">
-                          Not extracted
-                        </span>
-                        <span className="text-[11px] text-amber-600 font-medium">
-                          Click edit to add it
-                        </span>
-                      </>
-                    )}
-                  </div>
+                      <span className="text-xs text-amber-600 font-medium">
+                        Click edit to add it
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -625,13 +623,13 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             {/* Interactive Navigation List, grouped by whether each
                 answer counts toward the total */}
             <div className="flex flex-col gap-0.5">
-              <p className="px-6 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <p className="px-6 pt-1 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                 Counted in total
               </p>
               {countedResults.map(renderQuestionRow)}
               {notCountedResults.length > 0 && (
                 <>
-                  <p className="px-6 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <p className="px-6 pt-4 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                     Not counted
                   </p>
                   {notCountedResults.map(renderQuestionRow)}
@@ -643,18 +641,18 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           {/* Sidebar Running Total Box */}
           <div className="mx-4 p-4 bg-teal-50/50 border border-teal-100 rounded-xl shadow-sm select-none">
             <div className="flex justify-between items-center">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Running Total
               </span>
-              <span className="text-xl font-extrabold text-teal-600 font-mono">
+              <span className="text-xl font-semibold text-teal-700 dark:text-teal-300 font-mono tabular-nums">
                 {totalScore}
-                <span className="text-xs text-slate-400 font-semibold font-mono">
+                <span className="text-xs text-slate-400 font-semibold font-mono tabular-nums">
                   /{totalMax}
                 </span>
               </span>
             </div>
             {notCountedResults.length > 0 && (
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1 text-xs text-slate-400">
                 Answers under &quot;Not counted&quot; are not included.
               </p>
             )}
@@ -669,7 +667,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
                   <p className="text-sm leading-relaxed text-amber-800">
-                    <span className="font-bold">
+                    <span className="font-semibold">
                       {flaggedResults.length === 1
                         ? "1 answer needs review."
                         : `${flaggedResults.length} answers need review.`}
@@ -692,7 +690,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
                   <p className="text-sm leading-relaxed text-amber-800">
-                    <span className="font-bold">Please check this total.</span>{" "}
+                    <span className="font-semibold">Please check this total.</span>{" "}
                     The saved total is {headlineTotal}, but the counted
                     answers add up to {countedSumSaved} — a difference of{" "}
                     {round2(Math.abs(totalDifference))} marks. Exports use
@@ -704,17 +702,17 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               {/* Active Question Header */}
               <div className="mb-6">
                 <div className="flex items-center justify-between flex-wrap gap-3 mb-3 select-none">
-                  <h3 className="text-lg font-bold text-slate-800">
+                  <h3 className="text-lg font-semibold text-slate-800">
                     Question {activePart.questionNumber}
                     {activePart.partLabel ? `: Part ${activePart.partLabel}` : ""}
                   </h3>
                   <div className={cn("flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border shadow-sm", {
                     "bg-teal-50 border-teal-100 text-teal-700": activePart.confidence >= 85,
-                    "bg-blue-50 border-blue-100 text-blue-700": activePart.confidence >= 70 && activePart.confidence < 85,
+                    "bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300": activePart.confidence >= 70 && activePart.confidence < 85,
                     "bg-amber-50 border-amber-100 text-amber-700": activePart.confidence >= 55 && activePart.confidence < 70,
                     "bg-red-50 border-red-100 text-red-700": activePart.confidence < 55,
                   })}>
-                    <ShieldCheck size={10} />
+                    <ShieldCheck size={14} />
                     {activePart.confidence}% Confident
                   </div>
                 </div>
@@ -739,7 +737,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   )}
                   {activePart.overridden && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-                      <span className="font-bold">Corrected by lecturer:</span>{" "}
+                      <span className="font-semibold">Corrected by lecturer:</span>{" "}
                       {typeof activePart.originalScore === "number"
                         ? `originally ${round2(activePart.originalScore)}, now ${round2(activePart.score)}.`
                         : `now ${round2(activePart.score)}.`}
@@ -753,7 +751,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   {(activePart.needsReview ||
                     activePart.suspectedMergedAnswer) && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-                      <span className="font-bold">Needs review:</span>{" "}
+                      <span className="font-semibold">Needs review:</span>{" "}
                       {activePart.reviewReason ||
                         "This answer may have been merged into another question when the script was read."}{" "}
                       Please check the original script before finalizing.
@@ -765,11 +763,11 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               {/* Student Written Response Box */}
               <div className="rounded-xl border border-slate-200 p-5 mb-6 bg-white shadow-sm hover:shadow-md transition-shadow">
                 <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  <h4 className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Student&apos;s Written Answer
                   </h4>
-                  <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200/50 px-3 py-0.5 text-xs font-semibold flex items-center gap-1.5 font-mono">
-                    <RefreshCw size={10} className="text-slate-400" />
+                  <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200/50 px-3 py-0.5 text-xs font-semibold flex items-center gap-1.5 font-mono tabular-nums">
+                    <RefreshCw size={14} className="text-slate-400" />
                     {activePart.similarityScore}% match
                   </span>
                 </div>
@@ -788,16 +786,21 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               <div className="grading-breakdown border border-slate-200 rounded-xl bg-slate-50/50 overflow-hidden shadow-sm flex-1 flex flex-col mb-6">
                 {/* Breakdown Top Info Row */}
                 <div className="breakdown-header flex justify-between items-center px-6 py-4 bg-white border-b border-slate-200">
-                  <h4 className="text-sm font-bold text-slate-800 tracking-wide">
+                  <h4 className="text-sm font-semibold text-slate-800">
                     AI Concept Verification
                   </h4>
-                  <div className="score-display flex items-baseline select-none">
-                    <span className="score-big text-3xl font-extrabold text-teal-600 font-mono">
+                  <div className="score-display flex items-center gap-2 select-none">
+                    {activePart.needsReview || activePart.suspectedMergedAnswer ? (
+                      <Flag size={16} className="shrink-0 text-amber-600 dark:text-amber-300" />
+                    ) : activePart.countedInTotal !== false ? (
+                      <Check size={16} className="shrink-0 text-teal-600 dark:text-teal-300" />
+                    ) : null}
+                    <span className="score-big text-3xl font-semibold text-teal-700 dark:text-teal-300 font-mono tabular-nums">
                       {overrides[activeKey] !== undefined
                         ? round2(parseFloat(overrides[activeKey]) || 0)
                         : round2(activePart.score)}
                     </span>
-                    <span className="score-total text-sm text-slate-400 font-bold font-mono">
+                    <span className="score-total text-sm text-slate-400 font-semibold font-mono tabular-nums">
                       /{activePart.maxScore}
                     </span>
                   </div>
@@ -846,7 +849,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                           {statusConfig.icon}
                         </div>
                         <div className="concept-detail flex-1 min-w-0">
-                          <span className="concept-name block text-sm font-bold text-slate-700 mb-1">
+                          <span className="concept-name block text-sm font-semibold text-slate-700 mb-1">
                             {item.concept}
                           </span>
                           <span className="concept-explanation block text-xs text-slate-400 leading-normal">
@@ -860,12 +863,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                               style={{ width: `${Math.round(item.similarity * 100)}%` }}
                             ></div>
                           </div>
-                          <span className="sim-value text-xs font-mono font-bold text-slate-500 min-w-[28px]">
+                          <span className="sim-value text-xs font-mono tabular-nums font-semibold text-slate-500 min-w-[28px]">
                             {item.similarity.toFixed(2)}
                           </span>
                         </div>
                         <span
-                          className={`concept-points text-sm font-mono font-bold ${statusConfig.labelClass} shrink-0 text-right`}
+                          className={`concept-points text-sm font-mono tabular-nums font-semibold ${statusConfig.labelClass} shrink-0 text-right`}
                         >
                           {statusConfig.label}
                         </span>
@@ -889,8 +892,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   <div className="mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60 flex flex-col gap-3 animate-in fade-in duration-200">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-2 text-amber-800 select-none">
-                        <Pen size={10} />
-                        <span className="text-xs font-bold uppercase tracking-wider">Override Marks:</span>
+                        <Pen size={14} />
+                        <span className="text-xs font-medium">Override Marks:</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <input
@@ -904,9 +907,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                               [activeKey]: e.target.value,
                             }))
                           }
-                          className="h-8 w-16 text-center font-bold text-sm bg-white border border-amber-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-200 text-slate-800"
+                          className="h-8 w-16 text-center font-semibold text-sm bg-white border border-amber-300 rounded-lg outline-none focus:ring-2 focus:ring-amber-200 text-slate-800"
                         />
-                        <span className="text-xs text-slate-400 font-bold">/ {activePart.maxScore} marks</span>
+                        <span className="text-xs text-slate-400 font-semibold">/ {activePart.maxScore} marks</span>
                       </div>
                     </div>
                     {activePart.countedInTotal === false && (
@@ -936,12 +939,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       <button
                         onClick={handleConfirmOverride}
                         disabled={savingOverride}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
                       >
                         {savingOverride ? (
-                          <Loader2 size={12} className="animate-spin" />
+                          <Loader2 size={14} className="animate-spin" />
                         ) : (
-                          <Check size={12} />
+                          <Check size={14} />
                         )}
                         Confirm Override
                       </button>
@@ -961,12 +964,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   <button
                     onClick={handleFinalize}
                     disabled={finalizeBlocked}
-                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs text-white bg-teal-600 shadow-sm transition-all hover:bg-teal-700 disabled:opacity-50"
+                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs text-white bg-teal-600 shadow-sm transition-colors hover:bg-teal-700 disabled:opacity-50"
                   >
                     {finalizing ? (
-                      <Loader2 size={12} className="animate-spin" />
+                      <Loader2 size={14} className="animate-spin" />
                     ) : (
-                      <Check size={10} />
+                      <Check size={14} />
                     )}
                     Accept Score
                   </button>
@@ -978,13 +981,13 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       }))
                     }
                     className={cn(
-                      "flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs transition-all border border-amber-200",
+                      "flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs transition-colors border border-amber-200",
                       showOverride[activeKey]
                         ? "bg-amber-100 text-amber-800"
                         : "bg-amber-50/50 text-amber-700 hover:bg-amber-50"
                     )}
                   >
-                    <Pen size={10} />
+                    <Pen size={14} />
                     Override
                   </button>
                 </div>
@@ -1010,7 +1013,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               {/* Bottom Finalize Button Box */}
               <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
                 <div>
-                  <p className="text-sm font-bold text-slate-800">
+                  <p className="text-sm font-semibold text-slate-800">
                     {totalsDisagree
                       ? `Saved total: ${headlineTotal}/${headlineMax} (counted answers add up to ${countedSumSaved})`
                       : `Total marks finalized: ${headlineTotal}/${headlineMax}`}
@@ -1018,7 +1021,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                   <p className="text-xs text-slate-400 mt-0.5">
                     Average verification confidence: {activePart.confidence}%
                     {Object.keys(overrides).length > 0 && (
-                      <span className="ml-2 text-amber-600 font-bold">
+                      <span className="ml-2 text-amber-600 font-semibold">
                         · {Object.keys(overrides).length} override(s) pending
                       </span>
                     )}
@@ -1027,12 +1030,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <button
                   onClick={handleFinalize}
                   disabled={finalizeBlocked}
-                  className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] hover:bg-[#162b52] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all disabled:opacity-50"
+                  className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] hover:bg-[#162b52] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
                 >
                   {finalizing ? (
-                    <Loader2 size={12} className="animate-spin" />
+                    <Loader2 size={14} className="animate-spin" />
                   ) : (
-                    <ArrowRight size={12} />
+                    <ArrowRight size={14} />
                   )}
                   {finalizing ? "Finalizing..." : "Finalize & Approve Script"}
                 </button>

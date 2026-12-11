@@ -48,7 +48,7 @@ export function ConfirmDialog({
         <AlertDialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-5 border-t-0 bg-transparent p-0">
           <AlertDialogCancel
             onClick={onClose}
-            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-800 transition-all cursor-pointer"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-800 transition-colors cursor-pointer"
           >
             {cancelText}
           </AlertDialogCancel>
@@ -59,7 +59,7 @@ export function ConfirmDialog({
               onClose();
             }}
             className={cn(
-              "w-full sm:w-auto rounded-lg px-5 py-2.5 text-sm font-medium text-white transition-all cursor-pointer border border-transparent",
+              "w-full sm:w-auto rounded-lg px-5 py-2.5 text-sm font-medium text-white transition-colors cursor-pointer border border-transparent",
               isDestructive
                 ? "bg-red-600 hover:bg-red-700 active:bg-red-800"
                 : "bg-[#0f1f3d] hover:bg-[#162b52] active:bg-[#071020]"

@@ -20,6 +20,15 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ dismissed: user.onboardingDismissed });
   } catch (error) {
+    // Pre-migration database: column not applied yet. Fail closed so the
+    // tour stays hidden instead of erroring the dashboard.
+    if (
+      error instanceof Error &&
+      (error.message.includes("onboardingDismissed") ||
+        error.message.includes("P2022"))
+    ) {
+      return NextResponse.json({ dismissed: true, persisted: false });
+    }
     console.error("Error fetching onboarding state:", error);
     return NextResponse.json(
       { error: "Failed to fetch onboarding state" },
@@ -45,6 +54,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ dismissed });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes("onboardingDismissed") ||
+        error.message.includes("P2022"))
+    ) {
+      return NextResponse.json({ dismissed: true, persisted: false });
+    }
     console.error("Error saving onboarding state:", error);
     return NextResponse.json(
       { error: "Failed to save onboarding state" },

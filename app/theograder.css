@@ -1,5 +1,5 @@
 /* =============================================
-   THEOGRADER — PREMIUM SAAS DESIGN SYSTEM
+   THEOGRADER — THE MARKING DESK
    Light & Dark Mode with CSS Custom Properties
    ============================================= */
 
@@ -17,22 +17,22 @@
 
 /* DARK THEME (default) */
 [data-theme="dark"] {
-  --bg-primary: #0a0a0f;
-  --bg-secondary: #111118;
-  --bg-card: #16161f;
-  --bg-card-hover: #1c1c28;
-  --bg-elevated: #1e1e2a;
-  --bg-input: #16161f;
-  --border-color: #25253a;
-  --border-light: #2a2a40;
+  --bg-primary: #101613;
+  --bg-secondary: #141a17;
+  --bg-card: #171e1a;
+  --bg-card-hover: #1c2420;
+  --bg-elevated: #1e2622;
+  --bg-input: #171e1a;
+  --border-color: #26302b;
+  --border-light: #2e3833;
   --text-primary: #f0f0f5;
-  --text-secondary: #9898b0;
-  --text-muted: #65657a;
+  --text-secondary: #b6bdd0;
+  --text-muted: #9aa3b5;
   --shadow-color: rgba(0, 0, 0, 0.5);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 0 40px rgba(45, 212, 168, 0.1);
+  --shadow-glow: none;
   --shadow-preview: 0 20px 60px rgba(0, 0, 0, 0.5);
   --nav-bg: rgba(10, 10, 15, 0.85);
   --mobile-bg: rgba(10, 10, 15, 0.98);
@@ -69,25 +69,25 @@
 
 /* LIGHT THEME */
 [data-theme="light"] {
-  --bg-primary: #f8f9fb;
-  --bg-secondary: #f0f1f5;
+  --bg-primary: #faf7f1;
+  --bg-secondary: #f3eee3;
   --bg-card: #ffffff;
-  --bg-card-hover: #f5f5f8;
+  --bg-card-hover: #f7f2e7;
   --bg-elevated: #ffffff;
-  --bg-input: #f5f5f8;
-  --border-color: #e2e4ea;
-  --border-light: #d5d8e0;
-  --text-primary: #111118;
-  --text-secondary: #555570;
-  --text-muted: #8888a0;
+  --bg-input: #f7f2e7;
+  --border-color: #e7e0d2;
+  --border-light: #ddd2bd;
+  --text-primary: #0f1f3d;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
   --shadow-color: rgba(0, 0, 0, 0.08);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.1);
-  --shadow-glow: 0 0 40px rgba(26, 107, 60, 0.06);
+  --shadow-glow: none;
   --shadow-preview: 0 20px 60px rgba(0, 0, 0, 0.12);
-  --nav-bg: rgba(248, 249, 251, 0.9);
-  --mobile-bg: rgba(248, 249, 251, 0.98);
+  --nav-bg: rgba(250, 247, 241, 0.92);
+  --mobile-bg: rgba(250, 247, 241, 0.98);
   --card-glass: rgba(255, 255, 255, 0.95);
   --ocr-line-bg: rgba(0, 0, 0, 0.07);
   --ocr-output-bg: rgba(0, 0, 0, 0.02);
@@ -110,13 +110,13 @@
   --code-bg: rgba(0, 0, 0, 0.03);
   --concept-hover: rgba(0, 0, 0, 0.02);
   --btn-ghost-hover: rgba(0, 0, 0, 0.04);
-  --scrollbar-track: #f8f9fb;
-  --scrollbar-thumb: #d5d8e0;
-  --toggle-track-bg: #e2e4ea;
+  --scrollbar-track: #faf7f1;
+  --scrollbar-thumb: #ddd2bd;
+  --toggle-track-bg: #e7e0d2;
   --toggle-thumb-bg: #111118;
   --toggle-icon-active: #38618c;
   --toggle-icon-inactive: #8888a0;
-  --proof-avatar-border: #f8f9fb;
+  --proof-avatar-border: #faf7f1;
 }
 
 /* ---- Shared Tokens ----
@@ -129,7 +129,7 @@
 :root {
   --green-primary: #0f766e;
   --green-light: #2dd4a8;
-  --green-glow: rgba(45, 212, 168, 0.15);
+  --green-glow: transparent;
   --blue-primary: #38618c;
   --purple-primary: #0f766e;
   --amber-primary: #f59e0b;
@@ -143,29 +143,20 @@
   --theme-transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* ---- Theme Transition ---- */
-html[data-theme] body,
-html[data-theme] body * {
-  transition:
-    background-color var(--theme-transition),
-    border-color var(--theme-transition),
-    color var(--theme-transition),
-    box-shadow var(--theme-transition);
-}
-
-/* Exclude elements that shouldn't transition slowly */
-html[data-theme] .btn-shimmer,
-html[data-theme] .ocr-scan-line,
-html[data-theme] .ocr-cursor,
-html[data-theme] .badge-dot,
-html[data-theme] .step-pulse,
-html[data-theme] .gauge-progress,
-html[data-theme] .strength-bar,
-html[data-theme] .sim-fill,
-html[data-theme] .fc-bar-fill,
-html[data-theme] .afc-bar-fill,
-html[data-theme] .process-line-fill,
-html[data-theme] .logos-slide {
+/* ---- Theme switch: instant, one clean frame ----
+   No universal colour crossfade: gradients, chart fills, filters and
+   excluded elements cannot fade, so a body-wide transition leaves half
+   the screen flipped and half mid-fade (the contrasting blink).
+   Hover transitions stay scoped to interactive elements. During the
+   flip itself, ThemeProvider adds .theme-switching so no stray
+   transition animates; the toggle thumb/track/icons are exempt so
+   the one motion that explains the action still plays. */
+html.theme-switching
+  *:not(.theme-toggle-thumb):not(.theme-toggle-track):not(
+    .theme-icon-light
+  ):not(.theme-icon-dark),
+html.theme-switching *::before,
+html.theme-switching *::after {
   transition: none !important;
 }
 
@@ -2298,6 +2289,10 @@ img {
   html {
     scroll-behavior: auto;
   }
+  .auth-float-card,
+  .afc-bar-fill {
+    animation: none !important;
+  }
   .landing-root *,
   .landing-root *::before,
   .landing-root *::after {
@@ -2435,38 +2430,68 @@ img {
   flex: 1;
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 20px;
   min-height: 300px;
+  width: 100%;
+}
+
+.auth-stage {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  height: 280px;
+  flex-shrink: 0;
+}
+
+.auth-sample-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  max-width: 520px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(240, 240, 245, 0.78);
 }
 
 .auth-float-card {
   position: absolute;
-  background: var(--auth-card-bg);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(45, 212, 168, 0.15);
+  /* Cream paper cards on the dark-teal panel in both themes, so text
+     stays ink-on-cream regardless of the page theme. */
+  background: #fffdf8;
+  border: 1px solid rgba(45, 212, 168, 0.25);
   border-radius: var(--radius-md);
-  padding: 16px 20px;
+  padding: 14px 18px;
   font-size: 13px;
+  line-height: 1.45;
   box-shadow: var(--shadow-md);
-  color: var(--text-primary);
+  color: #0f1f3d;
+  max-width: min(270px, 82%);
+}
+
+.afc-sub {
+  margin-top: 2px;
+  color: #475569;
 }
 
 .afc-1 {
-  top: 15%;
-  left: 10%;
+  top: 0;
+  left: 2%;
   animation: float 5s ease-in-out infinite;
 }
 .afc-2 {
-  top: 45%;
-  right: 10%;
+  top: 36%;
+  right: 2%;
   animation: float 6s ease-in-out infinite;
   animation-delay: -2s;
 }
 .afc-3 {
-  bottom: 15%;
-  left: 15%;
+  bottom: 0;
+  left: 8%;
   animation: float 5.5s ease-in-out infinite;
   animation-delay: -3s;
 }
@@ -2497,7 +2522,9 @@ img {
 }
 
 .afc-bar {
-  width: 120px;
+  width: 160px;
+  max-width: 100%;
+  margin: 6px 0 4px;
   height: 6px;
   background: var(--border-color);
   border-radius: 3px;
@@ -3215,7 +3242,15 @@ img {
     display: none;
   }
   .auth-illustration {
-    min-height: 160px;
+    min-height: 0;
+    gap: 14px;
+    padding: 8px 0 4px;
+  }
+  .auth-stage {
+    height: 252px;
+  }
+  .auth-left-content {
+    padding: 28px 20px;
   }
   .auth-right {
     padding: 32px 24px;
@@ -3277,8 +3312,18 @@ img {
     padding: 20px;
   }
   .auth-float-card {
-    font-size: 11px;
+    font-size: 12px;
     padding: 12px 14px;
+    max-width: 84%;
+  }
+  .afc-1 {
+    left: 0;
+  }
+  .afc-2 {
+    right: 0;
+  }
+  .afc-3 {
+    left: 4%;
   }
 }
 

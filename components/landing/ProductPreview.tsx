@@ -1,7 +1,14 @@
-// components/landing/ProductPreview.tsx
-import { Check, CheckCircle2, ExternalLink, Lock, MessageSquare, MinusCircle, Pen, ShieldCheck, XCircle } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Check, CheckCircle2, Flag, Minus, MinusCircle, XCircle } from "lucide-react";
+import { DEMO_EXAM, DEMO_SCRIPTS, demoTotals } from "@/lib/demo-data";
 
+// Former preview-window structure, filled with the fictional demo script
+// instead of an invented student, fake URL or confidence percentage.
 export default function ProductPreview() {
+  const script = DEMO_SCRIPTS[0];
+  const { total, max } = demoTotals(script.results);
+  const focus = script.results[1]; // Q2, the flagged answer
+
   return (
     <section className="preview" id="preview">
       <div className="container">
@@ -14,219 +21,139 @@ export default function ProductPreview() {
           </h2>
           <p className="section-desc">
             A detailed breakdown of how TheoGrader scores and explains every
-            answer.
+            answer, shown on a fictional sample script.
           </p>
         </div>
         <div className="preview-window" data-animate="fade-up" data-delay="200">
           <div className="preview-topbar">
-            <div className="preview-dots">
-              <span className="dot-red"></span>
-              <span className="dot-yellow"></span>
-              <span className="dot-green"></span>
-            </div>
             <div className="preview-url">
-              <Lock size={12} />
-              app.theograder.ng/grading/BIO301/scripts/247
+              <Flag size={14} aria-hidden="true" />
+              Sample graded result · Demo data
             </div>
-            <div className="preview-actions-top">
-              <ExternalLink size={14} />
-            </div>
+            <Link
+              href="/demo"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0f766e] hover:text-[#115e59] dark:text-teal-300"
+            >
+              Open sample
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
           </div>
           <div className="preview-body">
             <div className="preview-sidebar">
               <div className="sidebar-header">
-                <div className="sidebar-course">BIO 301</div>
-                <div className="sidebar-meta">Cell Biology — 2024/2025</div>
+                <div className="sidebar-course">{DEMO_EXAM.courseCode}</div>
+                <div className="sidebar-meta">{DEMO_EXAM.courseName}</div>
               </div>
               <div className="sidebar-student">
-                <div className="student-avatar">AO</div>
                 <div className="student-info">
-                  <span className="student-name">Adewale Okonkwo</span>
-                  <span className="student-matric">BIO/2021/047</span>
+                  <span className="student-name">Sample script</span>
+                  <span className="student-matric">{script.matricNumber}</span>
                 </div>
               </div>
               <div className="sidebar-nav">
-                <div className="sidebar-item active">
-                  <span className="item-num">Q1</span>
-                  <span className="item-label">Cell Structure</span>
-                  <span className="item-score">8/10</span>
-                </div>
-                <div className="sidebar-item">
-                  <span className="item-num">Q2</span>
-                  <span className="item-label">Mitosis Phases</span>
-                  <span className="item-score">6/10</span>
-                </div>
-                <div className="sidebar-item current">
-                  <span className="item-num">Q3</span>
-                  <span className="item-label">ATP Synthesis</span>
-                  <span className="item-score scoring">—</span>
-                </div>
-                <div className="sidebar-item">
-                  <span className="item-num">Q4</span>
-                  <span className="item-label">DNA Replication</span>
-                  <span className="item-score pending">—</span>
-                </div>
-                <div className="sidebar-item">
-                  <span className="item-num">Q5</span>
-                  <span className="item-label">Protein Synth.</span>
-                  <span className="item-score pending">—</span>
-                </div>
+                {script.results.map((result) => {
+                  const counted = result.countedInTotal !== false;
+                  const attempted = Boolean(result.studentAnswer);
+                  return (
+                    <div
+                      key={result.questionId}
+                      className={`sidebar-item ${result.questionNumber === "2" ? "active" : ""}`}
+                    >
+                      <span className="item-num">Q{result.questionNumber}</span>
+                      <span className="item-label">
+                        {!attempted
+                          ? "Not attempted"
+                          : counted
+                            ? "Counted"
+                            : "Not counted"}
+                      </span>
+                      <span className={`item-score ${counted ? "" : "pending"}`}>
+                        {attempted ? `${result.score}/${result.maxScore}` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               <div className="sidebar-total">
-                <span>Running Total</span>
+                <span>Total</span>
                 <span className="total-score">
-                  14<span className="total-of">/50</span>
+                  {total}
+                  <span className="total-of">/{max}</span>
                 </span>
               </div>
             </div>
             <div className="preview-main">
               <div className="main-header">
                 <div className="main-title-row">
-                  <h3>Question 3: ATP Synthesis</h3>
-                  <div className="confidence-badge high">
-                    <ShieldCheck size={12} />
-                    91% Confident
+                  <h3>Question {focus.questionNumber}</h3>
+                  <div className="confidence-badge">
+                    <Flag size={14} aria-hidden="true" />
+                    Needs review
                   </div>
                 </div>
-                <p className="main-question-text">
-                  &quot;Describe the process of ATP synthesis in the
-                  mitochondria, including the role of the electron transport
-                  chain.&quot;
-                </p>
+                <p className="main-question-text">&quot;{focus.questionText}&quot;</p>
               </div>
               <div className="grading-breakdown">
                 <div className="breakdown-header">
                   <h4>Grading Breakdown</h4>
                   <div className="score-display">
-                    <span className="score-big">7</span>
-                    <span className="score-total">/10</span>
+                    <span className="score-big">{focus.score}</span>
+                    <span className="score-total">/{focus.maxScore}</span>
                   </div>
                 </div>
                 <div className="concept-matches">
-                  <div className="concept-item matched">
-                    <div className="concept-status">
-                      <CheckCircle2 size={14} />
-                    </div>
-                    <div className="concept-detail">
-                      <span className="concept-name">
-                        Electron Transport Chain
-                      </span>
-                      <span className="concept-explanation">
-                        Student correctly described the ETC as a series of
-                        protein complexes in the inner mitochondrial membrane.
-                      </span>
-                    </div>
-                    <div className="concept-sim">
-                      <div className="sim-bar">
-                        <div
-                          className="sim-fill"
-                          style={{ width: "92%" }}
-                        ></div>
+                  {focus.matchedConcepts.map((concept) => (
+                    <div key={concept} className="concept-item matched">
+                      <div className="concept-status">
+                        <CheckCircle2 size={16} aria-hidden="true" />
                       </div>
-                      <span className="sim-value">0.92</span>
-                    </div>
-                    <span className="concept-points">+2</span>
-                  </div>
-                  <div className="concept-item matched">
-                    <div className="concept-status">
-                      <CheckCircle2 size={14} />
-                    </div>
-                    <div className="concept-detail">
-                      <span className="concept-name">Chemiosmosis</span>
-                      <span className="concept-explanation">
-                        Mentioned proton gradient and ATP synthase enzyme
-                        correctly.
-                      </span>
-                    </div>
-                    <div className="concept-sim">
-                      <div className="sim-bar">
-                        <div
-                          className="sim-fill"
-                          style={{ width: "87%" }}
-                        ></div>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Matched against the marking scheme.
+                        </span>
                       </div>
-                      <span className="sim-value">0.87</span>
+                      <span className="concept-points">Matched</span>
                     </div>
-                    <span className="concept-points">+2</span>
-                  </div>
-                  <div className="concept-item matched">
-                    <div className="concept-status">
-                      <CheckCircle2 size={14} />
-                    </div>
-                    <div className="concept-detail">
-                      <span className="concept-name">
-                        Oxidative Phosphorylation
-                      </span>
-                      <span className="concept-explanation">
-                        Correctly linked oxygen as final electron acceptor.
-                      </span>
-                    </div>
-                    <div className="concept-sim">
-                      <div className="sim-bar">
-                        <div
-                          className="sim-fill"
-                          style={{ width: "78%" }}
-                        ></div>
+                  ))}
+                  {focus.partialConcepts.map((concept) => (
+                    <div key={concept} className="concept-item partial">
+                      <div className="concept-status">
+                        <MinusCircle size={16} aria-hidden="true" />
                       </div>
-                      <span className="sim-value">0.78</span>
-                    </div>
-                    <span className="concept-points">+2</span>
-                  </div>
-                  <div className="concept-item partial">
-                    <div className="concept-status">
-                      <MinusCircle size={14} />
-                    </div>
-                    <div className="concept-detail">
-                      <span className="concept-name">ATP Yield</span>
-                      <span className="concept-explanation">
-                        Mentioned ATP production but stated 40 ATP instead of
-                        34-38 ATP per glucose molecule.
-                      </span>
-                    </div>
-                    <div className="concept-sim">
-                      <div className="sim-bar">
-                        <div
-                          className="sim-fill partial-fill"
-                          style={{ width: "54%" }}
-                        ></div>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Partly there. This is why the answer is flagged for
+                          your review.
+                        </span>
                       </div>
-                      <span className="sim-value">0.54</span>
+                      <span className="concept-points">Partial</span>
                     </div>
-                    <span className="concept-points">+1</span>
-                  </div>
-                  <div className="concept-item missed">
-                    <div className="concept-status">
-                      <XCircle size={14} />
-                    </div>
-                    <div className="concept-detail">
-                      <span className="concept-name">NADH/FADH2 Carriers</span>
-                      <span className="concept-explanation">
-                        No mention of electron carriers NADH and FADH2 and their
-                        role in donating electrons.
-                      </span>
-                    </div>
-                    <div className="concept-sim">
-                      <div className="sim-bar">
-                        <div
-                          className="sim-fill missed-fill"
-                          style={{ width: "12%" }}
-                        ></div>
+                  ))}
+                  {focus.missingConcepts.map((concept) => (
+                    <div key={concept} className="concept-item missed">
+                      <div className="concept-status">
+                        <XCircle size={16} aria-hidden="true" />
                       </div>
-                      <span className="sim-value">0.12</span>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Not found in the student&apos;s answer.
+                        </span>
+                      </div>
+                      <span className="concept-points">Missing</span>
                     </div>
-                    <span className="concept-points">+0</span>
-                  </div>
+                  ))}
                 </div>
                 <div className="breakdown-actions">
-                  <button className="action-approve">
-                    <Check size={12} /> Accept Score
-                  </button>
-                  <button className="action-override">
-                    <Pen size={12} /> Override
-                  </button>
-                  <button className="action-comment">
-                    <MessageSquare size={12} /> Add Comment
-                  </button>
+                  <Link href="/demo" className="action-approve">
+                    <Check size={14} aria-hidden="true" /> Review the sample
+                  </Link>
+                  <span className="action-comment">
+                    <Minus size={14} aria-hidden="true" />{" "}
+                    {DEMO_EXAM.selectionRule}
+                  </span>
                 </div>
               </div>
             </div>

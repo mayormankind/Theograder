@@ -293,7 +293,7 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
           <p className="text-sm text-slate-500 mt-0.5">Manage your examination sessions and rubrics.</p>
         </div>
         <Button onClick={() => setShowCreateModal(true)} className="gap-2">
-          <Plus size={15} />
+          <Plus size={16} />
           New Exam
         </Button>
       </div>
@@ -307,7 +307,7 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
             onChange={(e) => setSearch(e.target.value)}
             type="text"
             placeholder="Search by title or course code…"
-            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-4 text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-4 text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
           />
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 overflow-x-auto no-scrollbar">
@@ -346,12 +346,12 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
           return (
             <div
               key={exam.id}
-              className="group flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md hover:border-slate-300 transition-all"
+              className="group flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm hover:shadow-md hover:border-slate-300 transition-colors"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0f1f3d]/5 ring-1 ring-[#0f1f3d]/10">
-                    <BookOpen size={17} className="text-[#0f1f3d]" />
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700">
+                    <BookOpen size={18} className="text-slate-700 dark:text-slate-200" />
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-slate-800 leading-snug">{exam.title}</p>
@@ -365,24 +365,24 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-lg bg-slate-50 px-3 py-2">
                   <div className="flex items-center gap-1 mb-0.5">
-                    <Calendar size={11} className="text-slate-400" />
-                    <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wide">Date</p>
+                    <Calendar size={14} className="text-slate-400" />
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Date</p>
                   </div>
-                  <p className="text-xs font-semibold text-slate-700">{formatDate(exam.examDate)}</p>
+                  <p className="text-xs font-semibold font-mono tabular-nums text-slate-700">{formatDate(exam.examDate)}</p>
                 </div>
                 <div className="rounded-lg bg-slate-50 px-3 py-2">
                   <div className="flex items-center gap-1 mb-0.5">
-                    <Users size={11} className="text-slate-400" />
-                    <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wide">Scripts</p>
+                    <Users size={14} className="text-slate-400" />
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Scripts</p>
                   </div>
-                  <p className="text-xs font-semibold text-slate-700">{exam._count?.scripts || 0}</p>
+                  <p className="text-xs font-semibold font-mono tabular-nums text-slate-700">{exam._count?.scripts || 0}</p>
                 </div>
                 <div className="rounded-lg bg-slate-50 px-3 py-2">
                   <div className="flex items-center gap-1 mb-0.5">
-                    <CheckCircle2 size={11} className="text-slate-400" />
-                    <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wide">Graded</p>
+                    <CheckCircle2 size={14} className="text-slate-400" />
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Graded</p>
                   </div>
-                  <p className="text-xs font-semibold text-slate-700">{exam._count?.graded || 0}</p>
+                  <p className="text-xs font-semibold font-mono tabular-nums text-slate-700">{exam._count?.graded || 0}</p>
                 </div>
               </div>
 
@@ -390,12 +390,12 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
               {exam._count && exam._count.scripts > 0 && (
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <p className="text-[11px] text-slate-500">Grading progress</p>
-                    <p className="text-[11px] font-semibold text-slate-700">{progress}%</p>
+                    <p className="text-xs text-slate-500">Grading progress</p>
+                    <p className="text-xs font-semibold font-mono tabular-nums text-slate-700">{progress}%</p>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-slate-100">
                     <div
-                      className="h-1.5 rounded-full bg-teal-500 transition-all"
+                      className="h-1.5 rounded-full bg-teal-500 transition-[width]"
                       style={{ width: `${progress}%` }}
                     />
                   </div>
@@ -406,34 +406,34 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
               <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
                 <button
                   onClick={() => onNavigate('scripts')}
-                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                 >
-                  <Users size={12} />
+                  <Users size={14} />
                   View Scripts
                 </button>
                 <button
                   onClick={() => onNavigate('rubrics', { examId: exam.id })}
-                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                 >
-                  <FileEdit size={12} />
+                  <FileEdit size={14} />
                   Edit Rubric
                 </button>
                 <button
                   onClick={() => handleEdit(exam)}
-                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                 >
-                  <Edit2 size={12} />
+                  <Edit2 size={14} />
                   Edit
                 </button>
                 <button
                   onClick={() => handleDelete(exam.id)}
                   disabled={deletingExamId === exam.id}
-                  className="sm:ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  className="sm:ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   {deletingExamId === exam.id ? (
                     <div className="h-3 w-3 animate-spin rounded-full border-2 border-red-600 border-t-transparent" />
                   ) : (
-                    <Trash2 size={12} />
+                    <Trash2 size={14} />
                   )}
                   {deletingExamId === exam.id ? 'Deleting…' : 'Delete'}
                 </button>
@@ -500,7 +500,7 @@ export default function ExamsPage({ onNavigate }: ExamsPageProps) {
                 value={formData.examInstructions}
                 onChange={(e) => setFormData({ ...formData, examInstructions: e.target.value })}
               />
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 The system will automatically apply best-answer selection when students answer more questions than required.
               </p>
             </div>

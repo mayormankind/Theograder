@@ -115,7 +115,7 @@ input[type="number"]::-webkit-outer-spin-button {
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
   --brand: oklch(0.6 0.118 185);
-  --page-background: #f8fafc;
+  --page-background: #f7f5f0;
   --brand-foreground: oklch(1 0 0);
   --sidebar: oklch(0.155 0.045 254);
   --sidebar-foreground: oklch(0.985 0 0);
@@ -156,25 +156,25 @@ input[type="number"]::-webkit-outer-spin-button {
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --background: oklch(0.16 0.01 270);
-  --foreground: oklch(0.94 0.005 270);
-  --card: oklch(0.2 0.012 270);
-  --card-foreground: oklch(0.94 0.005 270);
-  --popover: oklch(0.21 0.012 270);
-  --popover-foreground: oklch(0.94 0.005 270);
-  --primary: oklch(0.72 0.13 182);
-  --primary-foreground: oklch(0.16 0.03 200);
-  --secondary: oklch(0.26 0.015 270);
-  --secondary-foreground: oklch(0.92 0.005 270);
-  --muted: oklch(0.25 0.012 270);
-  --muted-foreground: oklch(0.72 0.015 270);
-  --accent: oklch(0.27 0.015 270);
-  --accent-foreground: oklch(0.94 0.005 270);
+  --background: #0a1722;
+  --foreground: #e8f0f2;
+  --card: #132331;
+  --card-foreground: #e8f0f2;
+  --popover: #162a3a;
+  --popover-foreground: #e8f0f2;
+  --primary: #45c4b0;
+  --primary-foreground: #06231f;
+  --secondary: #1a2f40;
+  --secondary-foreground: #d7e4ea;
+  --muted: #162a3a;
+  --muted-foreground: #a9bcc7;
+  --accent: #1a2f40;
+  --accent-foreground: #e8f0f2;
   --destructive: oklch(0.7 0.19 22);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 18%);
-  --ring: oklch(0.72 0.13 182);
-  --page-background: oklch(0.16 0.01 270);
+  --border: #2a4256;
+  --input: #35536b;
+  --ring: #45c4b0;
+  --page-background: #0a1722;
 }
 
 /* Dashboard hardcoded light utilities, remapped in dark.
@@ -196,22 +196,22 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-white, .bg-slate-50, .bg-\[\#f8fafc\]) {
-  background-color: #16161f;
+  background-color: #132331;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-slate-100, .bg-slate-50\/50, .bg-slate-200) {
-  background-color: #1e1e2a;
+  background-color: #1a2f40;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover, .hover\:bg-white:hover, .focus\:bg-white:focus) {
-  background-color: #232333;
+  background-color: #213a4d;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-teal-50, .bg-teal-100, .bg-emerald-50) {
-  background-color: rgba(45, 212, 168, 0.12);
+  background-color: rgba(69, 196, 176, 0.12);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -221,17 +221,17 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-amber-50, .bg-amber-100) {
-  background-color: rgba(245, 158, 11, 0.12);
+  background-color: rgba(217, 164, 65, 0.12);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-blue-50, .bg-blue-100) {
-  background-color: rgba(59, 130, 246, 0.14);
+  background-color: rgba(127, 168, 201, 0.14);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   .bg-green-100 {
-  background-color: rgba(34, 197, 94, 0.14);
+  background-color: rgba(69, 196, 176, 0.12);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -246,43 +246,43 @@ html[data-theme="dark"]
     .border-teal-100, .border-teal-200, .border-teal-300,
     .border-emerald-100
   ) {
-  border-color: #2a2a40;
-  --tw-ring-color: #2a2a40;
+  border-color: #2a4256;
+  --tw-ring-color: #2a4256;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.ring-teal-100, .ring-teal-200, .ring-amber-200, .ring-blue-200, .ring-red-200, .ring-emerald-100, .ring-green-100, .ring-orange-200, .ring-amber-100, .ring-blue-100) {
-  --tw-ring-color: #2a2a40;
+  --tw-ring-color: #2a4256;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-800, .text-slate-900, .text-slate-700, .text-black) {
-  color: #eef1f7;
+  color: #e8f0f2;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-600, .text-slate-500) {
-  color: #b6bdd0;
+  color: #a9bcc7;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-400, .text-slate-300) {
-  color: #8f97ad;
+  color: #8499a8;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-teal-600, .text-teal-700, .text-teal-800, .hover\:text-teal-700:hover) {
-  color: #2dd4a8;
+  color: #45c4b0;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-blue-600, .text-blue-700, .text-blue-800) {
-  color: #7db4ff;
+  color: #93b8d4;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-amber-600, .text-amber-700, .text-amber-800) {
-  color: #fbbf24;
+  color: #d9a441;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -292,7 +292,7 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-emerald-600, .text-emerald-700, .text-green-600) {
-  color: #34d399;
+  color: #45c4b0;
 }
 /* Form controls in dashboard: never inherit near-white on white */
 :is(.dashboard-shell, .demo-shell) {
@@ -307,24 +307,24 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
   :is(.bg-white\/50, .bg-slate-50\/80, .hover\:bg-slate-50\/80:hover, .hover\:bg-slate-50\/50:hover, .hover\:bg-slate-50\/30:hover, .hover\:bg-slate-100\/50:hover) {
-  background-color: #1e1e2a;
+  background-color: #1a2f40;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
   :is(.bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/80, .bg-teal-50\/20, .bg-teal-50\/40, .bg-teal-50\/50, .bg-teal-50\/80, .hover\:bg-teal-50\/30:hover, .hover\:bg-teal-50\/80:hover, .hover\:bg-teal-100\/50:hover) {
-  background-color: rgba(45, 212, 168, 0.12);
+  background-color: rgba(69, 196, 176, 0.12);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
   .bg-amber-50\/50 {
-  background-color: rgba(245, 158, 11, 0.12);
+  background-color: rgba(217, 164, 65, 0.12);
 }
 html[data-theme="dark"] .dashboard-shell :is(input, textarea, select) {
   color: var(--foreground);
-  background-color: #16161f;
+  background-color: #132331;
 }
 html[data-theme="dark"] .dashboard-shell :is(input, textarea)::placeholder {
-  color: #8f97ad;
+  color: #8499a8;
 }
 
 /* Typography and uniformity tokens, one stack across surfaces */
@@ -394,3 +394,109 @@ body {
 .theograder-tour-popover .driver-popover-progress-text {
   color: var(--muted-foreground);
 }
+
+/* ── Direction A: the marking desk ─────────────────────────────
+   Warm paper landing, near-grey dashboard, one teal accent,
+   amber only for needs-review, red only for danger. Chrome
+   stays quiet; richness lives in the script moment and the
+   counted / not-counted breakdown. Method adapted from the
+   unslop audit (github.com/heydamir/unslop, CC BY 4.0). */
+:root {
+  --paper: #faf7f1;
+  --paper-raised: #fffdf8;
+  --ink: #0f1f3d;
+  --ink-2: #475569;
+  --ink-3: #64748b;
+  --rule: #e7e0d2;
+  --accent-ink: #0f766e;
+  --flag-ink: #b45309;
+  --font-serif-stack: var(--font-serif), Georgia, serif;
+}
+html[data-theme="dark"] {
+  --paper: #101613;
+  --paper-raised: #161d1a;
+  --ink: #eef1f7;
+  --ink-2: #b6bdd0;
+  --ink-3: #8f97ad;
+  --rule: #26302b;
+  --accent-ink: #2dd4a8;
+  --flag-ink: #fbbf24;
+}
+.landing-root { background: var(--paper); color: var(--ink); }
+/* Hybrid: former landing hierarchy (bold sans headings, section tags,
+   proof chips, cards) in the marking-desk palette above. */
+.font-serif-desk { font-family: var(--font-serif-stack); }
+/* Decoration removed at the source, whatever markup remains */
+.cursor-glow, .hero-gradient-orb, .hero-grid-overlay, .floating-card,
+.btn-shimmer { display: none !important; }
+.btn-shimmer, .floating-card, .logos-track { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-root *, .dashboard-shell *, .demo-shell * { animation: none !important; transition: none !important; }
+}
+/* Scores, matric numbers and counts read as figures on a sheet */
+.tnum, .dashboard-shell :is(td, .font-mono), .demo-shell .font-mono { font-variant-numeric: tabular-nums; }
+/* Auth links: mint on white was below contrast; teal ink instead */
+.auth-root a, .auth-card a { color: var(--accent-ink); }
+html[data-theme="light"] .auth-root a, html[data-theme="light"] .auth-card a { color: #0f766e; }
+
+/* Hybrid landing contrast: mint is an accent on dark only; small text
+   on cream uses teal ink. Primary actions are white on teal. */
+html[data-theme="light"] .landing-root :is(.hero-badge, .section-tag, .logo-accent, .stat-number, .stat-suffix, .item-score, .total-score, .faq-trigger:hover) { color: #0f766e; }
+html[data-theme="light"] .landing-root .proof-chip svg { color: #0f766e; }
+html[data-theme="light"] .landing-root .highlight-text { background: none; -webkit-text-fill-color: #0f766e; color: #0f766e; }
+.landing-root .hero { min-height: 0; padding: 72px 0 88px; }
+.landing-root .hero-proof { justify-content: center; }
+.landing-root .btn-primary-lg { background: #0f766e; color: #fff; }
+.landing-root .btn-primary-lg:hover { background: #115e59; box-shadow: none; transform: none; }
+.landing-root .cta-content p { color: rgba(255,255,255,0.88); }
+.landing-root .cta-note { color: rgba(255,255,255,0.78); }
+.landing-root .confidence-badge { color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; }
+html[data-theme="dark"] .landing-root .confidence-badge { color: #fde68a; background: rgba(120,53,15,0.35); border-color: #92400e; }
+/* Blue shield logo harmonised toward the teal/cream palette */
+.logo-harmonised { filter: hue-rotate(-38deg) saturate(0.75); }
+
+/* Primary CTA is white on teal everywhere, including the CTA card */
+.landing-root .cta-card .btn-white { background: #0f766e; color: #fff; border: 1px solid rgba(255,255,255,0.45); }
+.landing-root .cta-card .btn-white:hover { background: #115e59; box-shadow: none; }
+
+/* Preview defect fixes (PR #16): demo cream sheets remap in dark so
+   near-white text never sits on a light panel; primary CTAs stay
+   white on teal despite the unlayered landing link colour. */
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.bg-\[\#fffdf8\], .bg-\[\#faf7f1\]) { background-color: #132331; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .hover\:bg-\[\#f7f2e7\]:hover { background-color: #1a2f40; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .border-\[\#e3ddd0\] { border-color: #2a4256; }
+/* nav-cta is unscoped: the shared Navbar also renders on /demo, which
+   has no .landing-root wrapper, and the unlayered `a { color: inherit }`
+   in theograder.css otherwise beats the text-white utility there,
+   leaving navy text on teal in light mode. */
+a.nav-cta, .landing-root .cta-card a.btn-white,
+.landing-root a.btn-primary-lg { color: #fff !important; }
+.landing-root .breakdown-actions { align-items: stretch; }
+.landing-root .breakdown-actions :is(a, span) {
+  padding: 10px 18px; border-radius: var(--radius-sm); font-size: 13px;
+  font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+}
+
+/* Dark dashboard harmonised with the navy sidebar: workspace and cards
+   tint toward sidebar navy-teal (never violet charcoal), one clear
+   step page -> card -> raised -> border, one muted teal accent for
+   links/nav/buttons, amber muted to a warning ink. Light unchanged. */
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.dark\:text-teal-300, .dark\:text-teal-400) { color: #45c4b0; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:bg-teal-300 { background-color: #45c4b0; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:bg-teal-700 { background-color: #0f766e; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:hover\:bg-teal-600:hover { background-color: #17877a; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.dark\:text-amber-300, .dark\:text-amber-400) { color: #d9a441; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:border-amber-800 { border-color: rgba(217, 164, 65, 0.35); }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:bg-teal-950 { background-color: rgba(69, 196, 176, 0.12); }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:bg-amber-950 { background-color: rgba(217, 164, 65, 0.12); }

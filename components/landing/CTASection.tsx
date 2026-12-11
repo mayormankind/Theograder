@@ -11,9 +11,9 @@ export default function CTASection() {
     <section className="cta-section">
       <div className="container">
         <div className="cta-card" data-animate="fade-up">
-          <div className="cta-bg-pattern"></div>
+          
           <div className="cta-content">
-            <h2>Ready to transform how you grade?</h2>
+            <h2>Ready to grade your next set of scripts?</h2>
             <p>
               Upload a script, watch it get scored against your rubric, and keep
               the final say on every mark.
@@ -26,7 +26,7 @@ export default function CTASection() {
                 </Link>
               ) : (
                 <Link href="/auth/signup" className="btn-primary-lg btn-white">
-                  Create Your Free Account
+                  Create your free account
                   <ArrowRight size={16} />
                 </Link>
               )}

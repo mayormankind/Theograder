@@ -201,7 +201,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       {/* Error Display */}
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-          <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+          <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
           <div>
             <p className="text-xs font-semibold text-red-800">Error</p>
             <p className="text-xs text-red-600 mt-0.5">{error}</p>
@@ -241,7 +241,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
         <button
           data-tour="create-rubric"
           onClick={() => onNavigate('create-rubric')}
-          className="flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] transition-all"
+          className="flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] transition-colors"
         >
           <Plus size={14} />
           <span>Create Rubric</span>
@@ -255,13 +255,13 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
             <div className="flex items-center gap-2">
               <ClipboardList size={14} className="text-slate-500" />
               <p className="text-sm font-semibold text-slate-800">Your Rubrics</p>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
                 {displayedRubrics.length} rubrics
               </span>
             </div>
             <button
               onClick={() => onNavigate('create-rubric')}
-              className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2 text-sm font-medium text-white hover:bg-[#162b52] transition-all"
+              className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2 text-sm font-medium text-white hover:bg-[#162b52] transition-colors"
             >
               <Plus size={14} />
               Create New
@@ -292,11 +292,11 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="text-sm font-semibold text-slate-800 truncate max-w-[200px] sm:max-w-none">{rubric.title}</h4>
                         {rubric.examId ? (
-                          <span className="rounded-full bg-teal-50 px-2 py-1 text-[10px] font-semibold text-teal-700 ring-1 ring-teal-200">
+                          <span className="rounded-full bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-700 ring-1 ring-teal-200">
                             Linked
                           </span>
                         ) : (
-                          <span className="rounded-full bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                          <span className="rounded-full bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
                             Template
                           </span>
                         )}
@@ -304,7 +304,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                       <p className="text-xs text-slate-500 mt-1">
                         {rubric.exam?.courseCode || 'No course'} • {rubric.questions.length} questions • {rubric.totalMarks} marks
                       </p>
-                      <p className="text-[10px] text-slate-400 mt-1">
+                      <p className="text-xs text-slate-400 mt-1">
                         Created {new Date(rubric.createdAt).toLocaleDateString()}
                       </p>
                     </div>
@@ -317,18 +317,18 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                           title="Unlink from Exam"
                         >
                           {unlinkingRubricId === rubric.id ? (
-                            <Loader2 size={15} className="animate-spin" />
+                            <Loader2 size={16} className="animate-spin" />
                           ) : (
-                            <Link2Off size={15} />
+                            <Link2Off size={16} />
                           )}
                         </button>
                       ) : (
                         <button
                           onClick={() => openLinkModal(rubric)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 border border-slate-200 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 border border-slate-200 hover:bg-teal-50 hover:text-teal-700 transition-colors"
                           title="Link to Exam"
                         >
-                          <Link size={15} />
+                          <Link size={16} />
                         </button>
                       )}
                       <button
@@ -336,7 +336,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                         className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 border border-slate-200 hover:bg-slate-100 hover:text-slate-600 transition-colors"
                         title="Edit"
                       >
-                        <Edit3 size={15} />
+                        <Edit3 size={16} />
                       </button>
                       <button
                         onClick={() => handleDelete(rubric.id)}
@@ -345,9 +345,9 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                         title="Delete"
                       >
                         {deletingRubric === rubric.id ? (
-                          <Loader2 size={15} className="animate-spin" />
+                          <Loader2 size={16} className="animate-spin" />
                         ) : (
-                          <Trash2 size={15} />
+                          <Trash2 size={16} />
                         )}
                       </button>
                     </div>
@@ -362,7 +362,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       {/* Quick Start */}
       <div className="rounded-xl border border-teal-100 bg-teal-50 p-5">
         <div className="flex items-start gap-3">
-          <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-teal-500" />
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-teal-500" />
           <div>
             <p className="text-sm font-semibold text-teal-800">Quick Start with AI</p>
             <p className="text-xs text-teal-600 mt-0.5">
@@ -370,9 +370,9 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
             </p>
             <button
               onClick={() => onNavigate('create-rubric')}
-              className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 transition-all mt-3"
+              className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 transition-colors mt-3"
             >
-              <Upload size={12} />
+              <Upload size={14} />
               Upload Document
             </button>
           </div>
@@ -403,7 +403,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
               <select
                 value={selectedExamId}
                 onChange={(e) => setSelectedExamId(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+                className="w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
               >
                 <option value="">Choose an exam...</option>
                 {exams.map((exam) => (
@@ -423,14 +423,14 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                   setLinkingRubric(null);
                   setSelectedExamId('');
                 }}
-                className="flex-1 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-all"
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={handleLink}
                 disabled={!selectedExamId || linking}
-                className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {linking ? (
                   <Loader2 size={14} className="animate-spin" />
@@ -454,11 +454,11 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       />
 
       {/* Info Banner */}
-      <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-        <HelpCircle size={15} className="mt-0.5 shrink-0 text-blue-500" />
+      <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <HelpCircle size={16} className="mt-0.5 shrink-0 text-slate-500" />
         <div>
-          <p className="text-xs font-semibold text-blue-800">How the rubric is used</p>
-          <p className="text-xs text-blue-600 mt-0.5 leading-relaxed">
+          <p className="text-xs font-semibold text-slate-800">How the rubric is used</p>
+          <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
             The expected answers and key concepts are fed into the Sentence-BERT model for semantic similarity analysis.
             Similarity scores are computed per sub-part, weighted by the mark allocation defined here.
           </p>

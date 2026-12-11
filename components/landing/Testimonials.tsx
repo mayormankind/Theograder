@@ -16,7 +16,7 @@ export default function Testimonials() {
       author: "Grading integrity",
       role: "Deterministic pipeline, honest failures",
       icon: ShieldCheck,
-      color: "#38618c",
+      color: "#0f766e",
       featured: true,
     },
     {
@@ -24,7 +24,7 @@ export default function Testimonials() {
       author: "Local by design",
       role: "Built around actual exam scripts",
       icon: MapPin,
-      color: "#0f1f3d",
+      color: "#0f766e",
     },
   ];
 

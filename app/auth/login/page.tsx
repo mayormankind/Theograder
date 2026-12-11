@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Brain, Eye, EyeOff, Key, Lock, Mail } from "lucide-react";
+import { Eye, EyeOff, Key, Lock, Mail } from "lucide-react";
 import AuthLayout from "@/components/auth/AuthLayout";
 import {
   loginPasswordSchema,
@@ -131,17 +131,7 @@ export default function LoginPage() {
     }
   };
 
-  // ── Illustration 
-  const illustration = [
-    {
-      type: "card" as const,
-      dotColor: "green" as const,
-      content: "Script #142 — Graded",
-      score: "73/100",
-    },
-    { type: "card" as const, icon: Brain, content: "SBERT Score: 0.89" },
-    { type: "progress" as const, progress: 47, progressTotal: 200 },
-  ];
+  const illustration: never[] = [];
 
   // ── Render ────────────────────────────────────────────────────────────────
 

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { sumCountedScores } from "@/lib/utils/result-totals";
 import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
+import { withMissingColumnFallback } from "@/lib/db-compat";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -52,16 +53,16 @@ export async function GET(request: NextRequest) {
       // 20261211100000_add_needs_review is applied, selecting the new
       // columns throws P2022, so retry selecting every other column
       // explicitly and report needsReview=false / reviewReason=null.
+      const where = { scriptId, gradedById: session.userId };
+      // Always return the most recent grading for this script. (Re-grading
+      // now replaces prior results, but this ordering also protects any
+      // legacy duplicates from being shown non-deterministically.)
+      const orderBy = { gradedAt: "desc" } as const;
+      const script = { select: { studentId: true, studentName: true } } as const;
+      const exam = {
+        select: { title: true, courseCode: true, courseName: true },
+      } as const;
       const fetchResult = (includeReviewFields: boolean) => {
-        const where = { scriptId, gradedById: session.userId };
-        // Always return the most recent grading for this script. (Re-grading
-        // now replaces prior results, but this ordering also protects any
-        // legacy duplicates from being shown non-deterministically.)
-        const orderBy = { gradedAt: "desc" } as const;
-        const script = { select: { studentId: true, studentName: true } } as const;
-        const exam = {
-          select: { title: true, courseCode: true, courseName: true },
-        } as const;
         if (includeReviewFields) {
           return prisma.result.findFirst({
             where,
@@ -119,6 +120,43 @@ export async function GET(request: NextRequest) {
         };
       }>;
 
+      // PR #5 db-compat fallback, kept alongside the review-field
+      // fallback: if attempted/answerFound are also missing (migration
+      // 20261210171500 not applied), the explicit-select fallback above
+      // still selects them and fails, so retry omitting every
+      // not-yet-migrated column and fill schema defaults back in.
+      const fetchResultTolerant = async () => {
+        const row = await prisma.result.findFirst({
+          where,
+          orderBy,
+          include: {
+            script,
+            exam,
+            questions: {
+              omit: {
+                attempted: true,
+                answerFound: true,
+                needsReview: true,
+                reviewReason: true,
+              },
+              include: { rubricQuestion: { include: { points: true } } },
+              orderBy: { questionId: "asc" },
+            },
+          },
+        });
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+            needsReview: false,
+            reviewReason: null,
+          })),
+        };
+      };
+
       let result: ResultWithQuestions | null;
       try {
         result = (await fetchResult(true)) as ResultWithQuestions | null;
@@ -128,17 +166,26 @@ export async function GET(request: NextRequest) {
           "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
             "returning results without segmentation-warning flags",
         );
-        const fallback = await fetchResult(false);
-        result = fallback
-          ? ({
-              ...fallback,
-              questions: fallback.questions.map((q) => ({
-                needsReview: false,
-                reviewReason: null,
-                ...q,
-              })),
-            } as ResultWithQuestions)
-          : null;
+        try {
+          const fallback = await fetchResult(false);
+          result = fallback
+            ? ({
+                ...fallback,
+                questions: fallback.questions.map((q) => ({
+                  needsReview: false,
+                  reviewReason: null,
+                  ...q,
+                })),
+              } as ResultWithQuestions)
+            : null;
+        } catch (fallbackError) {
+          result = (await withMissingColumnFallback(
+            () => Promise.reject(fallbackError),
+            fetchResultTolerant,
+            "question_results.attempted, question_results.answerFound, " +
+              "question_results.needs_review, question_results.review_reason",
+          )) as ResultWithQuestions | null;
+        }
       }
 
       if (!result) {
@@ -277,9 +324,15 @@ export async function GET(request: NextRequest) {
     // If export format is requested, return all results without pagination
     if (exportFormat === "csv" || exportFormat === "pdf" || exportFormat === "json") {
       if (exportFormat === "json") {
-        const results = await prisma.result.findMany({
-          where,
-          include: {
+        // Missing-column fallback (PR #5 db-compat, extended for the
+        // needs_review columns): the questions include selects every
+        // QuestionResult column, so it would 500 on a DB where the
+        // attempted/answerFound or needs_review migrations are pending.
+        const results = await withMissingColumnFallback(
+          () =>
+            prisma.result.findMany({
+              where,
+              include: {
             script: {
               select: {
                 id: true,
@@ -301,21 +354,81 @@ export async function GET(request: NextRequest) {
                 totalMarks: true,
               },
             },
-            questions: {
-              include: {
-                rubricQuestion: {
+                questions: {
                   include: {
-                    points: true,
+                    rubricQuestion: {
+                      include: {
+                        points: true,
+                      },
+                    },
+                  },
+                  orderBy: {
+                    questionId: "asc",
                   },
                 },
               },
-              orderBy: {
-                questionId: "asc",
+              orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
+            }),
+          async () => {
+            const rows = await prisma.result.findMany({
+              where,
+              include: {
+            script: {
+              select: {
+                id: true,
+                filename: true,
+                originalName: true,
+                studentId: true,
+                studentName: true,
+                extractedText: true,
+                filePath: true,
+                status: true,
               },
             },
+            exam: {
+              select: {
+                id: true,
+                title: true,
+                courseCode: true,
+                courseName: true,
+                totalMarks: true,
+              },
+            },
+                questions: {
+                  omit: {
+                    attempted: true,
+                    answerFound: true,
+                    needsReview: true,
+                    reviewReason: true,
+                  },
+                  include: {
+                    rubricQuestion: {
+                      include: {
+                        points: true,
+                      },
+                    },
+                  },
+                  orderBy: {
+                    questionId: "asc",
+                  },
+                },
+              },
+              orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
+            });
+            return rows.map((row) => ({
+              ...row,
+              questions: row.questions.map((q) => ({
+                ...q,
+                attempted: false,
+                answerFound: false,
+                needsReview: false,
+                reviewReason: null,
+              })),
+            }));
           },
-          orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
-        });
+          "question_results.attempted, question_results.answerFound, " +
+            "question_results.needs_review, question_results.review_reason",
+        );
 
         // Map the breakdown JSON for easier consumption in the frontend
         const mappedResults = results.map((result) => {

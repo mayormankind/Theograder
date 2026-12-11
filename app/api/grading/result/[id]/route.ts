@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { logActivity } from '@/lib/services/activity-log';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 import { selectAnswers } from '@/lib/utils/answer-selector';
 import type { ParsedInstruction } from '@/lib/utils/instruction-parser';
 import {
@@ -43,46 +44,115 @@ export async function GET(
     
     const { id } = await params;
 
-    const result = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
-      },
-      include: {
-        script: {
-          select: {
-            id: true,
-            filename: true,
-            originalName: true,
-            studentId: true,
-            studentName: true,
-            extractedText: true,
-            filePath: true,
-          },
-        },
-        exam: {
-          select: {
-            id: true,
-            title: true,
-            courseCode: true,
-            courseName: true,
-            totalMarks: true,
-          },
-        },
-        questions: {
-          include: {
-            rubricQuestion: {
-              include: {
-                points: true,
+    // Missing-column fallback (PR #5 db-compat, extended for the
+    // needs_review columns): the questions include selects every
+    // QuestionResult column, so retry omitting not-yet-migrated
+    // columns and fill schema defaults back in.
+    const result = await withMissingColumnFallback(
+      () =>
+      prisma.result.findFirst({
+            where: {
+              id: id,
+              gradedById: session.userId,
+            },
+            include: {
+              script: {
+                select: {
+                  id: true,
+                  filename: true,
+                  originalName: true,
+                  studentId: true,
+                  studentName: true,
+                  extractedText: true,
+                  filePath: true,
+                },
+              },
+              exam: {
+                select: {
+                  id: true,
+                  title: true,
+                  courseCode: true,
+                  courseName: true,
+                  totalMarks: true,
+                },
+              },
+              questions: {
+                include: {
+                  rubricQuestion: {
+                    include: {
+                      points: true,
+                    },
+                  },
+                },
+                orderBy: {
+                  questionId: 'asc',
+                },
               },
             },
-          },
-          orderBy: {
-            questionId: 'asc',
-          },
-        },
+          }),
+      async () => {
+        const row = await
+          prisma.result.findFirst({
+                where: {
+                  id: id,
+                  gradedById: session.userId,
+                },
+                include: {
+                  script: {
+                    select: {
+                      id: true,
+                      filename: true,
+                      originalName: true,
+                      studentId: true,
+                      studentName: true,
+                      extractedText: true,
+                      filePath: true,
+                    },
+                  },
+                  exam: {
+                    select: {
+                      id: true,
+                      title: true,
+                      courseCode: true,
+                      courseName: true,
+                      totalMarks: true,
+                    },
+                  },
+                  questions: {
+                    omit: {
+                      attempted: true,
+                      answerFound: true,
+                      needsReview: true,
+                      reviewReason: true,
+                    },
+                    include: {
+                      rubricQuestion: {
+                        include: {
+                          points: true,
+                        },
+                      },
+                    },
+                    orderBy: {
+                      questionId: 'asc',
+                    },
+                  },
+                },
+              });
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+            needsReview: false,
+            reviewReason: null,
+          })),
+        };
       },
-    });
+      'question_results.attempted, question_results.answerFound, ' +
+        'question_results.needs_review, question_results.review_reason',
+    );
 
     if (!result) {
       return NextResponse.json(
@@ -112,23 +182,68 @@ export async function PUT(
     
     const { id } = await params;
 
-    const existingResult = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
+    // Missing-column fallback as in GET above; the exam selection
+    // fields and question ordering from the override re-selection
+    // logic are kept in both branches.
+    const existingResult = await withMissingColumnFallback(
+      () =>
+      prisma.result.findFirst({
+            where: {
+              id: id,
+              gradedById: session.userId,
+            },
+            include: {
+              questions: {
+                orderBy: { questionId: 'asc' },
+              },
+              exam: {
+                select: {
+                  parsedInstruction: true,
+                  selectionStrategy: true,
+                },
+              },
+            },
+          }),
+      async () => {
+        const row = await
+          prisma.result.findFirst({
+                where: {
+                  id: id,
+                  gradedById: session.userId,
+                },
+                include: {
+                  questions: {
+                    omit: {
+                      attempted: true,
+                      answerFound: true,
+                      needsReview: true,
+                      reviewReason: true,
+                    },
+                    orderBy: { questionId: 'asc' },
+                  },
+                  exam: {
+                    select: {
+                      parsedInstruction: true,
+                      selectionStrategy: true,
+                    },
+                  },
+                },
+              });
+        if (!row) return row;
+        return {
+          ...row,
+          questions: row.questions.map((q) => ({
+            ...q,
+            attempted: false,
+            answerFound: false,
+            needsReview: false,
+            reviewReason: null,
+          })),
+        };
       },
-      include: {
-        questions: {
-          orderBy: { questionId: 'asc' },
-        },
-        exam: {
-          select: {
-            parsedInstruction: true,
-            selectionStrategy: true,
-          },
-        },
-      },
-    });
+      'question_results.attempted, question_results.answerFound, ' +
+        'question_results.needs_review, question_results.review_reason',
+    );
 
     if (!existingResult) {
       return NextResponse.json(
@@ -282,7 +397,12 @@ export async function PUT(
         (q) => q.countedInTotal !== countedIds!.has(q.id),
       );
 
-    const updatedResult = await prisma.$transaction(async (tx) => {
+    // The final update reads back every QuestionResult column. If that
+    // fails only because a migration column is missing, the whole
+    // transaction rolls back, so retrying omitting those columns is
+    // safe (PR #5 db-compat). Per-question updates select only id.
+    const runUpdate = (tolerant: boolean) =>
+      prisma.$transaction(async (tx) => {
       // Apply question overrides, preserving the first original score so a
       // repeat override does not overwrite the audit trail.
       for (const detail of overrideDetails) {
@@ -300,6 +420,7 @@ export async function PUT(
               ? (questionResult.originalScore ?? questionResult.score)
               : questionResult.score,
           },
+          select: { id: true },
         });
       }
 
@@ -334,6 +455,7 @@ export async function PUT(
                     )
                   : q.excludedReason,
             },
+            select: { id: true },
           });
         }
       }
@@ -360,6 +482,32 @@ export async function PUT(
           )
         : existingResult.maxScore;
 
+      const questionsInclude = tolerant
+        ? {
+            omit: {
+              attempted: true,
+              answerFound: true,
+              needsReview: true,
+              reviewReason: true,
+            },
+            include: {
+              rubricQuestion: {
+                include: {
+                  points: true,
+                },
+              },
+            },
+          }
+        : {
+            include: {
+              rubricQuestion: {
+                include: {
+                  points: true,
+                },
+              },
+            },
+          };
+
       // Update main result
       const result = await tx.result.update({
         where: { id: id },
@@ -370,20 +518,29 @@ export async function PUT(
           maxScore,
         },
         include: {
-          questions: {
-            include: {
-              rubricQuestion: {
-                include: {
-                  points: true,
-                },
-              },
-            },
-          },
+          questions: questionsInclude,
         },
       });
 
-      return result;
-    });
+      if (!tolerant) return result;
+      return {
+        ...result,
+        questions: result.questions.map((q) => ({
+          ...q,
+          attempted: false,
+          answerFound: false,
+          needsReview: false,
+          reviewReason: null,
+        })),
+      };
+      });
+
+    const updatedResult = await withMissingColumnFallback(
+      () => runUpdate(false),
+      () => runUpdate(true),
+      'question_results.attempted, question_results.answerFound, ' +
+        'question_results.needs_review, question_results.review_reason',
+    );
 
     // Audit-log every override with its reason and before/after scores.
     for (const detail of overrideDetails) {

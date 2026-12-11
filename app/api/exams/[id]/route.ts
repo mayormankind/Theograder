@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { parseExamInstruction } from '@/lib/utils/instruction-parser';
+import { withMissingColumnFallback } from '@/lib/db-compat';
 
 const updateExamSchema = z.object({
   title: z.string().min(1, 'Title is required').optional(),
@@ -28,43 +29,95 @@ export async function GET(
     
     const { id } = await params;
 
-    const exam = await prisma.exam.findFirst({
-      where: {
-        id: id,
-        createdById: session.userId,
-      },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
+    // Prisma selects every Exam column unless told otherwise, including
+    // selectionMaxScore, which does not exist on the live DB until migration
+    // 20261210161858 is applied. Retry without it so the exam detail loads
+    // instead of 500ing. The fallback fills it back in as null (its
+    // legitimate "not derived yet" value) so both branches return the same
+    // shape. Remove the fallback once the migration is deployed.
+    const exam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
           },
-        },
-        rubrics: {
           include: {
-            questions: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+            rubrics: {
               include: {
-                points: true,
+                questions: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+            },
+            _count: {
+              select: {
+                scripts: true,
+              },
+            },
+            scripts: {
+              where: {
+                status: 'GRADED',
+              },
+              select: {
+                id: true,
               },
             },
           },
-        },
-        _count: {
-          select: {
-            scripts: true,
-          },
-        },
-        scripts: {
+        }),
+      async () => {
+        const row = await prisma.exam.findFirst({
           where: {
-            status: 'GRADED',
+            id: id,
+            createdById: session.userId,
           },
-          select: {
-            id: true,
+          omit: { selectionMaxScore: true },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+            rubrics: {
+              include: {
+                questions: {
+                  include: {
+                    points: true,
+                  },
+                },
+              },
+            },
+            _count: {
+              select: {
+                scripts: true,
+              },
+            },
+            scripts: {
+              where: {
+                status: 'GRADED',
+              },
+              select: {
+                id: true,
+              },
+            },
           },
-        },
+        });
+        if (!row) return row;
+        return { ...row, selectionMaxScore: null };
       },
-    });
+      "exams.selectionMaxScore",
+    );
 
     if (!exam) {
       return NextResponse.json(
@@ -103,13 +156,30 @@ export async function PATCH(
     
     const { id } = await params;
 
-    // Check if exam exists and belongs to user
-    const existingExam = await prisma.exam.findFirst({
-      where: {
-        id: id,
-        createdById: session.userId,
+    // Check if exam exists and belongs to user. Same missing-column
+    // fallback as GET above: selectionMaxScore does not exist on the live
+    // DB until migration 20261210161858 is applied.
+    const existingExam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+        }),
+      async () => {
+        const row = await prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+          omit: { selectionMaxScore: true },
+        });
+        if (!row) return row;
+        return { ...row, selectionMaxScore: null };
       },
-    });
+      "exams.selectionMaxScore",
+    );
 
     if (!existingExam) {
       return NextResponse.json(
@@ -128,24 +198,52 @@ export async function PATCH(
       ? parseExamInstruction(examInstructions)
       : null;
 
-    const updatedExam = await prisma.exam.update({
-      where: { id: id },
-      data: {
-        ...rest,
-        ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
-        ...(parsedInstruction !== null && { parsedInstruction: JSON.parse(JSON.stringify(parsedInstruction)) }),
-        ...(selectionStrategy !== undefined && { selectionStrategy }),
-      },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
+    // The update reads the updated row back, so it also fails on the
+    // unmigrated live DB. Retry without the missing column.
+    const updatedExam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.update({
+          where: { id: id },
+          data: {
+            ...rest,
+            ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
+            ...(parsedInstruction !== null && { parsedInstruction: JSON.parse(JSON.stringify(parsedInstruction)) }),
+            ...(selectionStrategy !== undefined && { selectionStrategy }),
           },
-        },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        }),
+      async () => {
+        const row = await prisma.exam.update({
+          where: { id: id },
+          data: {
+            ...rest,
+            ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
+            ...(parsedInstruction !== null && { parsedInstruction: JSON.parse(JSON.stringify(parsedInstruction)) }),
+            ...(selectionStrategy !== undefined && { selectionStrategy }),
+          },
+          omit: { selectionMaxScore: true },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        });
+        return { ...row, selectionMaxScore: null };
       },
-    });
+      "exams.selectionMaxScore",
+    );
 
     return NextResponse.json(updatedExam);
   } catch (error) {
@@ -176,13 +274,30 @@ export async function DELETE(
     
     const { id } = await params;
 
-    // Check if exam exists and belongs to user
-    const existingExam = await prisma.exam.findFirst({
-      where: {
-        id: id,
-        createdById: session.userId,
+    // Check if exam exists and belongs to user. Same missing-column
+    // fallback as GET above: selectionMaxScore does not exist on the live
+    // DB until migration 20261210161858 is applied.
+    const existingExam = await withMissingColumnFallback(
+      () =>
+        prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+        }),
+      async () => {
+        const row = await prisma.exam.findFirst({
+          where: {
+            id: id,
+            createdById: session.userId,
+          },
+          omit: { selectionMaxScore: true },
+        });
+        if (!row) return row;
+        return { ...row, selectionMaxScore: null };
       },
-    });
+      "exams.selectionMaxScore",
+    );
 
     if (!existingExam) {
       return NextResponse.json(
@@ -191,10 +306,21 @@ export async function DELETE(
       );
     }
 
-    // Hard delete the exam
-    await prisma.exam.delete({
-      where: { id: id },
-    });
+    // Hard delete the exam. The delete reads the deleted row back, so it
+    // also fails on the unmigrated live DB; retry without the column.
+    // The returned row is unused.
+    await withMissingColumnFallback(
+      () =>
+        prisma.exam.delete({
+          where: { id: id },
+        }),
+      () =>
+        prisma.exam.delete({
+          where: { id: id },
+          omit: { selectionMaxScore: true },
+        }),
+      "exams.selectionMaxScore",
+    );
 
     return NextResponse.json({
       message: 'Exam deleted successfully',

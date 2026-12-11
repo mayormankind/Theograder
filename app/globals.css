@@ -468,7 +468,11 @@ html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
   .hover\:bg-\[\#f7f2e7\]:hover { background-color: #1e2622; }
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
   .border-\[\#e3ddd0\] { border-color: #2a332e; }
-.landing-root a.nav-cta, .landing-root .cta-card a.btn-white,
+/* nav-cta is unscoped: the shared Navbar also renders on /demo, which
+   has no .landing-root wrapper, and the unlayered `a { color: inherit }`
+   in theograder.css otherwise beats the text-white utility there,
+   leaving navy text on teal in light mode. */
+a.nav-cta, .landing-root .cta-card a.btn-white,
 .landing-root a.btn-primary-lg { color: #fff !important; }
 .landing-root .breakdown-actions { align-items: stretch; }
 .landing-root .breakdown-actions :is(a, span) {

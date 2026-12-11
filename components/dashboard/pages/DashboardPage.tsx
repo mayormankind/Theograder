@@ -12,6 +12,7 @@ import {
   Activity,
   BookOpen,
   LogIn,
+  Compass,
 } from "lucide-react";
 import {
   AreaChart,
@@ -27,6 +28,7 @@ import {
 } from "recharts";
 import type { Page } from "@/types";
 import { useUser } from "@/hooks/useUser";
+import { showTourAgain } from "@/lib/onboarding";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -283,6 +285,15 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => void showTourAgain()}
+            className="flex flex-1 sm:flex-none items-center gap-2"
+          >
+            <Compass size={14} />
+            Getting started
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => onNavigate("upload")}
             className="flex flex-1 sm:flex-none items-center gap-2"
           >
@@ -291,6 +302,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           </Button>
           <Button
             size="sm"
+            data-tour="create-exam"
             onClick={() => onNavigate("exams")}
             className="flex flex-1 sm:flex-none items-center gap-2"
           >

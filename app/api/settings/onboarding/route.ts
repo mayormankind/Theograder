@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/session";
+
+// GET /api/settings/onboarding - whether the user has dismissed the
+// first-time onboarding tour. The tour only auto-opens when this is false.
+export async function GET(request: NextRequest) {
+  try {
+    const session = await requireAuth(request);
+    if (session instanceof NextResponse) return session;
+
+    const user = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { onboardingDismissed: true },
+    });
+
+    if (!user) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ dismissed: user.onboardingDismissed });
+  } catch (error) {
+    console.error("Error fetching onboarding state:", error);
+    return NextResponse.json(
+      { error: "Failed to fetch onboarding state" },
+      { status: 500 },
+    );
+  }
+}
+
+// POST /api/settings/onboarding - save whether the user has dismissed the
+// tour. Body: { dismissed: boolean }. Pass false to show the tour again.
+export async function POST(request: NextRequest) {
+  try {
+    const session = await requireAuth(request);
+    if (session instanceof NextResponse) return session;
+
+    const body = await request.json();
+    const dismissed = body?.dismissed === true;
+
+    await prisma.user.update({
+      where: { id: session.userId },
+      data: { onboardingDismissed: dismissed },
+    });
+
+    return NextResponse.json({ dismissed });
+  } catch (error) {
+    console.error("Error saving onboarding state:", error);
+    return NextResponse.json(
+      { error: "Failed to save onboarding state" },
+      { status: 500 },
+    );
+  }
+}

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "@/components/dashboard/Sidebar";
 import TopNavbar from "@/components/dashboard/TopNavbar";
+import OnboardingTour from "@/components/dashboard/OnboardingTour";
 import type { Page } from "@/types";
 import { UserProvider } from "@/hooks/useUser";
 
@@ -60,6 +61,9 @@ export default function DashboardLayout({
             {children}
           </main>
         </div>
+        {/* First-time onboarding tour: auto-opens once per user until
+            skipped, and can be reopened from Settings or the dashboard. */}
+        <OnboardingTour onNavigate={handleNavigate} />
       </div>
     </UserProvider>
   );

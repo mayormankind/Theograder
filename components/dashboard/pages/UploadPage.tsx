@@ -422,6 +422,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
 
       {/* Drop zone */}
       <div
+        data-tour="upload-dropzone"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}

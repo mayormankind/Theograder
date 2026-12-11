@@ -115,7 +115,7 @@ input[type="number"]::-webkit-outer-spin-button {
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
   --brand: oklch(0.6 0.118 185);
-  --page-background: #f8fafc;
+  --page-background: #f7f5f0;
   --brand-foreground: oklch(1 0 0);
   --sidebar: oklch(0.155 0.045 254);
   --sidebar-foreground: oklch(0.985 0 0);
@@ -394,3 +394,46 @@ body {
 .theograder-tour-popover .driver-popover-progress-text {
   color: var(--muted-foreground);
 }
+
+/* ── Direction A: the marking desk ─────────────────────────────
+   Warm paper landing, near-grey dashboard, one teal accent,
+   amber only for needs-review, red only for danger. Chrome
+   stays quiet; richness lives in the script moment and the
+   counted / not-counted breakdown. Method adapted from the
+   unslop audit (github.com/heydamir/unslop, CC BY 4.0). */
+:root {
+  --paper: #faf7f1;
+  --paper-raised: #fffdf8;
+  --ink: #0f1f3d;
+  --ink-2: #475569;
+  --ink-3: #64748b;
+  --rule: #e7e0d2;
+  --accent-ink: #0f766e;
+  --flag-ink: #b45309;
+  --font-serif-stack: var(--font-serif), Georgia, serif;
+}
+html[data-theme="dark"] {
+  --paper: #101613;
+  --paper-raised: #161d1a;
+  --ink: #eef1f7;
+  --ink-2: #b6bdd0;
+  --ink-3: #8f97ad;
+  --rule: #26302b;
+  --accent-ink: #2dd4a8;
+  --flag-ink: #fbbf24;
+}
+.landing-root { background: var(--paper); color: var(--ink); }
+.landing-root :is(h1, h2) { font-family: var(--font-serif-stack); font-weight: 500; letter-spacing: -0.01em; }
+.font-serif-desk { font-family: var(--font-serif-stack); }
+/* Decoration removed at the source, whatever markup remains */
+.cursor-glow, .hero-gradient-orb, .hero-grid-overlay, .floating-card,
+.btn-shimmer, .hero-badge, .proof-chip { display: none !important; }
+.btn-shimmer, .floating-card, .logos-track { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-root *, .dashboard-shell *, .demo-shell * { animation: none !important; transition: none !important; }
+}
+/* Scores, matric numbers and counts read as figures on a sheet */
+.tnum, .dashboard-shell :is(td, .font-mono), .demo-shell .font-mono { font-variant-numeric: tabular-nums; }
+/* Auth links: mint on white was below contrast; teal ink instead */
+.auth-root a, .auth-card a { color: var(--accent-ink); }
+html[data-theme="light"] .auth-root a, html[data-theme="light"] .auth-card a { color: #0f766e; }

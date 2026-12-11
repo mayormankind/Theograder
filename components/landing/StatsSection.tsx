@@ -1,96 +1,51 @@
-"use client";
+const serif = { fontFamily: "var(--font-serif), Georgia, serif" } as const;
 
-import { useEffect, useRef, useState } from "react";
-
-function useCountUp(target: number, duration: number = 2000) {
-  const [count, setCount] = useState(0);
-  const [hasStarted, setHasStarted] = useState(false);
-  const elementRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setHasStarted(true);
-        }
-      },
-      { threshold: 0.5 },
-    );
-
-    if (elementRef.current) observer.observe(elementRef.current);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!hasStarted) return;
-
-    // Reduced motion: render the final value, no animation.
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setCount(target);
-      return;
-    }
-
-    const end = target;
-    const totalFrames = (duration / 1000) * 60;
-    let frame = 0;
-
-    const animate = () => {
-      frame++;
-      const progress = frame / totalFrames;
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setCount(Math.round(eased * end));
-
-      if (frame < totalFrames) {
-        requestAnimationFrame(animate);
-      }
-    };
-
-    requestAnimationFrame(animate);
-  }, [hasStarted, target, duration]);
-
-  return { count, elementRef };
-}
-
-function StatCard({
-  target,
-  label,
-  suffix,
-}: {
-  target: number;
-  label: string;
-  suffix: string;
-}) {
-  const { count, elementRef } = useCountUp(target);
-  return (
-    <div className="stat-card" ref={elementRef}>
-      <div className="stat-number">{count.toLocaleString()}</div>
-      <div className="stat-suffix">{suffix}</div>
-      <div className="stat-label">{label}</div>
-    </div>
-  );
-}
+// The only measured figures we publish: the FUTA pilot. Five real scripts,
+// graded against the lecturer's own marks. A feasibility result, stated as
+// one, not dressed up as validation.
+const stats = [
+  {
+    value: "79.75%",
+    label: "agreement with the lecturer's marks in the pilot",
+  },
+  {
+    value: "4.05",
+    label: "marks mean absolute error on 20-mark questions",
+  },
+  {
+    value: "5",
+    label: "real scripts graded in the FUTA pilot",
+  },
+];
 
 export default function StatsSection() {
-  // Real product facts. The old "100% AI scores you can override" stat was
-  // removed: it read as 100% accuracy. Every score is in fact reviewable
-  // and overrideable, so that is stated in words on the page instead of
-  // as a percentage. The pilot figure below is the measured one: 5 real
-  // scripts graded in the FUTA pilot, 79.75% agreement with the lecturer.
-  const stats = [
-    { target: 3, label: "Pipeline stages — OCR, segment, score", suffix: "" },
-    { target: 1536, label: "Dimensions per answer embedding", suffix: "" },
-    { target: 5, label: "Real scripts graded in the FUTA pilot", suffix: "" },
-    { target: 20, label: "Scripts per batch upload", suffix: "" },
-  ];
-
   return (
-    <section className="stats-section">
-      <div className="container">
-        <div className="stats-grid" data-animate="fade-up">
-          {stats.map((stat, i) => (
-            <StatCard key={i} {...stat} />
+    <section className="bg-[#f3eee3] text-[#0f1f3d] dark:bg-[#141a17] dark:text-slate-100">
+      <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 lg:py-20">
+        <h2
+          style={serif}
+          className="max-w-2xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl"
+        >
+          What the pilot actually showed
+        </h2>
+        <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600 dark:text-slate-300">
+          TheoGrader was tested on real examination scripts at FUTA and
+          compared with the lecturer&rsquo;s own marking. Five scripts is a
+          feasibility check, not proof, and we would rather say so plainly
+          than round it up.
+        </p>
+        <dl className="mt-10 grid gap-8 border-t border-[#e3ddd0] pt-8 dark:border-[#2a332e] sm:grid-cols-3">
+          {stats.map((stat) => (
+            <div key={stat.label}>
+              <dd className="font-mono text-4xl font-semibold tabular-nums">
+                {stat.value}
+              </dd>
+              <dt className="mt-2 max-w-xs text-base leading-relaxed text-slate-600 dark:text-slate-300">
+                {stat.label}
+              </dt>
+            </div>
           ))}
-        </div>
+        </dl>
       </div>
     </section>
   );

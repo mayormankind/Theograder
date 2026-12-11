@@ -1,31 +1,6 @@
+// Removed from the landing page: the old strip listed universities TheoGrader
+// has no relationship with, scrolling past. It renders nothing until
+// there are real institutions to name, with their permission.
 export default function LogosStrip() {
-  const institutions = [
-    "University of Lagos",
-    "University of Ibadan",
-    "OAU Ile-Ife",
-    "University of Nigeria",
-    "ABU Zaria",
-    "FUTA",
-    "LASU",
-    "Covenant University",
-  ];
-
-  return (
-    <section className="logos-strip">
-      <div className="container">
-        <p className="logos-label">Built for Nigerian universities</p>
-        <div className="logos-track">
-          <div className="logos-slide">
-            {institutions.map((name, i) => (
-              <div key={i} className="logo-item">{name}</div>
-            ))}
-            {/* Duplicate set for the seamless marquee loop */}
-            {institutions.map((name, i) => (
-              <div key={`dup-${i}`} className="logo-item" aria-hidden="true">{name}</div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
+  return null;
 }

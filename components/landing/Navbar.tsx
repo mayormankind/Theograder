@@ -1,203 +1,188 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Moon, Sun } from "lucide-react";
+import { ArrowRight, Menu, Moon, Sun, X } from "lucide-react";
 import { useUser } from "@/hooks/useUser";
 import { useTheme } from "@/components/providers/ThemeProvider";
 
+const links = [
+  { href: "#features", label: "Features" },
+  { href: "#how-it-works", label: "How it works" },
+  { href: "#preview", label: "Sample result" },
+  { href: "#faq", label: "Questions" },
+];
+
 export default function Navbar() {
-  const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<string>("");
   const { user, loading } = useUser();
   const { theme, mounted, toggleTheme } = useTheme();
 
-  useEffect(() => {
-    const sectionIds = ["features", "how-it-works", "preview", "faq"];
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
-      if (window.scrollY < 100) setActiveSection("");
-    };
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) setActiveSection(entry.target.id);
-        });
-      },
-      { rootMargin: "0px 0px -70% 0px", threshold: 0 }
-    );
-    sectionIds.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    });
-    return () => {
-      window.removeEventListener("scroll", handleScroll);
-      observer.disconnect();
-    };
-  }, []);
-
   const closeMobileMenu = useCallback(() => {
     setIsMobileMenuOpen(false);
-    document.body.style.overflow = "";
   }, []);
 
-  const toggleMobileMenu = () => {
-    setIsMobileMenuOpen((open) => {
-      document.body.style.overflow = open ? "" : "hidden";
-      return !open;
-    });
-  };
-
-  // Close the mobile menu on Escape and restore scroll if it unmounts open.
   useEffect(() => {
     if (!isMobileMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeMobileMenu();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "";
-    };
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [isMobileMenuOpen, closeMobileMenu]);
 
+  const themeLabel =
+    mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  const themeIcon =
+    mounted && theme === "dark" ? (
+      <Sun size={16} aria-hidden="true" />
+    ) : (
+      <Moon size={16} aria-hidden="true" />
+    );
+
+  const linkClass =
+    "text-base text-slate-600 transition-colors hover:text-[#0f766e] dark:text-slate-300 dark:hover:text-teal-300";
+
   return (
-    <>
-      <nav className={`nav ${isScrolled ? "scrolled" : ""}`} id="navbar">
-        <div className="nav-inner">
-          <Link href="/" className="logo">
-            <Image
-              src="/logo.png"
-              alt="TheoGrader Logo"
-              width={50}
-              height={50}
-            />
-            <span className="logo-text">
-              Theo<span className="logo-accent">Grader</span>
-            </span>
+    <header className="sticky top-0 z-50 border-b border-[#e3ddd0] bg-[#faf7f1] text-[#0f1f3d] dark:border-[#2a332e] dark:bg-[#101613] dark:text-slate-100">
+      <nav
+        aria-label="Main"
+        className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8"
+      >
+        <Link href="/" className="flex items-center gap-2.5">
+          <Image src="/logo.png" alt="" width={36} height={36} />
+          <span className="text-lg font-semibold tracking-tight">
+            Theo
+            <span className="text-[#0f766e] dark:text-teal-300">Grader</span>
+          </span>
+        </Link>
+
+        <div className="hidden items-center gap-7 lg:flex">
+          {links.map((link) => (
+            <a key={link.href} href={link.href} className={linkClass}>
+              {link.label}
+            </a>
+          ))}
+          <Link href="/demo" className={linkClass}>
+            Demo
           </Link>
-          <div className="nav-links" id="navLinks">
-            <a href="#features" className={`nav-link ${activeSection === "features" ? "active" : ""}`}>
-              Features
-            </a>
-            <a href="#how-it-works" className={`nav-link ${activeSection === "how-it-works" ? "active" : ""}`}>
-              How It Works
-            </a>
-            <a href="#preview" className={`nav-link ${activeSection === "preview" ? "active" : ""}`}>
-              Preview
-            </a>
-            <a href="#faq" className={`nav-link ${activeSection === "faq" ? "active" : ""}`}>
-              FAQ
-            </a>
-            <Link href="/demo" className="nav-link">
+        </div>
+
+        <div className="hidden items-center gap-3 lg:flex">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={themeLabel}
+            className="rounded-md border border-[#cfc7b4] p-2 text-slate-600 transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:text-slate-300 dark:hover:border-teal-300 dark:hover:text-teal-300"
+          >
+            {themeIcon}
+          </button>
+          {!loading && user ? (
+            <Link
+              href="/dashboard"
+              className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+            >
+              Dashboard
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          ) : (
+            <>
+              <Link href="/auth/login" className={linkClass}>
+                Log in
+              </Link>
+              <Link
+                href="/auth/signup"
+                className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+              >
+                Get started
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsMobileMenuOpen((open) => !open)}
+          aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
+          aria-expanded={isMobileMenuOpen}
+          aria-controls="mobile-menu"
+          className="rounded-md border border-[#cfc7b4] p-2 text-slate-600 transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:text-slate-300 dark:hover:border-teal-300 dark:hover:text-teal-300 lg:hidden"
+        >
+          {isMobileMenuOpen ? (
+            <X size={18} aria-hidden="true" />
+          ) : (
+            <Menu size={18} aria-hidden="true" />
+          )}
+        </button>
+      </nav>
+
+      {isMobileMenuOpen ? (
+        <div
+          id="mobile-menu"
+          className="border-t border-[#e3ddd0] px-5 py-4 dark:border-[#2a332e] sm:px-8 lg:hidden"
+        >
+          <div className="flex flex-col gap-1">
+            {links.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                onClick={closeMobileMenu}
+                className="rounded-md px-2 py-2.5 text-base text-slate-600 transition-colors hover:text-[#0f766e] dark:text-slate-300 dark:hover:text-teal-300"
+              >
+                {link.label}
+              </a>
+            ))}
+            <Link
+              href="/demo"
+              onClick={closeMobileMenu}
+              className="rounded-md px-2 py-2.5 text-base text-slate-600 transition-colors hover:text-[#0f766e] dark:text-slate-300 dark:hover:text-teal-300"
+            >
               Demo
             </Link>
           </div>
-          <div className="nav-actions">
+          <div className="mt-4 flex flex-col gap-3 border-t border-[#e3ddd0] pt-4 dark:border-[#2a332e]">
             <button
               type="button"
-              className="theme-toggle-btn"
               onClick={toggleTheme}
-              aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-label={themeLabel}
+              className="inline-flex items-center gap-2 self-start rounded-md border border-[#cfc7b4] px-3 py-2 text-base text-slate-600 transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:text-slate-300 dark:hover:border-teal-300 dark:hover:text-teal-300"
             >
-              {mounted && theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-            {!loading && user ? (
-              <Link href="/dashboard" className="btn-primary-sm">
-                Dashboard <ArrowRight size={14} />
-              </Link>
-            ) : (
-              <>
-                <Link href="/auth/login" className="btn-ghost">
-                  Log in
-                </Link>
-                <Link href="/auth/signup" className="btn-primary-sm">
-                  Get Started <ArrowRight size={14} />
-                </Link>
-              </>
-            )}
-          </div>
-          <button
-            className={`mobile-toggle ${isMobileMenuOpen ? "active" : ""}`}
-            onClick={toggleMobileMenu}
-            aria-label="Toggle menu"
-            aria-expanded={isMobileMenuOpen}
-            aria-controls="mobileMenu"
-          >
-            <span></span>
-            <span></span>
-            <span></span>
-          </button>
-        </div>
-      </nav>
-
-      <div
-        className={`mobile-menu ${isMobileMenuOpen ? "active" : ""}`}
-        id="mobileMenu"
-        aria-hidden={!isMobileMenuOpen}
-      >
-        <div className="mobile-menu-inner">
-          <a href="#features" className="mobile-link" onClick={closeMobileMenu}>
-            Features
-          </a>
-          <a
-            href="#how-it-works"
-            className="mobile-link"
-            onClick={closeMobileMenu}
-          >
-            How It Works
-          </a>
-          <a href="#preview" className="mobile-link" onClick={closeMobileMenu}>
-            Preview
-          </a>
-          <a href="#faq" className="mobile-link" onClick={closeMobileMenu}>
-            FAQ
-          </a>
-          <Link href="/demo" className="mobile-link" onClick={closeMobileMenu}>
-            Demo
-          </Link>
-          <div className="mobile-actions">
-            <button
-              type="button"
-              className="theme-toggle-btn theme-toggle-btn-mobile"
-              onClick={toggleTheme}
-              aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            >
-              {mounted && theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-              <span>{mounted && theme === "dark" ? "Light mode" : "Dark mode"}</span>
+              {themeIcon}
+              {mounted && theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
             {!loading && user ? (
               <Link
                 href="/dashboard"
-                className="btn-primary-full"
                 onClick={closeMobileMenu}
+                className="inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
               >
                 Dashboard
+                <ArrowRight size={16} aria-hidden="true" />
               </Link>
             ) : (
               <>
                 <Link
                   href="/auth/login"
-                  className="btn-ghost-full"
                   onClick={closeMobileMenu}
+                  className="rounded-md border border-[#cfc7b4] px-4 py-2.5 text-center text-base font-semibold transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:hover:border-teal-300 dark:hover:text-teal-300"
                 >
                   Log in
                 </Link>
                 <Link
                   href="/auth/signup"
-                  className="btn-primary-full"
                   onClick={closeMobileMenu}
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
                 >
-                  Get Started
+                  Get started
+                  <ArrowRight size={16} aria-hidden="true" />
                 </Link>
               </>
             )}
           </div>
         </div>
-      </div>
-    </>
+      ) : null}
+    </header>
   );
 }

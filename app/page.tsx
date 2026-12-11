@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Navbar from "@/components/landing/Navbar";
 import Hero from "@/components/landing/Hero";
-import LogosStrip from "@/components/landing/LogosStrip";
 import Features from "@/components/landing/Features";
 import HowItWorks from "@/components/landing/HowItWorks";
 import ProductPreview from "@/components/landing/ProductPreview";
@@ -10,8 +9,6 @@ import Testimonials from "@/components/landing/Testimonials";
 import FAQ from "@/components/landing/FAQ";
 import CTASection from "@/components/landing/CTASection";
 import Footer from "@/components/landing/Footer";
-import CursorGlow from "@/components/landing/CursorGlow";
-import LandingAnimations from "@/components/landing/LandingAnimations";
 import { UserProvider } from "@/hooks/useUser";
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://theograder.vercel.app";
@@ -88,19 +85,20 @@ const appJsonLd = {
 export default function LandingPage() {
   return (
     <UserProvider>
-      <div className="landing-root">
+      <div className="min-h-screen bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd) }}
         />
-        <a href="#main-content" className="skip-link">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-[#0f766e] focus:px-4 focus:py-2 focus:text-base focus:font-semibold focus:text-white"
+        >
           Skip to main content
         </a>
-        <CursorGlow />
         <Navbar />
         <main id="main-content">
           <Hero />
-          <LogosStrip />
           <Features />
           <HowItWorks />
           <ProductPreview />
@@ -110,7 +108,6 @@ export default function LandingPage() {
           <CTASection />
         </main>
         <Footer />
-        <LandingAnimations />
       </div>
     </UserProvider>
   );

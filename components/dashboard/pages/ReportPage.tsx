@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   AlertTriangle,
   Loader2,
+  Check,
 } from "lucide-react";
 import type { Page } from "@/types";
 import { cn } from "@/lib/utils";
@@ -45,9 +46,9 @@ const gradeFromPct = (pct: number) => {
   if (pct >= 60)
     return {
       grade: "B",
-      color: "text-blue-700",
-      bg: "bg-blue-50",
-      ring: "ring-blue-200",
+      color: "text-slate-700",
+      bg: "bg-slate-50",
+      ring: "ring-slate-200",
     };
   if (pct >= 50)
     return {
@@ -209,9 +210,9 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
             className="flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2 text-xs font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-colors w-full sm:w-auto"
           >
             {downloading ? (
-              <Loader2 size={13} className="animate-spin" />
+              <Loader2 size={14} className="animate-spin" />
             ) : (
-              <Download size={13} />
+              <Download size={14} />
             )}
             <span>{downloading ? "Generating…" : "Download Report (PDF)"}</span>
           </button>
@@ -224,10 +225,10 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
         <div className="border-b border-slate-100 bg-[#0f1f3d] px-5 sm:px-8 py-6">
           <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between gap-6 text-center sm:text-left">
             <div className="w-full sm:w-auto">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">
+              <p className="text-xs font-medium text-white/40 mb-1">
                 TheoGrader — Grading Report
               </p>
-              <h2 className="text-lg sm:text-xl font-bold text-white mb-0.5">
+              <h2 className="text-lg sm:text-xl font-semibold text-white mb-0.5">
                 {gradingResult.exam?.title || "Examination"}
               </h2>
               <p className="text-xs sm:text-sm text-white/60">
@@ -242,12 +243,12 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                 ring,
               )}
             >
-              <p className={cn("text-4xl sm:text-4xl font-black", color)}>
+              <p className={cn("text-4xl sm:text-4xl font-semibold", color)}>
                 {grade}
               </p>
               <p
                 className={cn(
-                  "text-[11px] sm:text-[11px] font-semibold",
+                  "text-xs font-semibold font-mono tabular-nums",
                   color,
                 )}
               >
@@ -273,10 +274,10 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
             { label: "Graded By", value: "TheoGrader" },
           ].map((item) => (
             <div key={item.label} className="text-center xs:text-left">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 {item.label}
               </p>
-              <p className="text-sm font-semibold text-slate-800 mt-0.5 truncate">
+              <p className={cn("text-sm font-semibold text-slate-800 mt-0.5 truncate", item.label !== "Graded By" && "font-mono tabular-nums")}>
                 {item.value}
               </p>
             </div>
@@ -297,8 +298,8 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
               label: "Percentage",
               value: `${pct}%`,
               icon: BarChart3,
-              color: "text-blue-600",
-              bg: "bg-blue-50",
+              color: "text-slate-600",
+              bg: "bg-slate-50",
             },
             {
               label: "Avg. Confidence",
@@ -330,10 +331,10 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                   <Icon size={16} className={item.color} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] text-slate-400 font-medium truncate">
+                  <p className="text-xs text-slate-400 font-medium truncate">
                     {item.label}
                   </p>
-                  <p className="text-sm font-bold text-slate-800">
+                  <p className="text-sm font-semibold font-mono tabular-nums text-slate-800">
                     {item.value}
                   </p>
                 </div>
@@ -346,25 +347,25 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
         <div className="grid grid-cols-1 gap-0 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100">
           {/* Table */}
           <div className="md:col-span-2 px-8 py-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-4">
               Per-Question Breakdown
             </p>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100">
-                  <th className="pb-2 text-left text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  <th className="pb-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                     Part
                   </th>
-                  <th className="pb-2 text-left text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  <th className="pb-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                     Score
                   </th>
-                  <th className="pb-2 text-left text-[11px] font-semibold text-slate-400 uppercase tracking-wide hidden sm:table-cell">
+                  <th className="pb-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 hidden sm:table-cell">
                     Similarity
                   </th>
-                  <th className="pb-2 text-left text-[11px] font-semibold text-slate-400 uppercase tracking-wide hidden sm:table-cell">
+                  <th className="pb-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 hidden sm:table-cell">
                     Confidence
                   </th>
-                  <th className="pb-2 text-left text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                  <th className="pb-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                     Status
                   </th>
                 </tr>
@@ -381,14 +382,17 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                     >
                       <td className="py-3">
                         <div className="flex items-center gap-2">
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs font-semibold text-white">
                             {q.questionNumber || `Q${i + 1}`}
                           </span>
                         </div>
                       </td>
                       <td className="py-3">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-800">
+                          <span className="inline-flex items-center gap-1.5 text-sm font-semibold font-mono tabular-nums text-slate-800">
+                            {q.countedInTotal !== false && (
+                              <Check size={14} className="shrink-0 text-teal-600 dark:text-teal-300" />
+                            )}
                             {q.score}/{q.maxScore}
                           </span>
                           <div className="h-1.5 w-16 rounded-full bg-slate-100 hidden sm:block">
@@ -398,7 +402,7 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                                 pct >= 80
                                   ? "bg-teal-500"
                                   : pct >= 60
-                                    ? "bg-blue-400"
+                                    ? "bg-slate-400"
                                     : pct >= 40
                                       ? "bg-amber-400"
                                       : "bg-red-400",
@@ -409,18 +413,18 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                         </div>
                       </td>
                       <td className="py-3 hidden sm:table-cell">
-                        <span className="text-sm text-slate-600">
+                        <span className="text-sm font-mono tabular-nums text-slate-600">
                           {q.similarityScore || "—"}
                         </span>
                       </td>
                       <td className="py-3 hidden sm:table-cell">
                         <span
                           className={cn(
-                            "text-[11px] font-semibold",
+                            "text-xs font-semibold font-mono tabular-nums",
                             (q.confidence || 0) >= 85
                               ? "text-teal-600"
                               : (q.confidence || 0) >= 70
-                                ? "text-blue-600"
+                                ? "text-slate-600"
                                 : "text-amber-600",
                           )}
                         >
@@ -430,15 +434,15 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
                       <td className="py-3">
                         {hasMissing ? (
                           <div className="flex items-center gap-1 text-amber-600">
-                            <AlertTriangle size={11} />
-                            <span className="text-[10px] font-medium">
+                            <AlertTriangle size={14} />
+                            <span className="text-xs font-medium">
                               {q.missingConcepts.length} missing
                             </span>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1 text-teal-600">
-                            <CheckCircle2 size={11} />
-                            <span className="text-[10px] font-medium">
+                            <CheckCircle2 size={14} />
+                            <span className="text-xs font-medium">
                               Complete
                             </span>
                           </div>
@@ -450,16 +454,16 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-200">
-                  <td className="pt-3 text-xs font-bold text-slate-700 uppercase">
+                  <td className="pt-3 text-xs font-semibold text-slate-700">
                     Total
                   </td>
-                  <td className="pt-3 text-sm font-bold text-slate-900">
+                  <td className="pt-3 text-sm font-semibold font-mono tabular-nums text-slate-900">
                     {totalScore}/{totalMax}
                   </td>
                   <td className="pt-3 hidden sm:table-cell text-sm text-slate-600">
                     —
                   </td>
-                  <td className="pt-3 hidden sm:table-cell text-sm font-bold text-slate-700">
+                  <td className="pt-3 hidden sm:table-cell text-sm font-semibold font-mono tabular-nums text-slate-700">
                     {avgConf}%
                   </td>
                   <td className="pt-3" />
@@ -471,10 +475,10 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
           {/* Radar / Bar Chart */}
           <div className="px-8 py-5 flex flex-col justify-between">
             <div className="mb-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Performance Profile
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 Score percentage per question part
               </p>
             </div>
@@ -539,7 +543,7 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
 
         {/* Footer */}
         <div className="border-t border-slate-100 bg-slate-50/50 px-8 py-4">
-          <p className="text-[10px] sm:text-[11px] text-slate-400">
+          <p className="text-xs text-slate-400">
             This report was generated by TheoGrader using OCR text extraction
             and Sentence-BERT semantic similarity analysis. Confidence scores
             below 70% are flagged for mandatory manual review. All overrides are

@@ -502,7 +502,7 @@ export default function DemoExamPage() {
           About this demo: the answers, scores and confidence values above are
           illustrative samples, not the output of a live grading run. Real
           grading reads the scanned handwriting and marks each answer
-          against the lecturer's marking scheme, and every score is reviewed
+          against the lecturer&apos;s marking scheme, and every score is reviewed
           by the lecturer before it counts.
         </p>
       </div>

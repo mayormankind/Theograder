@@ -73,13 +73,13 @@ function ResetPasswordContent() {
       type: 'card' as const,
       icon: Shield,
       content: 'Security Update',
-      iconStyle: { color: "#3b82f6" }
+      iconStyle: { color: "#38618c" }
     },
     {
       type: 'card' as const,
       icon: KeyRound,
       content: 'New Password Set',
-      iconStyle: { color: "#10b981" }
+      iconStyle: { color: "#0f766e" }
     }
   ];
 
@@ -97,7 +97,7 @@ function ResetPasswordContent() {
             width: '40px', 
             height: '40px', 
             border: '4px solid #e2e8f0', 
-            borderTop: '4px solid #3b82f6', 
+            borderTop: '4px solid #38618c', 
             borderRadius: '50%', 
             animation: 'spin 1s linear infinite',
             margin: '0 auto 20px'
@@ -269,7 +269,7 @@ function ResetPasswordContent() {
         }
 
         .password-requirements li.valid {
-          color: #10b981;
+          color: #0f766e;
         }
 
         .password-requirements li i {
@@ -305,7 +305,7 @@ export default function ResetPasswordPage() {
             width: '40px', 
             height: '40px', 
             border: '4px solid #e2e8f0', 
-            borderTop: '4px solid #3b82f6', 
+            borderTop: '4px solid #38618c', 
             borderRadius: '50%', 
             animation: 'spin 1s linear infinite',
             margin: '0 auto 20px'

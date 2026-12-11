@@ -24,7 +24,7 @@ const badgeVariants = cva(
         amber: "bg-amber-50 text-amber-700 ring-1 ring-amber-200 border-transparent",
         slate: "bg-slate-50 text-slate-600 ring-1 ring-slate-200 border-transparent",
         red: "bg-red-50 text-red-700 ring-1 ring-red-200 border-transparent",
-        violet: "bg-violet-50 text-violet-700 ring-1 ring-violet-200 border-transparent",
+        violet: "bg-slate-50 text-slate-700 ring-1 ring-slate-200 border-transparent",
       },
     },
     defaultVariants: {

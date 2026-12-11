@@ -256,7 +256,7 @@ html[data-theme="dark"]
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
-  :is(.text-slate-800, .text-slate-900, .text-slate-700) {
+  :is(.text-slate-800, .text-slate-900, .text-slate-700, .text-black) {
   color: #eef1f7;
 }
 html[data-theme="dark"]
@@ -306,12 +306,12 @@ html[data-theme="dark"]
 /* translucent light surfaces not covered above */
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
-  :is(.bg-slate-50\/80, .hover\:bg-slate-50\/80:hover, .hover\:bg-slate-50\/50:hover, .hover\:bg-slate-50\/30:hover, .hover\:bg-slate-100\/50:hover) {
+  :is(.bg-white\/50, .bg-slate-50\/80, .hover\:bg-slate-50\/80:hover, .hover\:bg-slate-50\/50:hover, .hover\:bg-slate-50\/30:hover, .hover\:bg-slate-100\/50:hover) {
   background-color: #1e1e2a;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
-  :is(.bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/80, .bg-teal-50\/20, .bg-teal-50\/50, .hover\:bg-teal-50\/30:hover, .hover\:bg-teal-50\/80:hover, .hover\:bg-teal-100\/50:hover) {
+  :is(.bg-emerald-50\/40, .bg-emerald-50\/50, .bg-emerald-50\/80, .bg-teal-50\/20, .bg-teal-50\/40, .bg-teal-50\/50, .bg-teal-50\/80, .hover\:bg-teal-50\/30:hover, .hover\:bg-teal-50\/80:hover, .hover\:bg-teal-100\/50:hover) {
   background-color: rgba(45, 212, 168, 0.12);
 }
 html[data-theme="dark"]

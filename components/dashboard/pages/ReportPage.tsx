@@ -59,9 +59,9 @@ const gradeFromPct = (pct: number) => {
   if (pct >= 45)
     return {
       grade: "D",
-      color: "text-orange-700",
-      bg: "bg-orange-50",
-      ring: "ring-orange-200",
+      color: "text-amber-700",
+      bg: "bg-amber-50",
+      ring: "ring-amber-200",
     };
   return {
     grade: "F",
@@ -304,8 +304,8 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
               label: "Avg. Confidence",
               value: `${avgConf}%`,
               icon: CheckCircle2,
-              color: "text-violet-600",
-              bg: "bg-violet-50",
+              color: "text-slate-600",
+              bg: "bg-slate-50",
             },
             {
               label: "Questions",

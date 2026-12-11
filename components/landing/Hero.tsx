@@ -78,7 +78,7 @@ export default function Hero() {
                     x2="200"
                     y2="0"
                   >
-                    <stop stopColor="#1a6b3c" />
+                    <stop stopColor="#0f766e" />
                     <stop offset="1" stopColor="#2dd4a8" />
                   </linearGradient>
                 </defs>

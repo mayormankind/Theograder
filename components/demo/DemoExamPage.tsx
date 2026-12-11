@@ -36,7 +36,7 @@ function isNotAttempted(r: GradingResult): boolean {
 }
 
 function confidenceBadge(confidence: number): string {
-  if (confidence >= 85) return "bg-emerald-50 border-emerald-100 text-emerald-700";
+  if (confidence >= 85) return "bg-teal-50 border-teal-100 text-teal-700";
   if (confidence >= 70) return "bg-blue-50 border-blue-100 text-blue-700";
   if (confidence >= 55) return "bg-amber-50 border-amber-100 text-amber-700";
   return "bg-red-50 border-red-100 text-red-700";
@@ -45,10 +45,10 @@ function confidenceBadge(confidence: number): string {
 const STATUS_CONFIG = {
   matched: {
     icon: <CheckCircle2 size={16} />,
-    iconClass: "text-emerald-500",
-    barClass: "bg-emerald-500",
+    iconClass: "text-teal-500",
+    barClass: "bg-teal-500",
     label: "Matched",
-    labelClass: "text-emerald-600",
+    labelClass: "text-teal-600",
     explanation:
       "Key concept successfully matched with high semantic similarity.",
   },
@@ -175,7 +175,7 @@ export default function DemoExamPage() {
                   className={cn(
                     "inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors",
                     isActive
-                      ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                      ? "bg-teal-600 border-teal-600 text-white shadow-sm"
                       : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50",
                   )}
                 >
@@ -184,7 +184,7 @@ export default function DemoExamPage() {
                   <span
                     className={cn(
                       "font-mono text-xs",
-                      isActive ? "text-emerald-100" : "text-slate-400",
+                      isActive ? "text-teal-100" : "text-slate-400",
                     )}
                   >
                     {totals.total}/{totals.max}
@@ -239,7 +239,7 @@ export default function DemoExamPage() {
                         className={cn(
                           "flex items-center justify-between px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
                           isActive
-                            ? "bg-emerald-50/40 border-emerald-500 font-semibold"
+                            ? "bg-teal-50/40 border-teal-500 font-semibold"
                             : "border-transparent text-slate-600",
                         )}
                         onClick={() => setActiveKey(key)}
@@ -268,7 +268,7 @@ export default function DemoExamPage() {
                               "text-xs font-mono font-bold px-2 py-0.5 rounded-full border",
                               dropped
                                 ? "text-slate-400 bg-slate-100 border-slate-200 line-through"
-                                : "text-emerald-600 bg-emerald-50/80 border-emerald-100",
+                                : "text-teal-600 bg-teal-50/80 border-teal-100",
                             )}
                           >
                             {round2(result.score)}/{result.maxScore}
@@ -281,11 +281,11 @@ export default function DemoExamPage() {
               </div>
 
               {/* Running total: counted questions only */}
-              <div className="mx-4 p-4 bg-emerald-50/50 border border-emerald-100 rounded-xl flex justify-between items-center shadow-sm select-none">
+              <div className="mx-4 p-4 bg-teal-50/50 border border-teal-100 rounded-xl flex justify-between items-center shadow-sm select-none">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                   Running Total
                 </span>
-                <span className="text-xl font-extrabold text-emerald-600 font-mono">
+                <span className="text-xl font-extrabold text-teal-600 font-mono">
                   {total}
                   <span className="text-xs text-slate-400 font-semibold font-mono">
                     /{max}
@@ -365,7 +365,7 @@ export default function DemoExamPage() {
                         AI Concept Verification
                       </h4>
                       <div className="flex items-baseline select-none">
-                        <span className="text-3xl font-extrabold text-emerald-600 font-mono">
+                        <span className="text-3xl font-extrabold text-teal-600 font-mono">
                           {isNotAttempted(activePart)
                             ? 0
                             : round2(activePart.score)}
@@ -479,7 +479,7 @@ export default function DemoExamPage() {
             </Link>
             <Link
               href="/auth/signup"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 transition-colors shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-700 transition-colors shadow-sm"
             >
               Create a free account
               <ArrowRight size={14} />

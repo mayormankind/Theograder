@@ -188,7 +188,7 @@ export default function Features() {
                       y1="100"
                       x2="250"
                       y2="40"
-                      stroke="#2563eb"
+                      stroke="#38618c"
                       strokeWidth="2"
                       opacity="0.4"
                     />
@@ -197,7 +197,7 @@ export default function Features() {
                       y1="100"
                       x2="150"
                       y2="170"
-                      stroke="#7c3aed"
+                      stroke="#0f766e"
                       strokeWidth="2"
                       opacity="0.4"
                     />
@@ -253,7 +253,7 @@ export default function Features() {
                         x2="1"
                         y2="1"
                       >
-                        <stop stopColor="#1a6b3c" />
+                        <stop stopColor="#0f766e" />
                         <stop offset="1" stopColor="#2dd4a8" />
                       </linearGradient>
                     </defs>

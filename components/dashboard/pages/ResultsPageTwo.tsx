@@ -43,6 +43,10 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const [overrideReason, setOverrideReason] = useState<Record<string, string>>({});
   const [savingOverride, setSavingOverride] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
+  // UI-only acknowledgement: when an answer is flagged "Needs review"
+  // or the totals disagree, the lecturer must tick this before
+  // finalising. It is not stored in the database.
+  const [warningsAcknowledged, setWarningsAcknowledged] = useState(false);
   const [studentId, setStudentId] = useState<string | null>(null);
   const [editingMatric, setEditingMatric] = useState(false);
   const [matricDraft, setMatricDraft] = useState("");
@@ -63,6 +67,18 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   // never hidden while its marks are (or are not) in the total.
   const countedResults = results.filter((r) => r.countedInTotal !== false);
   const notCountedResults = results.filter((r) => r.countedInTotal === false);
+
+  // Answers the AI service flagged during segmentation. The legacy
+  // suspectedMergedAnswer flag counts the same way. Defined early so
+  // handleFinalize can gate on it; totals disagreement uses the same
+  // 0.05 tolerance as the banner below (totals stored rounded to 1dp).
+  const flaggedResults = results.filter(
+    (r) => r.needsReview || r.suspectedMergedAnswer,
+  );
+  const countedSumForAck = countedResults.reduce((sum, r) => sum + r.score, 0);
+  const acknowledgementRequired =
+    flaggedResults.length > 0 ||
+    (storedTotal !== null && Math.abs(storedTotal - countedSumForAck) > 0.05);
 
   // Turn a stored exclusion reason into plain language a lecturer can
   // act on at a glance. Lecturer notes are shown as written.
@@ -106,6 +122,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       }
       const data = await response.json();
       setResults(data.results || []);
+      // Fresh data (including after a correction) needs a fresh
+      // acknowledgement if anything is still flagged.
+      setWarningsAcknowledged(false);
       setResultId(data.resultId || null);
       setStudentId(data.studentId || null);
       setCourseCode(data.courseCode || null);
@@ -130,6 +149,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
     // A typed-but-unconfirmed override must not be silently dropped.
     if (Object.keys(overrides).length > 0) {
       toast.error("Confirm or discard the pending override before finalizing");
+      return;
+    }
+    if (acknowledgementRequired && !warningsAcknowledged) {
+      toast.error(
+        "Please check the flagged answers and totals, then tick the acknowledgement box before finalizing",
+      );
       return;
     }
 
@@ -328,6 +353,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const totalsDisagree =
     storedTotal !== null && Math.abs(totalDifference) > 0.05;
 
+  const finalizeBlocked =
+    finalizing || (acknowledgementRequired && !warningsAcknowledged);
+
   // Active question details
   const activePart = activeKey
     ? results.find((r) => `${r.questionId}-${r.partLabel}` === activeKey)
@@ -374,6 +402,14 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             {round2(displayScore)}/{result.maxScore}
           </span>
         </div>
+        {(result.needsReview || result.suspectedMergedAnswer) && (
+          <p className="mt-1">
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+              <AlertTriangle size={10} />
+              Needs review
+            </span>
+          </p>
+        )}
         {result.overridden && (
           <p className="mt-1 text-[11px] font-semibold text-amber-700">
             Corrected by lecturer
@@ -629,6 +665,29 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         <div className="flex-1 flex flex-col p-6 overflow-y-auto bg-white min-w-0">
           {activePart ? (
             <div className="flex-1 flex flex-col min-w-0">
+              {flaggedResults.length > 0 && (
+                <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                  <p className="text-sm leading-relaxed text-amber-800">
+                    <span className="font-bold">
+                      {flaggedResults.length === 1
+                        ? "1 answer needs review."
+                        : `${flaggedResults.length} answers need review.`}
+                    </span>{" "}
+                    The reading of{" "}
+                    {flaggedResults
+                      .map(
+                        (r) =>
+                          `Q${r.questionNumber}${r.partLabel ? ` (${r.partLabel})` : ""}`,
+                      )
+                      .join(", ")}{" "}
+                    may not be right. Grading is complete, but please check
+                    {flaggedResults.length === 1 ? " it" : " them"} against
+                    the original script and tick the acknowledgement box
+                    below before finalising. Exporting is not blocked.
+                  </p>
+                </div>
+              )}
               {totalsDisagree && (
                 <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
@@ -691,11 +750,13 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       )}
                     </p>
                   )}
-                  {activePart.suspectedMergedAnswer && (
+                  {(activePart.needsReview ||
+                    activePart.suspectedMergedAnswer) && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-                      This answer may have been merged into another
-                      question when the script was read. Please check the
-                      original script before finalizing.
+                      <span className="font-bold">Needs review:</span>{" "}
+                      {activePart.reviewReason ||
+                        "This answer may have been merged into another question when the script was read."}{" "}
+                      Please check the original script before finalizing.
                     </p>
                   )}
                 </div>
@@ -899,7 +960,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <div className="flex items-center gap-2.5 px-6 py-4 border-t border-slate-200 bg-slate-50 select-none">
                   <button
                     onClick={handleFinalize}
-                    disabled={finalizing}
+                    disabled={finalizeBlocked}
                     className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-bold text-xs text-white bg-emerald-600 shadow-sm transition-all hover:bg-emerald-700 disabled:opacity-50"
                   >
                     {finalizing ? (
@@ -929,6 +990,23 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 </div>
               </div>
 
+              {acknowledgementRequired && (
+                <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={warningsAcknowledged}
+                    onChange={(e) =>
+                      setWarningsAcknowledged(e.target.checked)
+                    }
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-amber-600"
+                  />
+                  <span className="text-sm leading-relaxed text-amber-800">
+                    I have checked the flagged answers and totals and want
+                    to finalise.
+                  </span>
+                </label>
+              )}
+
               {/* Bottom Finalize Button Box */}
               <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
                 <div>
@@ -948,7 +1026,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 </div>
                 <button
                   onClick={handleFinalize}
-                  disabled={finalizing}
+                  disabled={finalizeBlocked}
                   className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] hover:bg-[#162b52] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all disabled:opacity-50"
                 >
                   {finalizing ? (

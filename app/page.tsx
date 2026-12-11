@@ -9,6 +9,7 @@ import Testimonials from "@/components/landing/Testimonials";
 import FAQ from "@/components/landing/FAQ";
 import CTASection from "@/components/landing/CTASection";
 import Footer from "@/components/landing/Footer";
+import LandingAnimations from "@/components/landing/LandingAnimations";
 import { UserProvider } from "@/hooks/useUser";
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://theograder.vercel.app";
@@ -85,15 +86,12 @@ const appJsonLd = {
 export default function LandingPage() {
   return (
     <UserProvider>
-      <div className="min-h-screen bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100">
+      <div className="landing-root">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd) }}
         />
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-[#0f766e] focus:px-4 focus:py-2 focus:text-base focus:font-semibold focus:text-white"
-        >
+        <a href="#main-content" className="skip-link">
           Skip to main content
         </a>
         <Navbar />
@@ -108,6 +106,7 @@ export default function LandingPage() {
           <CTASection />
         </main>
         <Footer />
+        <LandingAnimations />
       </div>
     </UserProvider>
   );

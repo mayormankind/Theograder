@@ -51,7 +51,7 @@ export default function Navbar() {
         className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8"
       >
         <Link href="/" className="flex items-center gap-2.5">
-          <Image src="/logo.png" alt="" width={36} height={36} />
+          <Image className="logo-harmonised" src="/logo.png" alt="" width={36} height={36} />
           <span className="text-lg font-semibold tracking-tight">
             Theo
             <span className="text-[#0f766e] dark:text-teal-300">Grader</span>

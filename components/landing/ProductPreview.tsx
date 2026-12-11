@@ -1,118 +1,162 @@
 import Link from "next/link";
-import { ArrowRight, Check, Minus } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Flag, Minus, MinusCircle, XCircle } from "lucide-react";
 import { DEMO_EXAM, DEMO_SCRIPTS, demoTotals } from "@/lib/demo-data";
 
-const serif = { fontFamily: "var(--font-serif), Georgia, serif" } as const;
-
+// Former preview-window structure, filled with the fictional demo script
+// instead of an invented student, fake URL or confidence percentage.
 export default function ProductPreview() {
   const script = DEMO_SCRIPTS[0];
   const { total, max } = demoTotals(script.results);
+  const focus = script.results[1]; // Q2, the flagged answer
 
   return (
-    <section
-      id="preview"
-      className="bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100"
-    >
-      <div className="mx-auto grid max-w-6xl items-start gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-16 lg:py-20">
-        <div>
-          <h2
-            style={serif}
-            className="text-3xl font-medium leading-tight tracking-tight sm:text-4xl"
-          >
-            The result sheet, question by question
+    <section className="preview" id="preview">
+      <div className="container">
+        <div className="section-header" data-animate="fade-up">
+          <span className="section-tag">Product Preview</span>
+          <h2 className="section-title">
+            See the grading
+            <br />
+            engine in action
           </h2>
-          <p className="mt-4 text-base leading-relaxed text-slate-600 dark:text-slate-300">
-            This is the fictional sample script from the top of the page,
-            laid out the way a graded result reads: what counted towards the
-            total, what did not, and why. The full sample shows the
-            transcription and the rubric points behind each mark.
+          <p className="section-desc">
+            A detailed breakdown of how TheoGrader scores and explains every
+            answer, shown on a fictional sample script.
           </p>
-          <Link
-            href="/demo"
-            className="mt-6 inline-flex items-center gap-2 text-base font-semibold text-[#0f766e] transition-colors hover:text-[#115e59] dark:text-teal-300 dark:hover:text-teal-200"
-          >
-            See the sample result
-            <ArrowRight size={16} aria-hidden="true" />
-          </Link>
         </div>
-
-        <div className="rounded-lg border border-[#e3ddd0] bg-[#fffdf8] dark:border-[#2a332e] dark:bg-[#171d1a]">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[#e3ddd0] px-5 py-4 dark:border-[#2a332e] sm:px-6">
-            <span className="text-sm font-semibold">
-              {DEMO_EXAM.courseCode} · {DEMO_EXAM.courseName}
-            </span>
-            <span className="font-mono text-sm tabular-nums text-slate-600 dark:text-slate-300">
-              {script.matricNumber}
-            </span>
+        <div className="preview-window" data-animate="fade-up" data-delay="200">
+          <div className="preview-topbar">
+            <div className="preview-url">
+              <Flag size={14} aria-hidden="true" />
+              Sample graded result · Demo data
+            </div>
+            <Link
+              href="/demo"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0f766e] hover:text-[#115e59] dark:text-teal-300"
+            >
+              Open sample
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
           </div>
-          <ul className="divide-y divide-[#ece5d8] dark:divide-[#242c27]">
-            {script.results.map((result) => {
-              const counted = result.countedInTotal !== false;
-              return (
-                <li
-                  key={result.questionId}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 px-5 py-4 sm:px-6"
-                >
-                  <div>
-                    <p className="flex items-center gap-2 text-base font-semibold">
-                      {counted ? (
-                        <Check
-                          size={16}
-                          aria-hidden="true"
-                          className="shrink-0 text-[#0f766e] dark:text-teal-300"
-                        />
-                      ) : (
-                        <Minus
-                          size={16}
-                          aria-hidden="true"
-                          className="shrink-0 text-slate-600 dark:text-slate-300"
-                        />
-                      )}
-                      Question {result.questionNumber}
-                      <span className="font-normal text-slate-600 dark:text-slate-300">
-                        {counted ? "counted" : "not counted"}
+          <div className="preview-body">
+            <div className="preview-sidebar">
+              <div className="sidebar-header">
+                <div className="sidebar-course">{DEMO_EXAM.courseCode}</div>
+                <div className="sidebar-meta">{DEMO_EXAM.courseName}</div>
+              </div>
+              <div className="sidebar-student">
+                <div className="student-info">
+                  <span className="student-name">Sample script</span>
+                  <span className="student-matric">{script.matricNumber}</span>
+                </div>
+              </div>
+              <div className="sidebar-nav">
+                {script.results.map((result) => {
+                  const counted = result.countedInTotal !== false;
+                  const attempted = Boolean(result.studentAnswer);
+                  return (
+                    <div
+                      key={result.questionId}
+                      className={`sidebar-item ${result.questionNumber === "2" ? "active" : ""}`}
+                    >
+                      <span className="item-num">Q{result.questionNumber}</span>
+                      <span className="item-label">
+                        {!attempted
+                          ? "Not attempted"
+                          : counted
+                            ? "Counted"
+                            : "Not counted"}
                       </span>
-                    </p>
-                    <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                      {counted
-                        ? [
-                            result.matchedConcepts.length
-                              ? `Matched: ${result.matchedConcepts.join("; ").toLowerCase()}`
-                              : null,
-                            result.partialConcepts.length
-                              ? `Partly there: ${result.partialConcepts.join("; ").toLowerCase()}`
-                              : null,
-                            result.missingConcepts.length
-                              ? `Missing: ${result.missingConcepts.join("; ").toLowerCase()}`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(". ") + "."
-                        : (result.excludedReason ?? "Not counted in the total.")}
-                    </p>
+                      <span className={`item-score ${counted ? "" : "pending"}`}>
+                        {attempted ? `${result.score}/${result.maxScore}` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="sidebar-total">
+                <span>Total</span>
+                <span className="total-score">
+                  {total}
+                  <span className="total-of">/{max}</span>
+                </span>
+              </div>
+            </div>
+            <div className="preview-main">
+              <div className="main-header">
+                <div className="main-title-row">
+                  <h3>Question {focus.questionNumber}</h3>
+                  <div className="confidence-badge">
+                    <Flag size={14} aria-hidden="true" />
+                    Needs review
                   </div>
-                  <span className="font-mono text-base font-semibold tabular-nums">
-                    {counted ? result.score : "—"}
-                    <span className="font-normal text-slate-600 dark:text-slate-300">
-                      {" "}
-                      / {result.maxScore}
-                    </span>
+                </div>
+                <p className="main-question-text">&quot;{focus.questionText}&quot;</p>
+              </div>
+              <div className="grading-breakdown">
+                <div className="breakdown-header">
+                  <h4>Grading Breakdown</h4>
+                  <div className="score-display">
+                    <span className="score-big">{focus.score}</span>
+                    <span className="score-total">/{focus.maxScore}</span>
+                  </div>
+                </div>
+                <div className="concept-matches">
+                  {focus.matchedConcepts.map((concept) => (
+                    <div key={concept} className="concept-item matched">
+                      <div className="concept-status">
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                      </div>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Matched against the marking scheme.
+                        </span>
+                      </div>
+                      <span className="concept-points">Matched</span>
+                    </div>
+                  ))}
+                  {focus.partialConcepts.map((concept) => (
+                    <div key={concept} className="concept-item partial">
+                      <div className="concept-status">
+                        <MinusCircle size={16} aria-hidden="true" />
+                      </div>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Partly there. This is why the answer is flagged for
+                          your review.
+                        </span>
+                      </div>
+                      <span className="concept-points">Partial</span>
+                    </div>
+                  ))}
+                  {focus.missingConcepts.map((concept) => (
+                    <div key={concept} className="concept-item missed">
+                      <div className="concept-status">
+                        <XCircle size={16} aria-hidden="true" />
+                      </div>
+                      <div className="concept-detail">
+                        <span className="concept-name">{concept}</span>
+                        <span className="concept-explanation">
+                          Not found in the student&apos;s answer.
+                        </span>
+                      </div>
+                      <span className="concept-points">Missing</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="breakdown-actions">
+                  <Link href="/demo" className="action-approve">
+                    <Check size={14} aria-hidden="true" /> Review the sample
+                  </Link>
+                  <span className="action-comment">
+                    <Minus size={14} aria-hidden="true" />{" "}
+                    {DEMO_EXAM.selectionRule}
                   </span>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-[#e3ddd0] px-5 py-4 dark:border-[#2a332e] sm:px-6">
-            <span className="text-sm font-semibold">
-              Total · {DEMO_EXAM.selectionRule.toLowerCase()}
-            </span>
-            <span className="font-mono text-xl font-semibold tabular-nums">
-              {total}
-              <span className="text-base font-normal text-slate-600 dark:text-slate-300">
-                {" "}
-                / {max}
-              </span>
-            </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Check, Flag } from "lucide-react";
+import { Check, ClipboardCheck, Eye, Flag, PlayCircle, ScanText, ShieldCheck } from "lucide-react";
 import { useUser } from "@/hooks/useUser";
 import {
   DEMO_EXAM,
@@ -10,72 +10,103 @@ import {
   demoTotals,
 } from "@/lib/demo-data";
 
-const serif = { fontFamily: "var(--font-serif), Georgia, serif" } as const;
-
+// Hybrid hero: the former centred structure and copy (badge, headline,
+// subtitle, actions, proof chips) in the marking-desk palette, with the
+// sample script sheet below it as the one visual moment. No floating
+// cards, orbs, parallax or invented figures.
 export default function Hero() {
   const { user, loading } = useUser();
 
-  // A real moment from the fictional sample script, not invented numbers:
-  // the counted answers of the first demo script, totalled the same way
-  // the results sheet totals them.
   const script = DEMO_SCRIPTS[0];
   const counted = countedResults(script.results);
   const { total, max } = demoTotals(script.results);
   const notCounted = script.results.filter((r) => r.countedInTotal === false);
 
   return (
-    <section className="bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100">
-      <div className="mx-auto grid max-w-6xl items-start gap-12 px-5 pb-16 pt-12 sm:px-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-16 lg:pb-24 lg:pt-20">
-        <div className="pt-2 lg:pt-10">
-          <h1
-            style={serif}
-            className="text-4xl font-medium leading-tight tracking-tight sm:text-5xl"
-          >
-            Grade the scripts. Keep the final say on every mark.
-          </h1>
-          <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600 dark:text-slate-300">
-            Upload your students&rsquo; handwritten theory scripts with your
-            marking scheme. TheoGrader reads each answer, scores it against
-            your rubric and flags the ones that need a second look, so your
-            time goes on the scripts that need your judgement, not on adding
-            up marks.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            {!loading && user ? (
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+    <section className="hero">
+      <div className="container">
+        <div className="hero-content">
+          <div className="hero-badge" data-animate="fade-up">
+            <span className="badge-dot"></span>
+            Built for Nigerian Universities
+          </div>
+          <h1 className="hero-title" data-animate="fade-up" data-delay="100">
+            Grade examination
+            <br />
+            scripts with{" "}
+            <span className="title-highlight">
+              <span className="highlight-text">AI assistance</span>
+              <svg
+                className="highlight-underline"
+                viewBox="0 0 200 12"
+                fill="none"
+                aria-hidden="true"
+                focusable="false"
               >
-                Go to dashboard
-                <ArrowRight size={16} aria-hidden="true" />
+                <path
+                  d="M2 8C30 3 60 2 100 4C140 6 170 3 198 7"
+                  stroke="#0f766e"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+          </h1>
+          <p className="hero-subtitle" data-animate="fade-up" data-delay="200">
+            Upload handwritten theory scripts and a marking scheme — TheoGrader
+            transcribes, segments, and scores every answer against your rubric,
+            then flags low-confidence results for your review. The AI proposes;
+            you stay the final authority on every mark.
+          </p>
+          <div className="hero-cta" data-animate="fade-up" data-delay="300">
+            {!loading && user ? (
+              <Link href="/dashboard" className="btn-primary-lg">
+                Go to Dashboard
               </Link>
             ) : (
-              <Link
-                href="/auth/signup"
-                className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
-              >
-                Start grading
-                <ArrowRight size={16} aria-hidden="true" />
+              <Link href="/auth/signup" className="btn-primary-lg">
+                Start Grading
               </Link>
             )}
-            <Link
-              href="/demo"
-              className="inline-flex items-center gap-2 rounded-md border border-[#cfc7b4] bg-transparent px-5 py-3 text-base font-semibold text-[#0f1f3d] transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:text-slate-100 dark:hover:border-teal-300 dark:hover:text-teal-300"
-            >
-              See the sample result
+            <a href="#how-it-works" className="btn-outline-lg">
+              <PlayCircle size={16} aria-hidden="true" />
+              See How It Works
+            </a>
+            <Link href="/demo" className="btn-outline-lg">
+              <Eye size={16} aria-hidden="true" />
+              Try the demo
             </Link>
           </div>
-          <p className="mt-6 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            Built for Nigerian university lecturers marking theory papers.
-            Every proposed mark can be accepted, adjusted or overridden.
-          </p>
+          <ul
+            className="hero-proof"
+            data-animate="fade-up"
+            data-delay="400"
+            aria-label="Product highlights"
+          >
+            <li className="proof-chip">
+              <ScanText size={16} aria-hidden="true" />
+              Vision OCR for handwriting
+            </li>
+            <li className="proof-chip">
+              <ClipboardCheck size={16} aria-hidden="true" />
+              Rubric-aware scoring
+            </li>
+            <li className="proof-chip">
+              <ShieldCheck size={16} aria-hidden="true" />
+              Lecturer-in-the-loop review
+            </li>
+          </ul>
         </div>
 
-        <figure className="rounded-lg border border-[#e3ddd0] bg-[#fffdf8] shadow-sm dark:border-[#2a332e] dark:bg-[#171d1a]">
+        {/* The marking-desk moment: one fictional sample script with margin
+            ticks, inside the former hero structure. */}
+        <figure
+          data-animate="fade-up"
+          data-delay="200"
+          className="mx-auto mt-16 max-w-4xl rounded-lg border border-[#e3ddd0] bg-[#fffdf8] text-left shadow-sm dark:border-[#2a332e] dark:bg-[#171d1a]"
+        >
           <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[#e3ddd0] px-5 py-4 dark:border-[#2a332e] sm:px-6">
-            <span className="text-sm font-semibold">
-              {DEMO_EXAM.examTitle}
-            </span>
+            <span className="text-sm font-semibold">{DEMO_EXAM.examTitle}</span>
             <span className="font-mono text-sm tabular-nums text-slate-600 dark:text-slate-300">
               {script.matricNumber}
             </span>
@@ -130,9 +161,9 @@ export default function Hero() {
               <span className="font-semibold text-[#0f1f3d] dark:text-slate-100">
                 Marking scheme:
               </span>{" "}
-              {DEMO_EXAM.selectionRule.toLowerCase()}. Marks follow the
-              rubric points for each question, and anything uncertain is
-              flagged rather than quietly scored.
+              {DEMO_EXAM.selectionRule.toLowerCase()}. Marks follow the rubric
+              points for each question, and anything uncertain is flagged
+              rather than quietly scored.
             </p>
             <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-[#e3ddd0] pt-4 dark:border-[#2a332e]">
               <span className="text-sm font-semibold">

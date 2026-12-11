@@ -13,7 +13,7 @@ export default function Footer() {
         <div className="grid gap-10 md:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))]">
           <div>
             <Link href="/" className="flex items-center gap-2.5">
-              <Image src="/logo.png" alt="" width={36} height={36} />
+              <Image className="logo-harmonised" src="/logo.png" alt="" width={36} height={36} />
               <span className="text-lg font-semibold tracking-tight">
                 Theo
                 <span className="text-[#0f766e] dark:text-teal-300">

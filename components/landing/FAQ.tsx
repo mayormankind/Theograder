@@ -3,8 +3,6 @@
 import { useState } from "react";
 import { Minus, Plus } from "lucide-react";
 
-const serif = { fontFamily: "var(--font-serif), Georgia, serif" } as const;
-
 const faqs = [
   {
     q: "How accurate is the reading of handwritten scripts?",
@@ -40,59 +38,40 @@ export default function FAQ() {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   return (
-    <section
-      id="faq"
-      className="bg-[#f3eee3] text-[#0f1f3d] dark:bg-[#141a17] dark:text-slate-100"
-    >
-      <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 lg:py-20">
-        <h2
-          style={serif}
-          className="max-w-2xl text-3xl font-medium leading-tight tracking-tight sm:text-4xl"
-        >
-          Common questions
-        </h2>
-        <div className="mt-10 max-w-3xl divide-y divide-[#e3ddd0] border-y border-[#e3ddd0] dark:divide-[#2a332e] dark:border-[#2a332e]">
+    <section className="faq" id="faq">
+      <div className="container">
+        <div className="section-header" data-animate="fade-up">
+          <span className="section-tag">FAQ</span>
+          <h2 className="section-title">Common questions</h2>
+        </div>
+        <div className="faq-list" data-animate="fade-up" data-delay="100">
           {faqs.map((faq, i) => {
             const isOpen = openIndex === i;
             return (
-              <div key={faq.q}>
-                <h3>
-                  <button
-                    type="button"
-                    onClick={() => setOpenIndex(isOpen ? null : i)}
-                    aria-expanded={isOpen}
-                    aria-controls={`faq-panel-${i}`}
-                    id={`faq-trigger-${i}`}
-                    className="flex w-full items-center justify-between gap-4 py-5 text-left text-base font-semibold transition-colors hover:text-[#0f766e] dark:hover:text-teal-300"
-                  >
-                    <span>{faq.q}</span>
-                    {isOpen ? (
-                      <Minus
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0 text-[#0f766e] dark:text-teal-300"
-                      />
-                    ) : (
-                      <Plus
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0 text-[#0f766e] dark:text-teal-300"
-                      />
-                    )}
-                  </button>
-                </h3>
-                {isOpen ? (
-                  <div
-                    id={`faq-panel-${i}`}
-                    role="region"
-                    aria-labelledby={`faq-trigger-${i}`}
-                    className="pb-6"
-                  >
-                    <p className="max-w-2xl text-base leading-relaxed text-slate-600 dark:text-slate-300">
-                      {faq.a}
-                    </p>
-                  </div>
-                ) : null}
+              <div key={faq.q} className={`faq-item ${isOpen ? "active" : ""}`}>
+                <button
+                  type="button"
+                  className="faq-trigger"
+                  onClick={() => setOpenIndex(isOpen ? null : i)}
+                  aria-expanded={isOpen}
+                  aria-controls={`faq-panel-${i}`}
+                  id={`faq-trigger-${i}`}
+                >
+                  <span>{faq.q}</span>
+                  {isOpen ? (
+                    <Minus size={18} aria-hidden="true" />
+                  ) : (
+                    <Plus size={18} aria-hidden="true" />
+                  )}
+                </button>
+                <div
+                  className="faq-content"
+                  id={`faq-panel-${i}`}
+                  role="region"
+                  aria-labelledby={`faq-trigger-${i}`}
+                >
+                  <p>{faq.a}</p>
+                </div>
               </div>
             );
           })}

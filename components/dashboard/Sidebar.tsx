@@ -167,7 +167,8 @@ export default function Sidebar({
           )}
         >
           <Image
-            src="/logo.png"
+            className="logo-harmonised"
+                  src="/logo.png"
             alt="TheoGrader Logo"
             width={50}
             height={50}

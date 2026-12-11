@@ -3,6 +3,7 @@
 import { ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { Check, Flag } from "lucide-react";
 
 interface IllustrationItem {
   type: "card" | "score" | "progress";
@@ -22,7 +23,6 @@ interface AuthLayoutProps {
 
 export default function AuthLayout({
   children,
-  illustration,
 }: AuthLayoutProps) { 
 
   return (
@@ -33,6 +33,7 @@ export default function AuthLayout({
             <div className="auth-left-top">
               <Link href="/" className="logo">
                 <Image
+                  className="logo-harmonised"
                   src="/logo.png"
                   alt="TheoGrader Logo"
                   width={50}
@@ -45,48 +46,52 @@ export default function AuthLayout({
             </div>
 
             <div className="auth-illustration">
-              {illustration.map((item, index) => {
-                const ItemIcon = item.icon;
-                return (
-                <div key={index} className={`auth-float-card afc-${index + 1}`}>
-                  {item.type === "card" && (
-                    <div className="afc-row">
-                      {item.dotColor && (
-                        <div className={`afc-dot ${item.dotColor}`}></div>
-                      )}
-                      {ItemIcon && <ItemIcon size={16} />}
-                      {item.content && <span>{item.content}</span>}
-                    </div>
-                  )}
-                  {item.type === "score" && item.score && (
-                    <div className="afc-score">{item.score}</div>
-                  )}
-                  {item.type === "progress" && (
-                    <>
-                      <div className="afc-row">
-                        <div className="afc-bar">
-                          <div
-                            className="afc-bar-fill"
-                            style={{
-                              width: item.progress
-                                ? `${(item.progress / (item.progressTotal || 1)) * 100}%`
-                                : "0%",
-                            }}
-                          ></div>
-                        </div>
-                      </div>
-                      <span>
-                        Processing {item.progress || 0}/
-                        {item.progressTotal || 0} scripts...
-                      </span>
-                    </>
-                  )}
+              <div className="w-full max-w-md rounded-lg border border-white/15 bg-[#fffdf8] text-left text-[#0f1f3d] shadow-sm">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-[#e3ddd0] px-5 py-4">
+                  <span className="text-sm font-semibold">
+                    IFS 207: First Semester Examination
+                  </span>
+                  <span className="font-mono text-sm tabular-nums text-slate-600">
+                    DEMO/25/001
+                  </span>
+                  <span className="w-full text-sm text-slate-600">
+                    Fictional sample script. The lecturer keeps the final say
+                    on every mark.
+                  </span>
                 </div>
-                );
-              })}
-              <div className="auth-circle c1"></div>
-              <div className="auth-circle c2"></div>
-              <div className="auth-circle c3"></div>
+                {[
+                  { q: "Question 1", score: "15/20", flag: false },
+                  { q: "Question 2", score: "12/20", flag: true },
+                  { q: "Question 3", score: "17/20", flag: false },
+                ].map((row) => (
+                  <div
+                    key={row.q}
+                    className="grid grid-cols-[minmax(0,1fr)_7rem] border-b border-[#ece5d8]"
+                  >
+                    <p className="px-5 py-4 text-sm font-semibold">{row.q}</p>
+                    <div className="border-l border-[#e8c9c0] px-3 py-4">
+                      <p className="flex items-center gap-1.5 font-mono text-base font-semibold tabular-nums text-[#0f766e]">
+                        <Check size={16} aria-hidden="true" />
+                        {row.score}
+                      </p>
+                      {row.flag ? (
+                        <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold text-amber-800">
+                          <Flag size={16} aria-hidden="true" />
+                          Needs review
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-baseline justify-between px-5 py-4">
+                  <span className="text-sm font-semibold">
+                    Total, counted questions only
+                  </span>
+                  <span className="font-mono text-xl font-semibold tabular-nums">
+                    44 <span className="text-base font-normal text-slate-600">/ 60</span>
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

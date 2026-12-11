@@ -14,7 +14,10 @@ import {
   Eye,
   EyeOff,
   Camera,
+  Moon,
+  Sun,
 } from "lucide-react";
+import { useTheme } from "@/components/providers/ThemeProvider";
 import { cn } from "@/lib/utils";
 import type { Page } from "@/types";
 import { toast } from "sonner";
@@ -25,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
-type Tab = "profile" | "ai" | "notifications" | "security";
+type Tab = "profile" | "appearance" | "ai" | "notifications" | "security";
 
 const TABS: {
   id: Tab;
@@ -33,6 +36,7 @@ const TABS: {
   icon: React.ComponentType<{ size?: number; className?: string }>;
 }[] = [
   { id: "profile", label: "Profile", icon: User },
+  { id: "appearance", label: "Appearance", icon: Moon },
   { id: "ai", label: "AI & Processing", icon: Cpu },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "security", label: "Security", icon: Shield },
@@ -56,10 +60,12 @@ interface UserSettings {
   emailNotif: boolean;
   systemNotif: boolean;
   avatar?: string | null;
+  role?: string;
 }
 
 export default function SettingsPage({}: SettingsPageProps) {
   const { refresh: refreshUser } = useUser();
+  const { theme, mounted, setTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<Tab>("ai");
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -184,6 +190,24 @@ export default function SettingsPage({}: SettingsPageProps) {
     } catch (err) {
       console.error("Error uploading avatar:", err);
       toast.error(err instanceof Error ? err.message : "Failed to upload avatar");
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    try {
+      setAvatarUploading(true);
+      const response = await fetch("/api/settings/avatar", { method: "DELETE" });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to remove avatar");
+      }
+      setSettings((prev) => ({ ...prev, avatar: null }));
+      refreshUser();
+      toast.success("Avatar removed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove avatar");
     } finally {
       setAvatarUploading(false);
     }
@@ -335,7 +359,8 @@ export default function SettingsPage({}: SettingsPageProps) {
                   {settings.title} {settings.firstName} {settings.lastName}
                 </p>
                 <p className="text-sm text-slate-500 font-medium">
-                  Senior Lecturer · {settings.department}
+                  {settings.role ? settings.role.charAt(0) + settings.role.slice(1).toLowerCase() : "Lecturer"}
+                  {settings.department ? ` · ${settings.department}` : ""}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2 justify-center sm:justify-start">
                   <button 
@@ -345,7 +370,11 @@ export default function SettingsPage({}: SettingsPageProps) {
                     Change avatar
                   </button>
                   <span className="text-slate-300 hidden xs:inline">|</span>
-                  <button className="text-xs font-semibold text-red-500 hover:text-red-600 transition-colors">
+                  <button
+                    onClick={handleAvatarRemove}
+                    disabled={!settings.avatar || avatarUploading}
+                    className="text-xs font-semibold text-red-500 hover:text-red-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
                     Remove
                   </button>
                 </div>
@@ -405,6 +434,42 @@ export default function SettingsPage({}: SettingsPageProps) {
                 />
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "appearance" && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center gap-2 mb-2">
+            {mounted && theme === "dark" ? (
+              <Moon size={15} className="text-teal-500" />
+            ) : (
+              <Sun size={15} className="text-teal-500" />
+            )}
+            <p className="text-sm font-semibold text-slate-800">Appearance</p>
+          </div>
+          <p className="text-xs text-slate-400 mb-5">
+            One theme across the landing page and dashboard. Your choice is
+            saved on this device and applies straight away, no need to press
+            Save Changes.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(["light", "dark"] as const).map((option) => (
+              <button
+                key={option}
+                onClick={() => setTheme(option)}
+                aria-pressed={mounted && theme === option}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium capitalize transition-colors",
+                  mounted && theme === option
+                    ? "border-teal-300 bg-teal-50 text-teal-700"
+                    : "border-slate-200 text-slate-600 hover:bg-slate-50",
+                )}
+              >
+                {option === "dark" ? <Moon size={14} /> : <Sun size={14} />}
+                {option} mode
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -472,7 +537,8 @@ export default function SettingsPage({}: SettingsPageProps) {
                   ))}
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
-                  Number of scripts processed per API call.
+                  Saved preference. Processing currently runs one script at a
+                  time, so this does not change grading yet.
                 </p>
               </div>
 
@@ -511,10 +577,10 @@ export default function SettingsPage({}: SettingsPageProps) {
                 </p>
                 <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
                   {[
-                    { label: "Embedding Model", value: "all-MiniLM-L6-v2" },
+                    { label: "Embedding Model", value: "text-embedding-3-small" },
                     { label: "Similarity Metric", value: "Cosine Similarity" },
                     { label: "OCR Engine", value: "GPT-4o-mini Vision" },
-                    { label: "Preprocessing", value: "Deskew + Binarize" },
+                    { label: "Final Score", value: "Lecturer decides" },
                   ].map((item) => (
                     <div key={item.label}>
                       <p className="text-[10px] text-slate-400">{item.label}</p>
@@ -656,7 +722,8 @@ export default function SettingsPage({}: SettingsPageProps) {
         </div>
       )}
 
-      {/* Save Button */}
+      {/* Save Button, not on Appearance (applies instantly) or Security (own button) */}
+      {activeTab !== "appearance" && activeTab !== "security" && (
       <div className="flex justify-end">
         <Button
           onClick={handleSave}
@@ -674,6 +741,7 @@ export default function SettingsPage({}: SettingsPageProps) {
           {saving ? "Saving..." : saved ? "Changes Saved" : "Save Changes"}
         </Button>
       </div>
+      )}
     </div>
   );
 }

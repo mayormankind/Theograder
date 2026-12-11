@@ -7,7 +7,10 @@ import {
   User,
   Settings as SettingsIcon,
   Menu,
+  Moon,
+  Sun,
 } from "lucide-react";
+import { useTheme } from "@/components/providers/ThemeProvider";
 import { useRouter } from "next/navigation";
 import type { Page } from "@/types";
 import { useUser } from "@/hooks/useUser";
@@ -75,6 +78,7 @@ export interface NotificationItem {
 }
 
 export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNavbarProps) {
+  const { theme, mounted, toggleTheme } = useTheme();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
@@ -223,7 +227,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
         <nav className="hidden sm:flex items-center gap-1">
           {breadcrumbs.map((crumb, i) => (
             <span key={i} className="flex items-center gap-1">
-              {i > 0 && <span className="text-slate-300 text-[10px]">/</span>}
+              {i > 0 && <span className="text-slate-400 text-[10px]">/</span>}
               <span
                 className={
                   i === breadcrumbs.length - 1
@@ -240,6 +244,16 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
 
       {/* Spacer */}
       <div className="flex-1" />
+
+      {/* Theme toggle, same preference as landing page */}
+      <button
+        onClick={toggleTheme}
+        aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        title={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 transition-colors"
+      >
+        {mounted && theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+      </button>
 
       {/* Notifications */}
       <div className="relative">
@@ -295,7 +309,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
                           {n.title}
                         </p>
                         <p className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">{n.message}</p>
-                        <p className="text-[9px] text-slate-300 font-semibold mt-1">{formatTime(n.createdAt)}</p>
+                        <p className="text-[9px] text-slate-400 font-semibold mt-1">{formatTime(n.createdAt)}</p>
                       </div>
                     </div>
                   ))

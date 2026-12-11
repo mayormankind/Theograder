@@ -8,37 +8,44 @@ import React, {
   useState,
 } from "react";
 
-type Theme = "light" | "dark";
+import { resolveInitialTheme, type Theme } from "@/lib/utils/theme";
+
+export type { Theme };
 
 interface ThemeContextType {
   theme: Theme;
   mounted: boolean;
   toggleTheme: () => void;
+  setTheme: (theme: Theme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 const STORAGE_KEY = "theograder-theme";
 
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("light");
+  const [theme, setThemeState] = useState<Theme>("light");
   const [mounted, setMounted] = useState(false);
 
   // Resolve the initial theme on mount: saved preference wins, then the OS.
   useEffect(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY) as Theme | null;
-    const initial =
-      saved === "light" || saved === "dark"
-        ? saved
-        : window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark"
-          : "light";
-    setTheme(initial);
+    const initial = resolveInitialTheme(
+      window.localStorage.getItem(STORAGE_KEY),
+      window.matchMedia("(prefers-color-scheme: dark)").matches,
+    );
+    setThemeState(initial);
     document.documentElement.dataset.theme = initial;
     setMounted(true);
   }, []);
 
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
+    document.documentElement.dataset.theme = next;
+    window.localStorage.setItem(STORAGE_KEY, next);
+  }, []);
+
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
+    setThemeState((prev) => {
       const next = prev === "light" ? "dark" : "light";
       document.documentElement.dataset.theme = next;
       window.localStorage.setItem(STORAGE_KEY, next);
@@ -47,7 +54,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme, mounted, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, mounted, toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

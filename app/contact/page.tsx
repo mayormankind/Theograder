@@ -51,8 +51,8 @@ export default function ContactPage() {
         maxWidth: "800px",
         margin: "0 auto",
         padding: "4rem 1.5rem",
-        fontFamily: "sans-serif",
-        color: "#1e293b",
+        fontFamily: "inherit",
+        color: "var(--text-primary)",
       }}
     >
       <script
@@ -68,14 +68,14 @@ export default function ContactPage() {
       <h1 style={{ fontSize: "2.5rem", fontWeight: 700, marginBottom: "0.5rem", lineHeight: 1.2 }}>
         Contact Us
       </h1>
-      <p style={{ color: "#64748b", marginBottom: "3rem", fontSize: "1.1rem" }}>
+      <p style={{ color: "var(--text-secondary)", marginBottom: "3rem", fontSize: "1.1rem" }}>
         We&apos;re here to help — whether you have a support question, partnership idea, or just
         want to learn more about TheoGrader.
       </p>
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>General Support</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           For questions about using TheoGrader, account issues, grading problems, or technical
           support, email us at:
         </p>
@@ -96,7 +96,7 @@ export default function ContactPage() {
             support@theograder.com
           </a>
         </p>
-        <p style={{ lineHeight: 1.8, color: "#334155", marginTop: "0.75rem" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)", marginTop: "0.75rem" }}>
           We aim to respond to all support requests within one business day. Please include your
           account email and a description of the issue so we can resolve it quickly.
         </p>
@@ -106,7 +106,7 @@ export default function ContactPage() {
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>
           Institutional Partnerships &amp; API Access
         </h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           If you represent a university, edtech company, or government education body interested
           in integrating TheoGrader at scale — including white-labelling, bulk licensing, or API
           access — please reach out to our partnerships team:
@@ -134,13 +134,13 @@ export default function ContactPage() {
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>
           Developer &amp; API Enquiries
         </h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           TheoGrader provides a documented REST API for programmatic access. AI agents and
           third-party applications can integrate with TheoGrader using our API. TheoGrader
           does not currently issue API keys; access uses a session cookie from
           sign-in. For developer questions or integration support:
         </p>
-        <ul style={{ lineHeight: 2, color: "#334155", paddingLeft: "1.5rem", marginTop: "0.5rem" }}>
+        <ul style={{ lineHeight: 2, color: "var(--text-secondary)", paddingLeft: "1.5rem", marginTop: "0.5rem" }}>
           <li>
             Read our{" "}
             <a href="/openapi.json" style={{ color: "#0f766e" }}>
@@ -167,7 +167,7 @@ export default function ContactPage() {
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>
           Feedback &amp; Bug Reports
         </h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           We actively improve TheoGrader based on feedback from lecturers and institutions.
           If you encounter a bug, inaccurate OCR result, or have a feature suggestion, we&apos;d
           love to hear from you. Every report helps us make the platform better for the Nigerian
@@ -185,7 +185,7 @@ export default function ContactPage() {
           style={{
             width: "100%",
             borderCollapse: "collapse",
-            color: "#334155",
+            color: "var(--text-secondary)",
             fontSize: "0.95rem",
           }}
         >
@@ -218,10 +218,10 @@ export default function ContactPage() {
 
       <footer
         style={{
-          borderTop: "1px solid #e2e8f0",
+          borderTop: "1px solid var(--border-color)",
           paddingTop: "1.5rem",
           marginTop: "3rem",
-          color: "#94a3b8",
+          color: "var(--text-muted)",
           fontSize: "0.875rem",
         }}
       >

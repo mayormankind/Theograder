@@ -97,7 +97,7 @@ export default function DemoExamPage() {
   ).length;
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="demo-shell min-h-screen text-foreground pt-[82px]">
       {/* Demo banner: on every demo screen, sample data is labelled. */}
       <div className="bg-amber-50 border-b border-amber-200">
         <div className="mx-auto max-w-6xl px-4 py-3 flex items-start gap-3">

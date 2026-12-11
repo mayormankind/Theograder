@@ -68,6 +68,7 @@ export async function GET(request: NextRequest) {
           action: true,
           resource: true,
           resourceId: true,
+          metadata: true,
           createdAt: true,
         },
       }),
@@ -195,6 +196,100 @@ export async function GET(request: NextRequest) {
       }
     });
 
+    // Enrich activity rows for display: the log stores machine values
+    // (action "SCRIPT_UPLOADED", resource "SCRIPT"), so resolve the exam
+    // title, script matric number, batch count and result score the row
+    // already references. Read-only; raw metadata is not sent to the client.
+    const metaOf = (row: (typeof recentActivity)[number]) =>
+      (row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+    const examIds = new Set<string>();
+    const scriptIds = new Set<string>();
+    const resultIds = new Set<string>();
+    for (const row of recentActivity) {
+      const meta = metaOf(row);
+      if (typeof meta.examId === 'string') examIds.add(meta.examId);
+      if (row.resource === 'EXAM' && row.resourceId) examIds.add(row.resourceId);
+      if (row.action === 'UPLOAD' || row.action === 'SCRIPT_UPLOADED') {
+        if (row.resourceId) examIds.add(row.resourceId);
+      }
+      if (row.action === 'GRADING_COMPLETED' || row.action === 'UPDATE') {
+        if (row.resourceId) scriptIds.add(row.resourceId);
+      }
+      if (row.resource === 'RESULT' && row.resourceId) resultIds.add(row.resourceId);
+    }
+    const [activityExams, activityScripts, activityResults] = await Promise.all([
+      examIds.size
+        ? prisma.exam.findMany({
+            where: { id: { in: [...examIds] }, createdById: session.userId },
+            select: { id: true, title: true },
+          })
+        : Promise.resolve([]),
+      scriptIds.size
+        ? prisma.script.findMany({
+            where: { id: { in: [...scriptIds] }, exam: { createdById: session.userId } },
+            select: {
+              id: true,
+              studentId: true,
+              exam: { select: { title: true } },
+              results: {
+                where: { gradedById: session.userId },
+                orderBy: { gradedAt: 'desc' },
+                take: 1,
+                select: { totalScore: true, maxScore: true, status: true },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      resultIds.size
+        ? prisma.result.findMany({
+            where: { id: { in: [...resultIds] }, gradedById: session.userId },
+            select: {
+              id: true,
+              totalScore: true,
+              maxScore: true,
+              status: true,
+              exam: { select: { title: true } },
+              script: { select: { studentId: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+    const examTitleById = new Map(activityExams.map((e) => [e.id, e.title]));
+    const scriptById = new Map(activityScripts.map((s) => [s.id, s]));
+    const resultById = new Map(activityResults.map((r) => [r.id, r]));
+    const enrichedActivity = recentActivity.map((row) => {
+      const meta = metaOf(row);
+      const script = row.resourceId ? scriptById.get(row.resourceId) : undefined;
+      const result = row.resourceId ? resultById.get(row.resourceId) : undefined;
+      const latestResult = script?.results[0];
+      return {
+        id: row.id,
+        action: row.action,
+        createdAt: row.createdAt,
+        examTitle:
+          (typeof meta.examTitle === 'string' ? meta.examTitle : null) ??
+          (typeof meta.examId === 'string' ? examTitleById.get(meta.examId) : undefined) ??
+          (row.resourceId ? examTitleById.get(row.resourceId) : undefined) ??
+          script?.exam.title ??
+          result?.exam.title ??
+          null,
+        scriptLabel: script?.studentId ?? result?.script.studentId ?? null,
+        count: typeof meta.count === 'number' ? meta.count : null,
+        totalScore: result?.totalScore ?? latestResult?.totalScore ?? null,
+        maxScore: result?.maxScore ?? latestResult?.maxScore ?? null,
+        resultStatus:
+          (typeof meta.status === 'string' ? meta.status : null) ??
+          result?.status ??
+          latestResult?.status ??
+          null,
+        previousScore: typeof meta.previousScore === 'number' ? meta.previousScore : null,
+        newScore: typeof meta.newScore === 'number' ? meta.newScore : null,
+        newMatric: typeof meta.newValue === 'string' ? meta.newValue : null,
+      };
+    });
+
     return NextResponse.json({
       overview: {
         totalExams,
@@ -202,7 +297,7 @@ export async function GET(request: NextRequest) {
         pendingReview,
         avgConfidence: avgConfidence._avg.confidence || 0,
       },
-      recentActivity,
+      recentActivity: enrichedActivity,
       gradingTrends: last7Days,
       examStatusCounts,
       scoreDistribution: scoreStats,

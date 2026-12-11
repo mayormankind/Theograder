@@ -10,8 +10,10 @@ import {
   Plus,
   Activity,
   BookOpen,
-  LogIn,
   Compass,
+  ClipboardList,
+  PenLine,
+  Settings,
 } from "lucide-react";
 import {
   AreaChart,
@@ -27,6 +29,7 @@ import {
 } from "recharts";
 import type { Page } from "@/types";
 import { showTourAgain } from "@/lib/onboarding";
+import { describeActivity, relativeTime } from "@/lib/utils/activity-sentences";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -52,9 +55,16 @@ interface DashboardStats {
   recentActivity: Array<{
     id: string;
     action: string;
-    resource: string;
-    resourceId: string;
     createdAt: string;
+    examTitle: string | null;
+    scriptLabel: string | null;
+    count: number | null;
+    totalScore: number | null;
+    maxScore: number | null;
+    resultStatus: string | null;
+    previousScore: number | null;
+    newScore: number | null;
+    newMatric: string | null;
   }>;
   gradingTrends: Array<{
     date: string;
@@ -193,36 +203,26 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
     },
   ];
 
-  // Keys are the real action names written by lib/services/activity-log.ts.
+  // One icon per kind of event, coloured by meaning only: teal when
+  // something finished, amber when it waits on the lecturer, slate for
+  // plain records. The sentence itself comes from describeActivity.
   const activityIcons: Record<
     string,
-    {
-      icon: React.ComponentType<{ size?: number; className?: string }>;
-      color: string;
-    }
+    React.ComponentType<{ size?: number; className?: string }>
   > = {
-    SCRIPT_UPLOADED: { icon: Upload, color: "text-slate-500 dark:text-slate-400" },
-    GRADING_COMPLETED: { icon: CheckCircle2, color: "text-teal-600 dark:text-teal-300" },
-    GRADING_STARTED: { icon: Activity, color: "text-amber-600 dark:text-amber-300" },
-    EXAM_CREATED: { icon: BookOpen, color: "text-slate-500 dark:text-slate-400" },
-    USER_LOGIN: { icon: LogIn, color: "text-slate-500 dark:text-slate-400" },
-  };
-
-  const getActionDescription = (action: string, resource: string): string => {
-    switch (action) {
-      case "SCRIPT_UPLOADED":
-        return `Uploaded script: ${resource}`;
-      case "GRADING_COMPLETED":
-        return `Script graded: ${resource}`;
-      case "GRADING_STARTED":
-        return `Grading started: ${resource}`;
-      case "EXAM_CREATED":
-        return `Created exam: ${resource}`;
-      case "USER_LOGIN":
-        return `Signed in`;
-      default:
-        return `${action}: ${resource}`;
-    }
+    UPLOAD: Upload,
+    SCRIPT_UPLOADED: Upload,
+    GRADING_COMPLETED: CheckCircle2,
+    GRADING_STARTED: Activity,
+    EXAM_CREATED: BookOpen,
+    EXAM_UPDATED: BookOpen,
+    EXAM_DELETED: BookOpen,
+    RUBRIC_CREATED: ClipboardList,
+    RUBRIC_EXTRACTED: ClipboardList,
+    RESULT_OVERRIDDEN: PenLine,
+    REVIEWED: CheckCircle2,
+    UPDATE: PenLine,
+    SETTINGS_UPDATED: Settings,
   };
 
   return (
@@ -475,49 +475,85 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         </div>
       </div>
 
-      {/* Recent Activity */}
-      <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      {/* Recent activity: plain sentences, newest first. Each row says
+          what happened, to which exam or script, and what needs doing
+          next, instead of raw log values like "Uploaded script: SCRIPT". */}
+      <section
+        aria-label="Recent activity"
+        className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+      >
         <div className="border-b border-slate-100 px-5 py-4">
-          <p className="text-sm font-semibold text-slate-800">
-            Recent Activity
-          </p>
-          <p className="text-xs text-slate-400 mt-0.5">
-            System & lecturer actions
+          <h3 className="text-sm font-semibold text-slate-800">Recent activity</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            What has happened on your marking desk, newest first.
           </p>
         </div>
-        <div className="divide-y divide-slate-50">
-          {visibleActivity.length === 0 ? (
-            <p className="px-5 py-6 text-xs text-slate-400">
-              No recent grading or upload activity yet.
+        {visibleActivity.length === 0 ? (
+          <div className="px-5 py-6">
+            <p className="text-sm text-slate-600">
+              Nothing has happened yet. When you create an exam, upload scripts
+              or finish grading, it will show up here in plain words.
             </p>
-          ) : (
-            visibleActivity.map((item) => {
-              const cfg = activityIcons[item.action] || activityIcons.SCRIPT_UPLOADED;
-              const Icon = cfg.icon;
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => onNavigate("upload")}
+            >
+              Upload scripts
+            </Button>
+          </div>
+        ) : (
+          <ol className="divide-y divide-slate-50">
+            {visibleActivity.map((item) => {
+              const Icon = activityIcons[item.action] || Activity;
+              const described = describeActivity(item);
               return (
-                <div key={item.id} className="flex items-start gap-3 px-5 py-3.5">
-                  <Icon size={14} className={cn("mt-0.5 shrink-0", cfg.color)} />
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-medium text-slate-700 leading-snug">
-                      {getActionDescription(item.action, item.resource)}
+                <li key={item.id} className="flex items-start gap-3 px-5 py-3.5">
+                  <span
+                    className={cn(
+                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
+                      described.tone === "done" &&
+                        "bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300",
+                      described.tone === "attention" &&
+                        "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+                      described.tone === "neutral" &&
+                        "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
+                    )}
+                  >
+                    <Icon size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-slate-700 leading-snug">
+                      {described.sentence}
                     </p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <p className="text-xs text-slate-400">You</p>
-                      <span className="text-slate-200">·</span>
-                      <p className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                        {new Date(item.createdAt).toLocaleTimeString("en-US", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                    {described.detail && (
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                        {described.detail}
                       </p>
-                    </div>
+                    )}
+                    <p className="mt-1 text-xs text-slate-400">
+                      {relativeTime(item.createdAt)}
+                      {described.page && described.actionLabel && (
+                        <>
+                          <span className="mx-1.5 text-slate-200">·</span>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(described.page as Page)}
+                            className="font-medium text-teal-700 hover:underline dark:text-teal-300"
+                          >
+                            {described.actionLabel}
+                          </button>
+                        </>
+                      )}
+                    </p>
                   </div>
-                </div>
+                </li>
               );
-            })
-          )}
-        </div>
-      </div>
+            })}
+          </ol>
+        )}
+      </section>
     </div>
   );
 }

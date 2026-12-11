@@ -143,29 +143,20 @@
   --theme-transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* ---- Theme Transition ---- */
-html[data-theme] body,
-html[data-theme] body * {
-  transition:
-    background-color var(--theme-transition),
-    border-color var(--theme-transition),
-    color var(--theme-transition),
-    box-shadow var(--theme-transition);
-}
-
-/* Exclude elements that shouldn't transition slowly */
-html[data-theme] .btn-shimmer,
-html[data-theme] .ocr-scan-line,
-html[data-theme] .ocr-cursor,
-html[data-theme] .badge-dot,
-html[data-theme] .step-pulse,
-html[data-theme] .gauge-progress,
-html[data-theme] .strength-bar,
-html[data-theme] .sim-fill,
-html[data-theme] .fc-bar-fill,
-html[data-theme] .afc-bar-fill,
-html[data-theme] .process-line-fill,
-html[data-theme] .logos-slide {
+/* ---- Theme switch: instant, one clean frame ----
+   No universal colour crossfade: gradients, chart fills, filters and
+   excluded elements cannot fade, so a body-wide transition leaves half
+   the screen flipped and half mid-fade (the contrasting blink).
+   Hover transitions stay scoped to interactive elements. During the
+   flip itself, ThemeProvider adds .theme-switching so no stray
+   transition animates; the toggle thumb/track/icons are exempt so
+   the one motion that explains the action still plays. */
+html.theme-switching
+  *:not(.theme-toggle-thumb):not(.theme-toggle-track):not(
+    .theme-icon-light
+  ):not(.theme-icon-dark),
+html.theme-switching *::before,
+html.theme-switching *::after {
   transition: none !important;
 }
 

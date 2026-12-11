@@ -176,7 +176,7 @@ export default function Sidebar({
           {!collapsed && (
             <div className="flex flex-1 flex-col overflow-hidden">
               <span className="block truncate text-sm font-semibold tracking-tight text-white">
-                TheoGrader
+                Theo<span className="text-teal-300">Grader</span>
               </span>
               <span className="block truncate text-xs font-medium text-white/40">
                 Academic System

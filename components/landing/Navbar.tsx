@@ -52,9 +52,8 @@ export default function Navbar() {
       >
         <Link href="/" className="flex items-center gap-2.5">
           <Image className="logo-harmonised" src="/logo.png" alt="" width={36} height={36} />
-          <span className="text-lg font-semibold tracking-tight">
-            Theo
-            <span className="text-[#0f766e] dark:text-teal-300">Grader</span>
+          <span className="text-lg font-semibold tracking-tight text-[#0f766e] dark:text-teal-300">
+            TheoGrader
           </span>
         </Link>
 
@@ -81,7 +80,7 @@ export default function Navbar() {
           {!loading && user ? (
             <Link
               href="/dashboard"
-              className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+              className="nav-cta inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
             >
               Dashboard
               <ArrowRight size={16} aria-hidden="true" />
@@ -93,7 +92,7 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/auth/signup"
-                className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+                className="nav-cta inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
               >
                 Get started
                 <ArrowRight size={16} aria-hidden="true" />
@@ -156,7 +155,7 @@ export default function Navbar() {
               <Link
                 href="/dashboard"
                 onClick={closeMobileMenu}
-                className="inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+                className="nav-cta inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
               >
                 Dashboard
                 <ArrowRight size={16} aria-hidden="true" />
@@ -173,7 +172,7 @@ export default function Navbar() {
                 <Link
                   href="/auth/signup"
                   onClick={closeMobileMenu}
-                  className="inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
+                  className="nav-cta inline-flex items-center justify-center gap-2 rounded-md bg-[#0f766e] px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
                 >
                   Get started
                   <ArrowRight size={16} aria-hidden="true" />

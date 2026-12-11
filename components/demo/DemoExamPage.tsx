@@ -16,7 +16,6 @@ import {
   Check,
   Flag,
   MinusCircle,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   XCircle,
@@ -51,7 +50,7 @@ const STATUS_CONFIG = {
     label: "Matched",
     labelClass: "text-teal-600",
     explanation:
-      "Key concept successfully matched with high semantic similarity.",
+      "This point from the marking scheme is in the answer.",
   },
   partial: {
     icon: <MinusCircle size={16} />,
@@ -60,7 +59,7 @@ const STATUS_CONFIG = {
     label: "Partial",
     labelClass: "text-amber-500",
     explanation:
-      "Mentioned concept partially matched but lacks full clarification.",
+      "Partly there, but the answer does not fully explain this point.",
   },
   missing: {
     icon: <XCircle size={16} />,
@@ -69,7 +68,7 @@ const STATUS_CONFIG = {
     label: "Missed",
     labelClass: "text-slate-600",
     explanation:
-      "Concept missing or not detected in the student response text.",
+      "This point is not in the student's answer.",
   },
 } as const;
 
@@ -322,7 +321,7 @@ export default function DemoExamPage() {
                           )}
                         >
                           <ShieldCheck size={14} />
-                          {activePart.confidence}% Confident
+                          Marking confidence {activePart.confidence}%
                         </div>
                       )}
                     </div>
@@ -351,13 +350,13 @@ export default function DemoExamPage() {
                   {/* Student written response */}
                   <div className="rounded-lg border border-[#e3ddd0] border-l-4 border-l-[#e8c9c0] p-5 mb-6 bg-[#fffdf8] shadow-sm dark:border-[#2a332e] dark:border-l-[#4a3530]">
                     <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-                      <h4 className="text-xs font-medium text-slate-600 dark:text-slate-600">
-                        Student&apos;s Written Answer
+                      <h4 className="text-xs font-medium text-slate-600">
+                        Student&apos;s written answer, as read from the script
                       </h4>
                       {!isNotAttempted(activePart) && (
                         <span className="rounded-full bg-slate-100 text-slate-600 border border-slate-200/50 px-3 py-0.5 text-xs font-semibold flex items-center gap-1.5 font-mono tabular-nums">
-                          <RefreshCw size={14} className="text-slate-600" />
-                          {activePart.similarityScore}% match
+                          <Check size={14} className="text-teal-600" />
+                          Checked against the marking scheme
                         </span>
                       )}
                     </div>
@@ -377,7 +376,7 @@ export default function DemoExamPage() {
                   <div className="border border-slate-200 rounded-xl bg-slate-50/50 overflow-hidden shadow-sm flex-1 flex flex-col mb-6">
                     <div className="flex justify-between items-center px-6 py-4 bg-white border-b border-slate-200">
                       <h4 className="text-sm font-semibold text-slate-800">
-                        AI Concept Verification
+                        Marking scheme check
                       </h4>
                       <div className="flex items-baseline select-none">
                         <span className="text-3xl font-semibold text-teal-700 font-mono tabular-nums">
@@ -422,9 +421,6 @@ export default function DemoExamPage() {
                                     }}
                                   ></div>
                                 </div>
-                                <span className="text-xs font-mono tabular-nums font-semibold text-slate-600 min-w-[28px]">
-                                  {item.similarity.toFixed(2)}
-                                </span>
                               </div>
                               <span
                                 className={`text-sm font-mono tabular-nums font-semibold ${statusConfig.labelClass} shrink-0 text-right`}
@@ -505,9 +501,9 @@ export default function DemoExamPage() {
         <p className="text-xs text-slate-600 mt-6 leading-relaxed">
           About this demo: the answers, scores and confidence values above are
           illustrative samples, not the output of a live grading run. Real
-          grading uses vision OCR on scanned handwriting and semantic scoring
-          against a lecturer supplied rubric, and every score is reviewed by
-          the lecturer before it counts.
+          grading reads the scanned handwriting and marks each answer
+          against the lecturer's marking scheme, and every score is reviewed
+          by the lecturer before it counts.
         </p>
       </div>
     </div>

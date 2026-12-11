@@ -271,7 +271,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             size="sm"
             data-tour="create-exam"
             onClick={() => onNavigate("exams")}
-            className="flex flex-1 sm:flex-none items-center gap-2"
+            className="flex flex-1 sm:flex-none items-center gap-2 bg-[#0f766e] text-white hover:bg-[#115e59] dark:bg-teal-700 dark:text-white dark:hover:bg-teal-600"
           >
             <Plus size={14} />
             New Exam
@@ -331,7 +331,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           >
             <p
               className={cn(
-                "font-mono tabular-nums text-2xl font-semibold",
+                "tabular-nums text-2xl font-semibold tracking-tight",
                 card.warning
                   ? "text-amber-700 dark:text-amber-300"
                   : "text-slate-800",

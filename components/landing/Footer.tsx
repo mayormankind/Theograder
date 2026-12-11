@@ -14,11 +14,8 @@ export default function Footer() {
           <div>
             <Link href="/" className="flex items-center gap-2.5">
               <Image className="logo-harmonised" src="/logo.png" alt="" width={36} height={36} />
-              <span className="text-lg font-semibold tracking-tight">
-                Theo
-                <span className="text-[#0f766e] dark:text-teal-300">
-                  Grader
-                </span>
+              <span className="text-lg font-semibold tracking-tight text-[#0f766e] dark:text-teal-300">
+                TheoGrader
               </span>
             </Link>
             <p className="mt-4 max-w-xs text-base leading-relaxed text-slate-600 dark:text-slate-300">

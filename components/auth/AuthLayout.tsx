@@ -3,7 +3,8 @@
 import { ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { Check, Flag } from "lucide-react";
+import { Check, Flag, Moon, Sun } from "lucide-react";
+import { useTheme } from "@/components/providers/ThemeProvider";
 
 interface IllustrationItem {
   type: "card" | "score" | "progress";
@@ -23,7 +24,8 @@ interface AuthLayoutProps {
 
 export default function AuthLayout({
   children,
-}: AuthLayoutProps) { 
+}: AuthLayoutProps) {
+  const { theme, mounted, toggleTheme } = useTheme();
 
   return (
     <div className="auth-body">
@@ -97,7 +99,18 @@ export default function AuthLayout({
         </div>
 
         <div className="auth-right">
-          <div className="auth-right-top"></div>
+          <div className="auth-right-top">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="inline-flex items-center gap-2 rounded-md border border-[#cfc7b4] px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:border-[#0f766e] hover:text-[#0f766e] dark:border-slate-600 dark:text-slate-300 dark:hover:border-teal-300 dark:hover:text-teal-300"
+            >
+              {mounted && theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+              {mounted && theme === "dark" ? "Light mode" : "Dark mode"}
+            </button>
+          </div>
           <div className="auth-form-container">{children}</div>
         </div>
       </div>

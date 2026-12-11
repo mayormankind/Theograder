@@ -120,7 +120,7 @@ export default function Hero() {
             {counted.map((result) => (
               <div
                 key={result.questionId}
-                className="grid grid-cols-[minmax(0,1fr)_7rem] border-b border-[#ece5d8] dark:border-[#242c27] sm:grid-cols-[minmax(0,1fr)_8rem]"
+                className="grid grid-cols-[minmax(0,1fr)_9.5rem] border-b border-[#ece5d8] dark:border-[#242c27] sm:grid-cols-[minmax(0,1fr)_11rem]"
               >
                 <div className="px-5 py-4 sm:px-6">
                   <p className="text-sm font-semibold">

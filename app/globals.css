@@ -458,3 +458,20 @@ html[data-theme="dark"] .landing-root .confidence-badge { color: #fde68a; backgr
 /* Primary CTA is white on teal everywhere, including the CTA card */
 .landing-root .cta-card .btn-white { background: #0f766e; color: #fff; border: 1px solid rgba(255,255,255,0.45); }
 .landing-root .cta-card .btn-white:hover { background: #115e59; box-shadow: none; }
+
+/* Preview defect fixes (PR #16): demo cream sheets remap in dark so
+   near-white text never sits on a light panel; primary CTAs stay
+   white on teal despite the unlayered landing link colour. */
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.bg-\[\#fffdf8\], .bg-\[\#faf7f1\]) { background-color: #171d1a; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .hover\:bg-\[\#f7f2e7\]:hover { background-color: #1e2622; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .border-\[\#e3ddd0\] { border-color: #2a332e; }
+.landing-root a.nav-cta, .landing-root .cta-card a.btn-white,
+.landing-root a.btn-primary-lg { color: #fff !important; }
+.landing-root .breakdown-actions { align-items: stretch; }
+.landing-root .breakdown-actions :is(a, span) {
+  padding: 10px 18px; border-radius: var(--radius-sm); font-size: 13px;
+  font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+}

@@ -90,8 +90,8 @@ interface DashboardStats {
 
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   const { theme } = useTheme();
-  const chartGrid = theme === "dark" ? "#2a2a40" : "#f1f5f9";
-  const chartTick = theme === "dark" ? "#8f97ad" : "#94a3b8";
+  const chartGrid = theme === "dark" ? "#2a4256" : "#f1f5f9";
+  const chartTick = theme === "dark" ? "#9db2c0" : "#94a3b8";
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -386,12 +386,12 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             >
               <defs>
                 <linearGradient id="graded" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#0f766e" stopOpacity={0.15} />
-                  <stop offset="95%" stopColor="#0f766e" stopOpacity={0} />
+                  <stop offset="5%" stopColor={theme === "dark" ? "#45c4b0" : "#0f766e"} stopOpacity={0.15} />
+                  <stop offset="95%" stopColor={theme === "dark" ? "#45c4b0" : "#0f766e"} stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="confidence" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#cbd5e1" stopOpacity={0.25} />
-                  <stop offset="95%" stopColor="#cbd5e1" stopOpacity={0} />
+                  <stop offset="5%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0.25} />
+                  <stop offset="95%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} />
@@ -409,9 +409,9 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
-                  color: theme === "dark" ? "#eef1f7" : "#111118",
+                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
+                  color: theme === "dark" ? "#e8f0f2" : "#111118",
                   fontSize: 12,
                   boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1)",
                 }}
@@ -419,14 +419,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Area
                 type="monotone"
                 dataKey="count"
-                stroke="#0f766e"
+                stroke={theme === "dark" ? "#45c4b0" : "#0f766e"}
                 strokeWidth={2}
                 fill="url(#graded)"
               />
               <Area
                 type="monotone"
                 dataKey="avgConfidence"
-                stroke="#cbd5e1"
+                stroke={theme === "dark" ? "#7d99a8" : "#cbd5e1"}
                 strokeWidth={2}
                 fill="url(#confidence)"
               />
@@ -468,15 +468,15 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
-                  color: theme === "dark" ? "#eef1f7" : "#111118",
+                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
+                  color: theme === "dark" ? "#e8f0f2" : "#111118",
                   fontSize: 12,
                 }}
               />
               <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
                 {stats.scoreDistribution.map((_, i) => (
-                  <Cell key={i} fill={i % 2 === 0 ? "#0f766e" : theme === "dark" ? "#94a3b8" : "#cbd5e1"} />
+                  <Cell key={i} fill={i % 2 === 0 ? (theme === "dark" ? "#17877a" : "#0f766e") : theme === "dark" ? "#466b7a" : "#cbd5e1"} />
                 ))}
               </Bar>
             </BarChart>

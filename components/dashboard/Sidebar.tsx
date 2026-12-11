@@ -176,7 +176,7 @@ export default function Sidebar({
           {!collapsed && (
             <div className="flex flex-1 flex-col overflow-hidden">
               <span className="block truncate text-sm font-semibold tracking-tight text-white">
-                Theo<span className="text-teal-300">Grader</span>
+                Theo<span className="text-[#45c4b0]">Grader</span>
               </span>
               <span className="block truncate text-xs font-medium text-white/40">
                 Academic System
@@ -212,20 +212,20 @@ export default function Sidebar({
                 className={cn(
                   "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150",
                   isActive
-                    ? "bg-teal-500/15 text-teal-300 ring-1 ring-teal-400/20"
+                    ? "bg-[#45c4b0]/15 text-[#45c4b0] ring-1 ring-[#45c4b0]/25"
                     : "text-white/60 hover:bg-white/5 hover:text-white/90",
                 )}
                 title={collapsed ? item.label : undefined}
               >
                 {isActive && (
-                  <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-teal-400" />
+                  <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-[#45c4b0]" />
                 )}
                 <Icon
                   size={18}
                   className={cn(
                     "shrink-0 transition-colors",
                     isActive
-                      ? "text-teal-400"
+                      ? "text-[#45c4b0]"
                       : "text-white/50 group-hover:text-white/80",
                   )}
                 />
@@ -239,7 +239,7 @@ export default function Sidebar({
                     className={cn(
                       "ml-auto rounded-full px-1.5 py-0.5 text-xs font-semibold font-mono tabular-nums",
                       isActive
-                        ? "bg-teal-400/20 text-teal-300"
+                        ? "bg-[#45c4b0]/20 text-[#45c4b0]"
                         : "bg-white/10 text-white/50",
                     )}
                   >
@@ -247,7 +247,7 @@ export default function Sidebar({
                   </span>
                 )}
                 {collapsed && item.badge !== undefined && (
-                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-teal-400" />
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#45c4b0]" />
                 )}
               </button>
             );
@@ -263,7 +263,7 @@ export default function Sidebar({
               collapsed && "justify-center",
             )}
           >
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full bg-teal-500 ring-1 ring-white/20">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[#17877a] ring-1 ring-white/20">
               {user?.avatar ? (
                 <img
                   src={user.avatar}

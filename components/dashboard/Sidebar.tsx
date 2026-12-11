@@ -167,12 +167,11 @@ export default function Sidebar({
           )}
         >
           <Image
-            className="logo-harmonised"
+            className="logo-harmonised rounded-lg"
                   src="/logo.png"
             alt="TheoGrader Logo"
             width={50}
             height={50}
-            className="rounded-lg"
           />
           {!collapsed && (
             <div className="flex flex-1 flex-col overflow-hidden">

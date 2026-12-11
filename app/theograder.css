@@ -2298,6 +2298,10 @@ img {
   html {
     scroll-behavior: auto;
   }
+  .auth-float-card,
+  .afc-bar-fill {
+    animation: none !important;
+  }
   .landing-root *,
   .landing-root *::before,
   .landing-root *::after {
@@ -2435,38 +2439,68 @@ img {
   flex: 1;
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 20px;
   min-height: 300px;
+  width: 100%;
+}
+
+.auth-stage {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  height: 280px;
+  flex-shrink: 0;
+}
+
+.auth-sample-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  max-width: 520px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(240, 240, 245, 0.78);
 }
 
 .auth-float-card {
   position: absolute;
-  background: var(--auth-card-bg);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(45, 212, 168, 0.15);
+  /* Cream paper cards on the dark-teal panel in both themes, so text
+     stays ink-on-cream regardless of the page theme. */
+  background: #fffdf8;
+  border: 1px solid rgba(45, 212, 168, 0.25);
   border-radius: var(--radius-md);
-  padding: 16px 20px;
+  padding: 14px 18px;
   font-size: 13px;
+  line-height: 1.45;
   box-shadow: var(--shadow-md);
-  color: var(--text-primary);
+  color: #0f1f3d;
+  max-width: min(270px, 82%);
+}
+
+.afc-sub {
+  margin-top: 2px;
+  color: #475569;
 }
 
 .afc-1 {
-  top: 15%;
-  left: 10%;
+  top: 0;
+  left: 2%;
   animation: float 5s ease-in-out infinite;
 }
 .afc-2 {
-  top: 45%;
-  right: 10%;
+  top: 36%;
+  right: 2%;
   animation: float 6s ease-in-out infinite;
   animation-delay: -2s;
 }
 .afc-3 {
-  bottom: 15%;
-  left: 15%;
+  bottom: 0;
+  left: 8%;
   animation: float 5.5s ease-in-out infinite;
   animation-delay: -3s;
 }
@@ -2497,7 +2531,9 @@ img {
 }
 
 .afc-bar {
-  width: 120px;
+  width: 160px;
+  max-width: 100%;
+  margin: 6px 0 4px;
   height: 6px;
   background: var(--border-color);
   border-radius: 3px;
@@ -3215,7 +3251,15 @@ img {
     display: none;
   }
   .auth-illustration {
-    min-height: 160px;
+    min-height: 0;
+    gap: 14px;
+    padding: 8px 0 4px;
+  }
+  .auth-stage {
+    height: 252px;
+  }
+  .auth-left-content {
+    padding: 28px 20px;
   }
   .auth-right {
     padding: 32px 24px;
@@ -3277,8 +3321,18 @@ img {
     padding: 20px;
   }
   .auth-float-card {
-    font-size: 11px;
+    font-size: 12px;
     padding: 12px 14px;
+    max-width: 84%;
+  }
+  .afc-1 {
+    left: 0;
+  }
+  .afc-2 {
+    right: 0;
+  }
+  .afc-3 {
+    left: 4%;
   }
 }
 

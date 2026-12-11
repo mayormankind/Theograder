@@ -48,51 +48,63 @@ export default function AuthLayout({
             </div>
 
             <div className="auth-illustration">
-              <div className="w-full max-w-md rounded-lg border border-white/15 bg-[#fffdf8] text-left text-[#0f1f3d] shadow-sm">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-[#e3ddd0] px-5 py-4">
-                  <span className="text-sm font-semibold">
-                    IFS 207: First Semester Examination
-                  </span>
-                  <span className="font-mono text-sm tabular-nums text-slate-600">
-                    DEMO/25/001
-                  </span>
-                  <span className="w-full text-sm text-slate-600">
-                    Fictional sample script. The lecturer keeps the final say
-                    on every mark.
-                  </span>
-                </div>
-                {[
-                  { q: "Question 1", score: "15/20", flag: false },
-                  { q: "Question 2", score: "12/20", flag: true },
-                  { q: "Question 3", score: "17/20", flag: false },
-                ].map((row) => (
-                  <div
-                    key={row.q}
-                    className="grid grid-cols-[minmax(0,1fr)_7rem] border-b border-[#ece5d8]"
-                  >
-                    <p className="px-5 py-4 text-sm font-semibold">{row.q}</p>
-                    <div className="border-l border-[#e8c9c0] px-3 py-4">
-                      <p className="flex items-center gap-1.5 font-mono text-base font-semibold tabular-nums text-[#0f766e]">
-                        <Check size={16} aria-hidden="true" />
-                        {row.score}
-                      </p>
-                      {row.flag ? (
-                        <p className="mt-2 flex items-center gap-1.5 text-sm font-semibold text-amber-800">
-                          <Flag size={16} aria-hidden="true" />
-                          Needs review
-                        </p>
-                      ) : null}
-                    </div>
+              <div className="auth-stage" aria-hidden="true">
+                <div className="auth-circle c1" />
+                <div className="auth-circle c2" />
+                <div className="auth-circle c3" />
+
+                <div className="auth-float-card afc-1">
+                  <div className="afc-row">
+                    <span className="afc-dot green" />
+                    <span className="font-semibold">Sample script graded</span>
                   </div>
-                ))}
-                <div className="flex items-baseline justify-between px-5 py-4">
-                  <span className="text-sm font-semibold">
-                    Total, counted questions only
-                  </span>
-                  <span className="font-mono text-xl font-semibold tabular-nums">
-                    44 <span className="text-base font-normal text-slate-600">/ 60</span>
-                  </span>
+                  <p className="afc-sub">
+                    Total{" "}
+                    <span className="font-mono font-semibold tabular-nums text-[#0f766e]">
+                      44/60
+                    </span>{" "}
+                    counted questions only
+                  </p>
                 </div>
+
+                <div className="auth-float-card afc-2">
+                  <div className="afc-row">
+                    <Flag size={16} className="text-amber-700" />
+                    <span className="font-semibold text-amber-800">
+                      Needs review
+                    </span>
+                  </div>
+                  <p className="afc-sub">
+                    Question 2 ·{" "}
+                    <span className="font-mono font-semibold tabular-nums">
+                      12/20
+                    </span>{" "}
+                    flagged for the lecturer
+                  </p>
+                </div>
+
+                <div className="auth-float-card afc-3">
+                  <div className="afc-row">
+                    <Check size={16} className="text-[#0f766e]" />
+                    <span className="font-semibold">Marking scheme check</span>
+                  </div>
+                  <div className="afc-bar" role="presentation">
+                    <div className="afc-bar-fill" />
+                  </div>
+                  <p className="afc-sub">
+                    Sample progress, checked against your scheme
+                  </p>
+                </div>
+              </div>
+
+              <div className="auth-sample-strip">
+                <span>
+                  Fictional sample script · DEMO/25/001
+                </span>
+                <span className="font-mono tabular-nums">
+                  Q1 15/20 · Q2 12/20 · Q3 17/20
+                </span>
+                <span>The lecturer keeps the final say on every mark.</span>
               </div>
             </div>
           </div>

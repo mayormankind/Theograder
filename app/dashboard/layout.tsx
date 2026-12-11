@@ -44,7 +44,7 @@ export default function DashboardLayout({
 
   return (
     <UserProvider>
-      <div className="flex h-screen bg-slate-50 overflow-hidden">
+      <div className="dashboard-shell flex h-screen bg-slate-50 overflow-hidden">
         <Sidebar 
           activePage={activePage} 
           onNavigate={handleNavigate} 

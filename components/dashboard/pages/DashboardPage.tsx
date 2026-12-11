@@ -32,6 +32,7 @@ import { showTourAgain } from "@/lib/onboarding";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/components/providers/ThemeProvider";
 
 // No shared query provider exists in this repo (no lib/providers/
 // QueryClientProvider), so dashboard stats use a small module-level
@@ -73,6 +74,9 @@ interface DashboardStats {
 }
 
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
+  const { theme } = useTheme();
+  const chartGrid = theme === "dark" ? "#2a2a40" : "#f1f5f9";
+  const chartTick = theme === "dark" ? "#8f97ad" : "#94a3b8";
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -394,22 +398,24 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                   <stop offset="95%" stopColor="#14b8a6" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+              <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} />
               <XAxis
                 dataKey="date"
-                tick={{ fontSize: 11, fill: "#94a3b8" }}
+                tick={{ fontSize: 11, fill: chartTick }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
-                tick={{ fontSize: 11, fill: "#94a3b8" }}
+                tick={{ fontSize: 11, fill: chartTick }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: "1px solid #e2e8f0",
+                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
+                  color: theme === "dark" ? "#eef1f7" : "#111118",
                   fontSize: 12,
                   boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1)",
                 }}
@@ -449,30 +455,32 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             >
               <CartesianGrid
                 strokeDasharray="3 3"
-                stroke="#f1f5f9"
+                stroke={chartGrid}
                 vertical={false}
               />
               <XAxis
                 dataKey="examTitle"
-                tick={{ fontSize: 10, fill: "#94a3b8" }}
+                tick={{ fontSize: 10, fill: chartTick }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
-                tick={{ fontSize: 10, fill: "#94a3b8" }}
+                tick={{ fontSize: 10, fill: chartTick }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: "1px solid #e2e8f0",
+                  border: theme === "dark" ? "1px solid #2a2a40" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#16161f" : "#ffffff",
+                  color: theme === "dark" ? "#eef1f7" : "#111118",
                   fontSize: 12,
                 }}
               />
               <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
                 {stats.scoreDistribution.map((_, i) => (
-                  <Cell key={i} fill={i % 2 === 0 ? "#14b8a6" : "#e2e8f0"} />
+                  <Cell key={i} fill={i % 2 === 0 ? "#14b8a6" : theme === "dark" ? "#3a4152" : "#e2e8f0"} />
                 ))}
               </Bar>
             </BarChart>

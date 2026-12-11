@@ -282,8 +282,7 @@ export default function OnboardingTour({ onNavigate }: OnboardingTourProps) {
     (steps: TourStepDef[]): Driver => {
       // Declared first so the hooks below can close over it; driver()
       // only calls them after the instance exists.
-      let driverObj: Driver;
-      driverObj = driver({
+      const driverObj: Driver = driver({
         showProgress: true,
         progressText: "Step {{current}} of {{total}}",
         nextBtnText: "Next",

@@ -54,6 +54,7 @@ interface DashboardStats {
     totalExams: number;
     totalScriptsGraded: number;
     pendingReview: number;
+    nextReviewScriptId: string | null;
     avgConfidence: number;
   };
   recentActivity: Array<{
@@ -165,7 +166,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           <div className="border-b border-slate-100 px-5 py-4">
             <Skeleton className="h-4 w-32" />
           </div>
-          <div className="divide-y divide-slate-50 px-5 py-2">
+          <div className="divide-y divide-slate-100 dark:divide-[#213a4d] px-5 py-2">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="flex items-center gap-3 py-3.5">
                 <Skeleton className="h-4 w-4 rounded" />
@@ -324,10 +325,16 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => onNavigate("scripts")}
+          onClick={() =>
+            pendingReview > 0 && stats.overview.nextReviewScriptId
+              ? onNavigate("results", {
+                  scriptId: stats.overview.nextReviewScriptId,
+                })
+              : onNavigate("scripts")
+          }
           className="shrink-0"
         >
-          {pendingReview > 0 ? "Review scripts" : "View scripts"}
+          {pendingReview > 0 ? "Review next script" : "View scripts"}
         </Button>
       </section>
 
@@ -491,7 +498,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         aria-label="Recent activity"
         className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
       >
-        <div className="border-b border-slate-100 px-5 py-4">
+        <div className="border-b border-slate-100 dark:border-[#213a4d] px-5 py-4">
           <h3 className="text-sm font-semibold text-slate-800">Recent activity</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             What has happened on your marking desk, newest first.
@@ -513,15 +520,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             </Button>
           </div>
         ) : (
-          <ol className="divide-y divide-slate-50">
+          <ol className="divide-y divide-slate-100 dark:divide-[#213a4d]">
             {visibleActivity.map((group) => {
               const item = group.item;
               const Icon = activityIcons[item.action] || Activity;
               const described = describeActivity(item);
-              const earlierRuns =
+              const allRuns =
                 group.count > 1
                   ? group.items
-                      .slice(1)
                       .map((run) => activityTimeLabel(run.createdAt))
                       .join("; ")
                   : null;
@@ -551,14 +557,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                     )}
                     {group.count > 1 && (
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
-                        Graded {group.count} times. Earlier runs: {earlierRuns}.
+                        Graded {group.count} times. All runs: {allRuns}.
                       </p>
                     )}
                     <p className="mt-1 text-xs text-slate-400">
                       {activityTimeLabel(item.createdAt)}
                       {described.page && described.actionLabel && (
                         <>
-                          <span className="mx-1.5 text-slate-200">·</span>
+                          <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
                           <button
                             type="button"
                             onClick={() => onNavigate(described.page as Page, described.params)}

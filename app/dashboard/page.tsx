@@ -8,12 +8,13 @@ import type { Page } from "@/types";
 export default function Page() {
   const router = useRouter();
   useEffect(() => { document.title = "Dashboard | TheoGrader"; }, []);
-  const handleNavigate = (page: Page) => {
-    if (page === "dashboard") {
-      router.push("/dashboard");
-    } else {
-      router.push(`/dashboard/${page}`);
+  const handleNavigate = (page: Page, params?: Record<string, string>) => {
+    let url = page === "dashboard" ? "/dashboard" : `/dashboard/${page}`;
+    if (params) {
+      const searchParams = new URLSearchParams(params);
+      url += `?${searchParams.toString()}`;
     }
+    router.push(url);
   };
 
   return <DashboardPage onNavigate={handleNavigate} />;

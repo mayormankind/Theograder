@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
       totalScriptsGraded,
       pendingReview,
       avgConfidence,
+      nextReview,
       recentActivity,
       gradingTrends,
       examsByStatus,
@@ -49,6 +50,21 @@ export async function GET(request: NextRequest) {
         },
         _avg: {
           confidence: true,
+        },
+      }),
+
+      // Oldest script still waiting on the lecturer, so the review
+      // queue button opens that exact result instead of a generic list.
+      prisma.result.findFirst({
+        where: {
+          gradedById: session.userId,
+          status: 'PENDING',
+        },
+        orderBy: {
+          gradedAt: 'asc',
+        },
+        select: {
+          scriptId: true,
         },
       }),
 
@@ -320,6 +336,7 @@ export async function GET(request: NextRequest) {
         totalExams,
         totalScriptsGraded,
         pendingReview,
+        nextReviewScriptId: nextReview?.scriptId ?? null,
         avgConfidence: avgConfidence._avg.confidence || 0,
       },
       recentActivity: enrichedActivity,

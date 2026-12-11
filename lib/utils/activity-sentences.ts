@@ -4,6 +4,8 @@
 // every event becomes one sentence saying what happened, to which exam or
 // script, and what (if anything) needs the lecturer next.
 
+import { normalizeMatric } from "./matric";
+
 export interface ActivityItem {
   id?: string;
   action: string;
@@ -48,10 +50,16 @@ function examName(item: ActivityItem): string {
   return item.examTitle?.trim() ? item.examTitle.trim() : "an exam";
 }
 
+/** Canonical DEPT/YY/NNNN for display only; stored values are untouched. */
+export function displayMatric(value: string | null | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  return normalizeMatric(raw) ?? raw;
+}
+
 function scriptName(item: ActivityItem): string {
-  return item.scriptLabel?.trim()
-    ? `the script for ${item.scriptLabel.trim()}`
-    : "a script";
+  const label = displayMatric(item.scriptLabel);
+  return label ? `the script for ${label}` : "a script";
 }
 
 function resultDestination(item: ActivityItem): Pick<ActivityDescription, "page" | "params"> {
@@ -197,8 +205,8 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
     }
 
     case "UPDATE": {
-      const oldMatric = item.oldMatric?.trim();
-      const newMatric = item.newMatric?.trim() || item.scriptLabel?.trim();
+      const oldMatric = displayMatric(item.oldMatric);
+      const newMatric = displayMatric(item.newMatric) || displayMatric(item.scriptLabel);
       const where = item.examTitle?.trim() ? ` in ${exam}` : "";
       const sentence =
         oldMatric && newMatric && oldMatric !== newMatric
@@ -259,14 +267,18 @@ export interface ActivityGroup<T extends ActivityItem = ActivityItem> {
 }
 
 /**
- * Collapse consecutive identical grading-finished rows for the same script
- * into one honest group ("graded 3 times") instead of repeating the same
- * sentence. Only consecutive rows with the same script, exam, score and
- * status group together, so distinct events are never hidden: a different
- * script, score or status, or any event in between, starts a new row.
+ * Collapse identical grading-finished rows for the same script into one
+ * honest group ("graded 3 times", every run time listed) instead of
+ * repeating the same sentence. Grouping spans the whole activity window,
+ * not just consecutive rows: an unrelated event between two identical
+ * runs does not split them. Only rows with the same script, exam, score
+ * and status group together, so distinct events are never hidden: a
+ * different script, score or status starts a new row. Groups keep the
+ * position of their newest row; rows inside stay newest first.
  */
 export function groupActivity<T extends ActivityItem>(items: T[]): ActivityGroup<T>[] {
   const groups: ActivityGroup<T>[] = [];
+  const byKey = new Map<string, ActivityGroup<T>>();
   const keyOf = (item: T) =>
     item.action === "GRADING_COMPLETED"
       ? [
@@ -280,12 +292,14 @@ export function groupActivity<T extends ActivityItem>(items: T[]): ActivityGroup
       : null;
   for (const item of items) {
     const key = keyOf(item);
-    const last = groups[groups.length - 1];
-    if (key && last && keyOf(last.item) === key) {
-      last.items.push(item);
-      last.count = last.items.length;
+    const existing = key ? byKey.get(key) : undefined;
+    if (key && existing) {
+      existing.items.push(item);
+      existing.count = existing.items.length;
     } else {
-      groups.push({ item, items: [item], count: 1 });
+      const group: ActivityGroup<T> = { item, items: [item], count: 1 };
+      groups.push(group);
+      if (key) byKey.set(key, group);
     }
   }
   return groups;

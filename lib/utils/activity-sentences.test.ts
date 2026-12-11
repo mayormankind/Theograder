@@ -26,7 +26,7 @@ describe("describeActivity", () => {
       maxScore: 60,
       resultStatus: "PENDING",
     });
-    expect(d.sentence).toContain("JF512419315");
+    expect(d.sentence).toContain("JFS/24/19315");
     expect(d.sentence).toContain("40.6 of 60");
     expect(d.detail).toContain("waiting for your review");
     expect(d.tone).toBe("attention");
@@ -104,9 +104,20 @@ describe("groupActivity", () => {
       run("2", "2026-08-31T19:40:00", { totalScore: 41 }),
       run("1", "2026-08-31T19:38:00", { scriptId: "script-2" }),
       { id: "0", action: "UPDATE", createdAt: "2026-08-31T19:30:00" },
-      run("x", "2026-08-31T19:20:00"),
     ]);
-    expect(groups).toHaveLength(5);
+    expect(groups).toHaveLength(4);
+  });
+  test("identical runs group across the window, not just consecutively", () => {
+    const groups = groupActivity([
+      run("3", "2026-08-31T15:05:00"),
+      { id: "u", action: "UPDATE", createdAt: "2026-08-31T14:50:00" },
+      run("2", "2026-08-31T14:46:00"),
+      run("1", "2026-08-31T14:45:00"),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].count).toBe(3);
+    expect(groups[0].items.map((i) => i.id)).toEqual(["3", "2", "1"]);
+    expect(groups[1].item.id).toBe("u");
   });
 });
 
@@ -132,12 +143,34 @@ describe("specific destinations and correction identity", () => {
       newMatric: "JF512419315",
     });
     expect(d.sentence).toContain("IFS 207");
-    expect(d.sentence).toContain("from IFS/24/0001 to JF512419315");
+    expect(d.sentence).toContain("from IFS/24/0001 to JFS/24/19315");
     expect(d.params).toEqual({ scriptId: "script-1" });
   });
   test("correction falls back plainly without metadata", () => {
     const d = describeActivity({ action: "UPDATE", examTitle: "IFS 207" });
     expect(d.sentence).toBe("You corrected a matric number on a script in IFS 207.");
     expect(d.page).toBe("scripts");
+  });
+});
+
+describe("matric display format", () => {
+  test("concatenated and slash forms display in one canonical format", () => {
+    const grading = describeActivity({
+      action: "GRADING_COMPLETED",
+      examTitle: "Computer Networking",
+      scriptLabel: "IFS12419279",
+      totalScore: 34.59,
+      maxScore: 60,
+      resultStatus: "PENDING",
+    });
+    expect(grading.sentence).toContain("IFS/24/19279");
+    expect(grading.sentence).not.toContain("IFS12419279");
+    const correction = describeActivity({
+      action: "UPDATE",
+      examTitle: "Computer Networking",
+      oldMatric: "IFS12419279",
+      newMatric: "IFS/24/9293",
+    });
+    expect(correction.sentence).toContain("from IFS/24/19279 to IFS/24/9293");
   });
 });

@@ -5,7 +5,11 @@
 // script, and what (if anything) needs the lecturer next.
 
 export interface ActivityItem {
+  id?: string;
   action: string;
+  createdAt?: string;
+  scriptId?: string | null;
+  examId?: string | null;
   /** Exam title, when it could be resolved from the log row. */
   examTitle?: string | null;
   /** Matric number of the script, when known. */
@@ -18,6 +22,8 @@ export interface ActivityItem {
   resultStatus?: string | null;
   previousScore?: number | null;
   newScore?: number | null;
+  /** Matric number before a correction, when logged. */
+  oldMatric?: string | null;
   /** New matric number after a correction. */
   newMatric?: string | null;
 }
@@ -34,6 +40,8 @@ export interface ActivityDescription {
   page?: "exams" | "scripts" | "upload" | "rubrics" | "results" | "settings";
   /** Label for the next-step link, e.g. "Review it". */
   actionLabel?: string;
+  /** Query params for a specific destination, e.g. { scriptId }. */
+  params?: Record<string, string>;
 }
 
 function examName(item: ActivityItem): string {
@@ -44,6 +52,14 @@ function scriptName(item: ActivityItem): string {
   return item.scriptLabel?.trim()
     ? `the script for ${item.scriptLabel.trim()}`
     : "a script";
+}
+
+function resultDestination(item: ActivityItem): Pick<ActivityDescription, "page" | "params"> {
+  // ResultsPageTwo reads ?scriptId= and opens that script's result, the
+  // same route grading notifications already link to.
+  return item.scriptId
+    ? { page: "results", params: { scriptId: item.scriptId } }
+    : { page: "scripts" };
 }
 
 function formatScore(value: number): string {
@@ -91,7 +107,7 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
           ? "It is waiting for your review before the mark is final."
           : "The result is saved on the scripts page.",
         tone: waiting ? "attention" : "done",
-        page: "scripts",
+        ...resultDestination(item),
         actionLabel: waiting ? "Review it" : "View result",
       };
     }
@@ -125,6 +141,7 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
         detail: "Scripts for this exam can now be graded against it.",
         tone: "done",
         page: "rubrics",
+        params: item.examId ? { examId: item.examId } : undefined,
         actionLabel: "View scheme",
       };
 
@@ -134,6 +151,7 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
         detail: "Check the questions and marks look right before grading.",
         tone: "attention",
         page: "rubrics",
+        params: item.examId ? { examId: item.examId } : undefined,
         actionLabel: "Check scheme",
       };
 
@@ -146,7 +164,7 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
         sentence: `You changed a mark for ${script} in ${exam}${change}.`,
         detail: "Your mark replaces the one TheoGrader proposed.",
         tone: "neutral",
-        page: "scripts",
+        ...resultDestination(item),
         actionLabel: "View result",
       };
     }
@@ -157,7 +175,7 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
           sentence: `You approved the result for ${script} in ${exam}.`,
           detail: "That mark is final.",
           tone: "done",
-          page: "scripts",
+          ...resultDestination(item),
           actionLabel: "View result",
         };
       }
@@ -166,28 +184,36 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
           sentence: `You rejected the result for ${script} in ${exam}.`,
           detail: "It will not count until it is graded or reviewed again.",
           tone: "attention",
-          page: "scripts",
+          ...resultDestination(item),
           actionLabel: "View result",
         };
       }
       return {
         sentence: `You reviewed the result for ${script} in ${exam}.`,
         tone: "done",
-        page: "scripts",
+        ...resultDestination(item),
         actionLabel: "View result",
       };
     }
 
-    case "UPDATE":
+    case "UPDATE": {
+      const oldMatric = item.oldMatric?.trim();
+      const newMatric = item.newMatric?.trim() || item.scriptLabel?.trim();
+      const where = item.examTitle?.trim() ? ` in ${exam}` : "";
+      const sentence =
+        oldMatric && newMatric && oldMatric !== newMatric
+          ? `You corrected the matric number on a script${where} from ${oldMatric} to ${newMatric}.`
+          : newMatric
+            ? `You corrected the matric number for ${newMatric}${where}.`
+            : `You corrected a matric number on a script${where}.`;
       return {
-        sentence: item.newMatric?.trim()
-          ? `You corrected a matric number to ${item.newMatric.trim()}.`
-          : "You corrected a matric number on a script.",
+        sentence,
         detail: "The script now carries the right student identity.",
         tone: "neutral",
-        page: "scripts",
-        actionLabel: "View scripts",
+        ...resultDestination(item),
+        actionLabel: item.scriptId ? "View result" : "View scripts",
       };
+    }
 
     case "SETTINGS_UPDATED":
       return {
@@ -224,22 +250,95 @@ export function describeActivity(item: ActivityItem): ActivityDescription {
   }
 }
 
-/** "just now", "5 minutes ago", "yesterday", or a short date. */
-export function relativeTime(isoDate: string, now: Date = new Date()): string {
+export interface ActivityGroup<T extends ActivityItem = ActivityItem> {
+  /** Newest row in the group; drives the sentence, icon and link. */
+  item: T;
+  /** Every row in the group, newest first. */
+  items: T[];
+  count: number;
+}
+
+/**
+ * Collapse consecutive identical grading-finished rows for the same script
+ * into one honest group ("graded 3 times") instead of repeating the same
+ * sentence. Only consecutive rows with the same script, exam, score and
+ * status group together, so distinct events are never hidden: a different
+ * script, score or status, or any event in between, starts a new row.
+ */
+export function groupActivity<T extends ActivityItem>(items: T[]): ActivityGroup<T>[] {
+  const groups: ActivityGroup<T>[] = [];
+  const keyOf = (item: T) =>
+    item.action === "GRADING_COMPLETED"
+      ? [
+          item.action,
+          item.scriptId ?? item.scriptLabel ?? "",
+          item.examId ?? item.examTitle ?? "",
+          item.totalScore ?? "",
+          item.maxScore ?? "",
+          item.resultStatus ?? "",
+        ].join("|")
+      : null;
+  for (const item of items) {
+    const key = keyOf(item);
+    const last = groups[groups.length - 1];
+    if (key && last && keyOf(last.item) === key) {
+      last.items.push(item);
+      last.count = last.items.length;
+    } else {
+      groups.push({ item, items: [item], count: 1 });
+    }
+  }
+  return groups;
+}
+
+function absoluteTime(then: Date): string {
+  const date = then.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const time = then
+    .toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit", hour12: true })
+    .replace(/\s/g, "")
+    .toLowerCase();
+  return `${date}, ${time}`;
+}
+
+/**
+ * Relative and absolute together, so old rows are never a bare "31 Aug":
+ * "just now · 11 Dec 2026, 8:35pm", "3 months ago · 31 Aug 2026, 7:42pm".
+ */
+export function activityTimeLabel(isoDate: string, now: Date = new Date()): string {
   const then = new Date(isoDate);
   if (Number.isNaN(then.getTime())) return "";
   const seconds = Math.floor((now.getTime() - then.getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days} days ago`;
-  return then.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: then.getFullYear() === now.getFullYear() ? undefined : "numeric",
-  });
+  let relative: string;
+  if (seconds < 60) relative = "just now";
+  else if (seconds < 3600) {
+    const minutes = Math.floor(seconds / 60);
+    relative = minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
+  } else if (seconds < 86400) {
+    const hours = Math.floor(seconds / 3600);
+    relative = hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  } else {
+    const days = Math.floor(seconds / 86400);
+    if (days === 1) relative = "yesterday";
+    else if (days < 7) relative = `${days} days ago`;
+    else if (days < 30) {
+      const weeks = Math.floor(days / 7);
+      relative = weeks === 1 ? "1 week ago" : `${weeks} weeks ago`;
+    } else if (days < 365) {
+      const months = Math.max(1, Math.round(days / 30.44));
+      relative = months === 1 ? "1 month ago" : `${months} months ago`;
+    } else {
+      const years = Math.max(1, Math.round(days / 365.25));
+      relative = years === 1 ? "1 year ago" : `${years} years ago`;
+    }
+  }
+  return `${relative} · ${absoluteTime(then)}`;
+}
+
+/** Backwards-compatible alias: now always includes the absolute date. */
+export function relativeTime(isoDate: string, now: Date = new Date()): string {
+  return activityTimeLabel(isoDate, now);
 }

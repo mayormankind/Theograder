@@ -52,8 +52,9 @@ export async function GET(request: NextRequest) {
         },
       }),
 
-      // Recent activity (last 5 non-login activities, so sign-ins don't
-      // crowd out grading/upload/review events)
+      // Recent activity (last 12 non-login activities, so sign-ins don't
+      // crowd out grading/upload/review events and the client can group
+      // repeated grading runs and still show five distinct rows)
       prisma.activityLog.findMany({
         where: {
           userId: session.userId,
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
         orderBy: {
           createdAt: 'desc',
         },
-        take: 5,
+        take: 12,
         select: {
           id: true,
           action: true,
@@ -232,6 +233,7 @@ export async function GET(request: NextRequest) {
             select: {
               id: true,
               studentId: true,
+              examId: true,
               exam: { select: { title: true } },
               results: {
                 where: { gradedById: session.userId },
@@ -247,6 +249,8 @@ export async function GET(request: NextRequest) {
             where: { id: { in: [...resultIds] }, gradedById: session.userId },
             select: {
               id: true,
+              scriptId: true,
+              examId: true,
               totalScore: true,
               maxScore: true,
               status: true,
@@ -264,10 +268,30 @@ export async function GET(request: NextRequest) {
       const script = row.resourceId ? scriptById.get(row.resourceId) : undefined;
       const result = row.resourceId ? resultById.get(row.resourceId) : undefined;
       const latestResult = script?.results[0];
+      const metaString = (...keys: string[]) => {
+        for (const key of keys) {
+          if (typeof meta[key] === 'string' && (meta[key] as string).trim()) {
+            return (meta[key] as string).trim();
+          }
+        }
+        return null;
+      };
       return {
         id: row.id,
         action: row.action,
         createdAt: row.createdAt,
+        // Specific destination for Review/View links: the results page
+        // opens ?scriptId= directly. Upload rows log the exam id as
+        // resourceId, so only script/result rows claim a scriptId.
+        scriptId:
+          result?.scriptId ??
+          (script ? script.id : null) ??
+          metaString('scriptId'),
+        examId:
+          result?.examId ??
+          script?.examId ??
+          metaString('examId') ??
+          (row.resource === 'EXAM' ? row.resourceId : null),
         examTitle:
           (typeof meta.examTitle === 'string' ? meta.examTitle : null) ??
           (typeof meta.examId === 'string' ? examTitleById.get(meta.examId) : undefined) ??
@@ -286,7 +310,8 @@ export async function GET(request: NextRequest) {
           null,
         previousScore: typeof meta.previousScore === 'number' ? meta.previousScore : null,
         newScore: typeof meta.newScore === 'number' ? meta.newScore : null,
-        newMatric: typeof meta.newValue === 'string' ? meta.newValue : null,
+        oldMatric: metaString('oldValue', 'previousValue', 'oldMatric'),
+        newMatric: metaString('newValue', 'newMatric', 'studentId'),
       };
     });
 

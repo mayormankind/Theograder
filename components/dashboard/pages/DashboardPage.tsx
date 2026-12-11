@@ -29,7 +29,11 @@ import {
 } from "recharts";
 import type { Page } from "@/types";
 import { showTourAgain } from "@/lib/onboarding";
-import { describeActivity, relativeTime } from "@/lib/utils/activity-sentences";
+import {
+  activityTimeLabel,
+  describeActivity,
+  groupActivity,
+} from "@/lib/utils/activity-sentences";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -42,7 +46,7 @@ const STATS_CACHE_TTL_MS = 60_000;
 let statsCache: { data: DashboardStats; fetchedAt: number } | null = null;
 
 interface DashboardPageProps {
-  onNavigate: (page: Page) => void;
+  onNavigate: (page: Page, params?: Record<string, string>) => void;
 }
 
 interface DashboardStats {
@@ -56,6 +60,8 @@ interface DashboardStats {
     id: string;
     action: string;
     createdAt: string;
+    scriptId: string | null;
+    examId: string | null;
     examTitle: string | null;
     scriptLabel: string | null;
     count: number | null;
@@ -64,6 +70,7 @@ interface DashboardStats {
     resultStatus: string | null;
     previousScore: number | null;
     newScore: number | null;
+    oldMatric: string | null;
     newMatric: string | null;
   }>;
   gradingTrends: Array<{
@@ -187,9 +194,11 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   // Logins are filtered out of Recent Activity so grading/upload/review
   // events stay visible (the stats API also excludes them server-side).
-  const visibleActivity = stats.recentActivity.filter(
-    (item) => item.action !== "USER_LOGIN",
-  );
+  // Repeated grading runs on the same script collapse into one honest
+  // grouped row; five distinct rows still show.
+  const visibleActivity = groupActivity(
+    stats.recentActivity.filter((item) => item.action !== "USER_LOGIN"),
+  ).slice(0, 5);
 
   const pendingReview = stats.overview.pendingReview;
   const statCards = [
@@ -505,9 +514,17 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           </div>
         ) : (
           <ol className="divide-y divide-slate-50">
-            {visibleActivity.map((item) => {
+            {visibleActivity.map((group) => {
+              const item = group.item;
               const Icon = activityIcons[item.action] || Activity;
               const described = describeActivity(item);
+              const earlierRuns =
+                group.count > 1
+                  ? group.items
+                      .slice(1)
+                      .map((run) => activityTimeLabel(run.createdAt))
+                      .join("; ")
+                  : null;
               return (
                 <li key={item.id} className="flex items-start gap-3 px-5 py-3.5">
                   <span
@@ -532,14 +549,19 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                         {described.detail}
                       </p>
                     )}
+                    {group.count > 1 && (
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                        Graded {group.count} times. Earlier runs: {earlierRuns}.
+                      </p>
+                    )}
                     <p className="mt-1 text-xs text-slate-400">
-                      {relativeTime(item.createdAt)}
+                      {activityTimeLabel(item.createdAt)}
                       {described.page && described.actionLabel && (
                         <>
                           <span className="mx-1.5 text-slate-200">·</span>
                           <button
                             type="button"
-                            onClick={() => onNavigate(described.page as Page)}
+                            onClick={() => onNavigate(described.page as Page, described.params)}
                             className="font-medium text-teal-700 hover:underline dark:text-teal-300"
                           >
                             {described.actionLabel}

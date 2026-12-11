@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { describeActivity, relativeTime } from "./activity-sentences";
+import {
+  activityTimeLabel,
+  describeActivity,
+  groupActivity,
+} from "./activity-sentences";
 
 describe("describeActivity", () => {
   test("upload batch reads as a sentence with count and exam", () => {
@@ -58,13 +62,82 @@ describe("describeActivity", () => {
   });
 });
 
-describe("relativeTime", () => {
-  const now = new Date("2026-12-11T20:30:00Z");
-  test("recent times read naturally", () => {
-    expect(relativeTime("2026-12-11T20:29:30Z", now)).toBe("just now");
-    expect(relativeTime("2026-12-11T20:25:00Z", now)).toBe("5 minutes ago");
-    expect(relativeTime("2026-12-11T17:30:00Z", now)).toBe("3 hours ago");
-    expect(relativeTime("2026-12-10T20:30:00Z", now)).toBe("yesterday");
-    expect(relativeTime("2026-12-08T20:30:00Z", now)).toBe("3 days ago");
+describe("activityTimeLabel", () => {
+  const now = new Date("2026-12-11T20:30:00");
+  test("relative and absolute together, never a bare date", () => {
+    expect(activityTimeLabel("2026-12-11T20:29:30", now)).toStartWith("just now · 11 Dec 2026,");
+    expect(activityTimeLabel("2026-12-11T20:25:00", now)).toStartWith("5 minutes ago · 11 Dec 2026,");
+    expect(activityTimeLabel("2026-12-10T20:30:00", now)).toStartWith("yesterday · 10 Dec 2026,");
+    expect(activityTimeLabel("2026-08-31T19:42:00", now)).toBe(
+      "3 months ago · 31 Aug 2026, 7:42pm",
+    );
+  });
+});
+
+describe("groupActivity", () => {
+  const run = (id: string, createdAt: string, extra = {}) => ({
+    id,
+    action: "GRADING_COMPLETED",
+    createdAt,
+    scriptId: "script-1",
+    examId: "exam-1",
+    examTitle: "IFS 207",
+    scriptLabel: "JF512419315",
+    totalScore: 40.59,
+    maxScore: 60,
+    resultStatus: "PENDING",
+    ...extra,
+  });
+  test("identical consecutive grading runs group with honest count", () => {
+    const groups = groupActivity([
+      run("3", "2026-08-31T19:42:00"),
+      run("2", "2026-08-31T19:40:00"),
+      run("1", "2026-08-31T19:38:00"),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].count).toBe(3);
+    expect(groups[0].items.map((i) => i.id)).toEqual(["3", "2", "1"]);
+  });
+  test("distinct events are never hidden", () => {
+    const groups = groupActivity([
+      run("3", "2026-08-31T19:42:00"),
+      run("2", "2026-08-31T19:40:00", { totalScore: 41 }),
+      run("1", "2026-08-31T19:38:00", { scriptId: "script-2" }),
+      { id: "0", action: "UPDATE", createdAt: "2026-08-31T19:30:00" },
+      run("x", "2026-08-31T19:20:00"),
+    ]);
+    expect(groups).toHaveLength(5);
+  });
+});
+
+describe("specific destinations and correction identity", () => {
+  test("review link deep-links to the script result", () => {
+    const d = describeActivity({
+      action: "GRADING_COMPLETED",
+      scriptId: "script-1",
+      scriptLabel: "JF512419315",
+      examTitle: "IFS 207",
+      resultStatus: "PENDING",
+    });
+    expect(d.page).toBe("results");
+    expect(d.params).toEqual({ scriptId: "script-1" });
+    expect(d.actionLabel).toBe("Review it");
+  });
+  test("correction names exam and old and new matric", () => {
+    const d = describeActivity({
+      action: "UPDATE",
+      scriptId: "script-1",
+      examTitle: "IFS 207",
+      oldMatric: "IFS/24/0001",
+      newMatric: "JF512419315",
+    });
+    expect(d.sentence).toContain("IFS 207");
+    expect(d.sentence).toContain("from IFS/24/0001 to JF512419315");
+    expect(d.params).toEqual({ scriptId: "script-1" });
+  });
+  test("correction falls back plainly without metadata", () => {
+    const d = describeActivity({ action: "UPDATE", examTitle: "IFS 207" });
+    expect(d.sentence).toBe("You corrected a matric number on a script in IFS 207.");
+    expect(d.page).toBe("scripts");
   });
 });

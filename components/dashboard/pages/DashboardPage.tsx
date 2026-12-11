@@ -302,6 +302,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           </Button>
           <Button
             size="sm"
+            data-tour="create-exam"
             onClick={() => onNavigate("exams")}
             className="flex flex-1 sm:flex-none items-center gap-2"
           >

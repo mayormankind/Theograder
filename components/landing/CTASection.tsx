@@ -31,6 +31,20 @@ export default function CTASection() {
                 </Link>
               )}
             </div>
+            <p style={{ marginTop: "16px" }}>
+              <Link
+                href="/demo"
+                style={{
+                  color: "rgba(255, 255, 255, 0.8)",
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  textDecoration: "underline",
+                  textUnderlineOffset: "3px",
+                }}
+              >
+                Not ready to sign up? See a sample graded result first
+              </Link>
+            </p>
             <span className="cta-note"
               >One account per lecturer • No credit card required • Full feature
               access</span

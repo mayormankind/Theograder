@@ -92,6 +92,9 @@ export default function Navbar() {
             <a href="#faq" className={`nav-link ${activeSection === "faq" ? "active" : ""}`}>
               FAQ
             </a>
+            <Link href="/demo" className="nav-link">
+              Demo
+            </Link>
           </div>
           <div className="nav-actions">
             <button
@@ -153,6 +156,9 @@ export default function Navbar() {
           <a href="#faq" className="mobile-link" onClick={closeMobileMenu}>
             FAQ
           </a>
+          <Link href="/demo" className="mobile-link" onClick={closeMobileMenu}>
+            Demo
+          </Link>
           <div className="mobile-actions">
             <button
               type="button"

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { Check, ClipboardCheck, PlayCircle, ScanText, ShieldCheck } from "lucide-react";
+import { Check, ClipboardCheck, Eye, PlayCircle, ScanText, ShieldCheck } from "lucide-react";
 import { useUser } from "@/hooks/useUser";
 
 export default function Hero() {
@@ -107,6 +107,10 @@ export default function Hero() {
               <PlayCircle size={16} />
               See How It Works
             </a>
+            <Link href="/demo" className="btn-outline-lg">
+              <Eye size={16} />
+              Try the demo
+            </Link>
           </div>
           <ul className="hero-proof" data-animate="fade-up" data-delay="400" aria-label="Product highlights">
             <li className="proof-chip">

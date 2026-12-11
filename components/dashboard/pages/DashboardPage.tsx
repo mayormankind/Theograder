@@ -375,11 +375,11 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             <div className="flex items-center gap-3 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#0f1f3d]" />
-                <p className="text-black">Graded</p>
+                <p className="text-slate-600">Graded</p>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-teal-500" />
-                <p className="text-black">Confidence</p>
+                <p className="text-slate-600">Confidence</p>
               </span>
             </div>
           </div>

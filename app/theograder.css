@@ -2396,6 +2396,9 @@ img {
 }
 
 .auth-left {
+  /* Panel is dark green in both themes, so foreground stays light
+     regardless of --text-primary (near-black in light theme). */
+  color: #f0f0f5;
   width: 45%;
   background: linear-gradient(
     135deg,

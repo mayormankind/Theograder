@@ -44,8 +44,9 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: var(--font-sans);
+  --font-heading: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -137,19 +138,215 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 }
 
+/* =============================================
+   DARK MODE for shadcn/Tailwind tokens + dashboard
+   Root cause of invisible settings text: landing theme flips
+   body colour to near-white via --text-primary, but dashboard
+   cards stayed bg-white and shadcn tokens stayed light-only,
+   so inherited text (labels, inputs) was white on white.
+   Fix: dark token values under [data-theme="dark"], plus a
+   scoped remap of the dashboard's hardcoded light utilities.
+   ============================================= */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.16 0.01 270);
+  --foreground: oklch(0.94 0.005 270);
+  --card: oklch(0.2 0.012 270);
+  --card-foreground: oklch(0.94 0.005 270);
+  --popover: oklch(0.21 0.012 270);
+  --popover-foreground: oklch(0.94 0.005 270);
+  --primary: oklch(0.72 0.13 182);
+  --primary-foreground: oklch(0.16 0.03 200);
+  --secondary: oklch(0.26 0.015 270);
+  --secondary-foreground: oklch(0.92 0.005 270);
+  --muted: oklch(0.25 0.012 270);
+  --muted-foreground: oklch(0.72 0.015 270);
+  --accent: oklch(0.27 0.015 270);
+  --accent-foreground: oklch(0.94 0.005 270);
+  --destructive: oklch(0.7 0.19 22);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 18%);
+  --ring: oklch(0.72 0.13 182);
+}
+
+/* Dashboard hardcoded light utilities, remapped in dark.
+   Scoped to the dashboard shell and portalled overlays so
+   landing/auth styling is untouched. Unlayered on purpose:
+   it must win over Tailwind's utilities layer. */
+html[data-theme="dark"]
+  :is(
+    .dashboard-shell,
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="sheet-content"],
+    [data-slot="select-content"]
+  ) {
+  color: var(--foreground);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-white, .bg-slate-50, .bg-\[\#f8fafc\]) {
+  background-color: #16161f;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-slate-100, .bg-slate-50\/50, .bg-slate-200) {
+  background-color: #1e1e2a;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover, .hover\:bg-white:hover, .focus\:bg-white:focus) {
+  background-color: #232333;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-teal-50, .bg-teal-100, .bg-emerald-50) {
+  background-color: rgba(45, 212, 168, 0.12);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-red-50, .bg-red-100) {
+  background-color: rgba(239, 68, 68, 0.12);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-amber-50, .bg-amber-100) {
+  background-color: rgba(245, 158, 11, 0.12);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.bg-blue-50, .bg-blue-100) {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  .bg-green-100 {
+  background-color: rgba(34, 197, 94, 0.14);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(
+    .border-slate-100, .border-slate-200, .border-slate-300,
+    .divide-slate-50 > :not([hidden]) ~ :not([hidden]),
+    .divide-slate-200\/80 > :not([hidden]) ~ :not([hidden]),
+    .ring-slate-200,
+    .border-red-100, .border-red-200,
+    .border-amber-100, .border-amber-200, .border-amber-300,
+    .border-blue-100, .border-blue-200,
+    .border-teal-100, .border-teal-200, .border-teal-300,
+    .border-emerald-100
+  ) {
+  border-color: #2a2a40;
+  --tw-ring-color: #2a2a40;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.ring-teal-100, .ring-teal-200, .ring-amber-200, .ring-blue-200, .ring-red-200, .ring-emerald-100, .ring-green-100, .ring-orange-200, .ring-amber-100, .ring-blue-100) {
+  --tw-ring-color: #2a2a40;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-slate-800, .text-slate-900, .text-slate-700) {
+  color: #eef1f7;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-slate-600, .text-slate-500) {
+  color: #b6bdd0;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-slate-400, .text-slate-300) {
+  color: #8f97ad;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-teal-600, .text-teal-700, .text-teal-800, .hover\:text-teal-700:hover) {
+  color: #2dd4a8;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-blue-600, .text-blue-700, .text-blue-800) {
+  color: #7db4ff;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-amber-600, .text-amber-700, .text-amber-800) {
+  color: #fbbf24;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-red-600, .text-red-700, .text-red-800, .hover\:text-red-600:hover) {
+  color: #f87171;
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.text-emerald-600, .text-emerald-700, .text-green-600) {
+  color: #34d399;
+}
+/* Form controls in dashboard: never inherit near-white on white */
+html[data-theme="dark"] .dashboard-shell :is(input, textarea, select) {
+  color: var(--foreground);
+  background-color: #16161f;
+}
+html[data-theme="dark"] .dashboard-shell :is(input, textarea)::placeholder {
+  color: #8f97ad;
+}
+
+/* Typography and uniformity tokens, one stack across surfaces */
+:root {
+  --tg-font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --tg-radius-card: 0.75rem;
+  --tg-radius-control: 0.5rem;
+}
+body {
+  font-family: var(--tg-font-sans);
+}
+.dashboard-shell {
+  font-family: var(--tg-font-sans);
+  line-height: 1.5;
+}
+.dashboard-shell :is(h1, h2, h3) {
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+/* Onboarding tour popover matches app typography in both themes */
+.driver-popover {
+  font-family: var(--tg-font-sans);
+  border-radius: var(--tg-radius-card);
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+.driver-popover-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.driver-popover-description {
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
 /* Driver.js spotlight tour (OnboardingTour.tsx). Driver.js ships its own
    popover styles; these rules only tint its buttons and title to match
    TheoGrader's teal, and keep its progress text readable. */
 .theograder-tour-popover .driver-popover-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--popover-foreground);
 }
 
 .theograder-tour-popover .driver-popover-description {
   font-size: 13px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--muted-foreground);
 }
 
 .theograder-tour-popover .driver-popover-next-btn {
@@ -164,9 +361,9 @@ input[type="number"]::-webkit-outer-spin-button {
 
 .theograder-tour-popover .driver-popover-prev-btn,
 .theograder-tour-popover .driver-popover-close-btn {
-  color: #64748b;
+  color: var(--muted-foreground);
 }
 
 .theograder-tour-popover .driver-popover-progress-text {
-  color: #94a3b8;
+  color: var(--muted-foreground);
 }

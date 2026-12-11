@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 export default function AboutPage() {
   return (
-    <main className="about-page" style={{ maxWidth: "800px", margin: "0 auto", padding: "4rem 1.5rem", fontFamily: "sans-serif", color: "#1e293b" }}>
+    <main className="about-page" style={{ maxWidth: "800px", margin: "0 auto", padding: "4rem 1.5rem", color: "var(--text-primary)" }}>
       <nav style={{ marginBottom: "2rem" }}>
         <Link href="/" style={{ color: "#0f766e", textDecoration: "none", fontSize: "0.875rem" }}>
           ← Back to Home
@@ -27,13 +27,13 @@ export default function AboutPage() {
       <h1 style={{ fontSize: "2.5rem", fontWeight: 700, marginBottom: "0.5rem", lineHeight: 1.2 }}>
         About TheoGrader
       </h1>
-      <p style={{ color: "#64748b", marginBottom: "3rem", fontSize: "1.1rem" }}>
+      <p style={{ color: "var(--text-secondary)", marginBottom: "3rem", fontSize: "1.1rem" }}>
         AI-assisted examination grading for Nigerian universities.
       </p>
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Our Mission</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           TheoGrader was built to reduce the marking burden on university lecturers across Nigeria
           without sacrificing the academic rigour that students deserve. Grading hundreds of
           handwritten theory examination scripts is time-consuming, inconsistent, and error-prone.
@@ -44,11 +44,11 @@ export default function AboutPage() {
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>What We Do</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           TheoGrader is a web application that accepts scanned or photographed examination scripts
           alongside a lecturer-defined marking scheme (rubric). Our pipeline:
         </p>
-        <ol style={{ lineHeight: 2, color: "#334155", paddingLeft: "1.5rem", marginTop: "0.75rem" }}>
+        <ol style={{ lineHeight: 2, color: "var(--text-secondary)", paddingLeft: "1.5rem", marginTop: "0.75rem" }}>
           <li>
             <strong>Vision OCR:</strong> Extracts handwritten text answer-by-answer using
             multi-modal AI vision models.
@@ -70,7 +70,7 @@ export default function AboutPage() {
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Why Nigerian Universities?</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           Nigeria&apos;s higher education system produces hundreds of thousands of graduates annually,
           and the vast majority of assessments at the undergraduate level are handwritten theory
           examinations. Lecturers frequently teach large cohorts — sometimes 500 or more students —
@@ -84,7 +84,7 @@ export default function AboutPage() {
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Human-in-the-Loop Philosophy</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           We believe AI should augment academic judgement, not replace it. Every score TheoGrader
           proposes can be inspected, overridden, and annotated by the lecturer. Our system records
           the AI suggestion and the final human decision so institutions can build confidence in
@@ -95,10 +95,10 @@ export default function AboutPage() {
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Technology</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           TheoGrader is built on a modern cloud-native stack:
         </p>
-        <ul style={{ lineHeight: 2, color: "#334155", paddingLeft: "1.5rem", marginTop: "0.75rem" }}>
+        <ul style={{ lineHeight: 2, color: "var(--text-secondary)", paddingLeft: "1.5rem", marginTop: "0.75rem" }}>
           <li>
             <strong>Frontend:</strong> Next.js (React) application hosted on Vercel with
             server-side rendering for fast, SEO-friendly page loads.
@@ -120,7 +120,7 @@ export default function AboutPage() {
 
       <section style={{ marginBottom: "2.5rem" }}>
         <h2 style={{ fontSize: "1.5rem", fontWeight: 600, marginBottom: "1rem" }}>Contact &amp; Support</h2>
-        <p style={{ lineHeight: 1.8, color: "#334155" }}>
+        <p style={{ lineHeight: 1.8, color: "var(--text-secondary)" }}>
           We welcome questions, feedback, and partnership enquiries. Reach us at{" "}
           <a href="mailto:support@theograder.com" style={{ color: "#0f766e" }}>
             support@theograder.com
@@ -133,7 +133,7 @@ export default function AboutPage() {
         </p>
       </section>
 
-      <footer style={{ borderTop: "1px solid #e2e8f0", paddingTop: "1.5rem", marginTop: "3rem", color: "#94a3b8", fontSize: "0.875rem" }}>
+      <footer style={{ borderTop: "1px solid var(--border-color)", paddingTop: "1.5rem", marginTop: "3rem", color: "var(--text-muted)", fontSize: "0.875rem" }}>
         <p>
           <Link href="/" style={{ color: "#0f766e" }}>TheoGrader</Link>
           {" · "}

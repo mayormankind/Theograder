@@ -71,3 +71,21 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+// DELETE /api/settings/avatar - Remove avatar (stored file left in bucket)
+export async function DELETE(request: NextRequest) {
+  try {
+    const session = await requireAuth(request);
+    if (session instanceof NextResponse) return session;
+    await prisma.user.update({
+      where: { id: session.userId },
+      data: { avatar: null },
+    });
+    const response = NextResponse.json({ message: 'Avatar removed' });
+    await updateSession(request, response, { avatar: undefined });
+    return response;
+  } catch (error) {
+    console.error('Error removing avatar:', error);
+    return NextResponse.json({ error: 'Failed to remove avatar' }, { status: 500 });
+  }
+}

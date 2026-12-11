@@ -239,6 +239,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
           </p>
         </div>
         <button
+          data-tour="create-rubric"
           onClick={() => onNavigate('create-rubric')}
           className="flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] transition-all"
         >

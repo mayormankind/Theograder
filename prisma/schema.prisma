@@ -53,6 +53,9 @@ model User {
   autoFlag            Boolean  @default(true)
   emailNotif          Boolean  @default(true)
   systemNotif         Boolean  @default(true)
+  // First-time onboarding tour: true once the user skips or finishes it,
+  // so it never pops up again on its own. Reset from Settings to see it again.
+  onboardingDismissed Boolean  @default(false)
 
   @@map("users")
 }

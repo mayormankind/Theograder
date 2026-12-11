@@ -996,6 +996,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                         {(script.status === "GRADED" ||
                           script.status === "PENDING_REVIEW") && (
                           <button
+                            data-tour="review-script"
                             onClick={() =>
                               onNavigate("results", { scriptId: script.id })
                             }

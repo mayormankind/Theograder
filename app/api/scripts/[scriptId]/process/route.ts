@@ -12,6 +12,11 @@ import { notificationService } from "@/lib/services/notification-service";
 import { selectAnswers, GradedQuestion } from '@/lib/utils/answer-selector';
 import { ParsedInstruction } from '@/lib/utils/instruction-parser';
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
+import {
+  extractReviewFlags,
+  reviewFlagFor,
+  isMissingReviewColumnError,
+} from '@/lib/utils/segmentation-warnings';
 import { logActivity } from '@/lib/services/activity-log';
 
 import { normalizeMatric, isValidMatric } from "@/lib/utils/matric";
@@ -399,7 +404,19 @@ export async function POST(
     const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;
     const resultStatus = isFlagged ? "PENDING" : "APPROVED";
 
+    // Segmentation warnings from the AI service (per-question
+    // needs_review/review_reason and/or top-level
+    // segmentation_warnings). Absent on older service versions, in
+    // which case nothing is flagged. Grading completes either way;
+    // flagged answers need lecturer acknowledgement before finalising.
+    const reviewFlags = extractReviewFlags(gradeData);
+
     // ── SAVE GRADES TO DB ─────────────────────────────────
+    // includeReviewFields is false only on the pre-migration retry
+    // below. The whole transaction is retried, not just the failing
+    // insert: once an insert fails inside a Postgres transaction the
+    // transaction is aborted and cannot accept further statements.
+    const saveGrades = async (includeReviewFields: boolean) => {
     await prisma.$transaction(async (tx) => {
       // Idempotency: a script has exactly ONE current result. Re-grading used
       // to append a new Result each time, leaving duplicates that the results
@@ -475,6 +492,9 @@ export async function POST(
                 answerFound:
                   (question.answer_found as boolean | undefined) ??
                   !!answerFromSegments,
+                ...(includeReviewFields
+                  ? reviewFlagFor(reviewFlags, question.question)
+                  : {}),
               },
             });
           }
@@ -521,6 +541,9 @@ export async function POST(
               // attempted only if a segment was actually found for it.
               attempted: !!answerFromSegments,
               answerFound: !!answerFromSegments,
+              ...(includeReviewFields
+                ? reviewFlagFor(reviewFlags, rq.questionId)
+                : {}),
             },
           });
         }
@@ -532,6 +555,21 @@ export async function POST(
         data: { status: "PROCESSED" },
       });
     });
+    };
+
+    try {
+      await saveGrades(true);
+    } catch (error) {
+      if (!isMissingReviewColumnError(error)) throw error;
+      // The needs_review migration has not been applied yet. Save the
+      // grades without the review fields rather than failing grading;
+      // warnings from this run are lost, so say so plainly in the log.
+      console.warn(
+        "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
+          "saving grades without segmentation-warning flags for script " + scriptId,
+      );
+      await saveGrades(false);
+    }
 
     void logActivity({
       userId: session.userId,

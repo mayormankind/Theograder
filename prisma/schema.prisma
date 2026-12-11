@@ -244,6 +244,13 @@ model QuestionResult {
   // "did not attempt" from "attempted but OCR/segmentation missed it".
   attempted    Boolean @default(false)
   answerFound  Boolean @default(false)
+  // Segmentation warning from the AI service: grading still completes,
+  // but this answer is flagged so the lecturer checks it (and
+  // acknowledges the warning) before finalising. Unlike the camelCase
+  // columns above, these two are snake_case in the database, matching
+  // the AI service field names (needs_review / review_reason).
+  needsReview  Boolean @default(false) @map("needs_review")
+  reviewReason String? @map("review_reason")
 
   // Relations
   resultId    String

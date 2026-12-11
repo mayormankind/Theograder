@@ -106,5 +106,9 @@ export interface GradingResult {
    * sends it.
    */
   suspectedMergedAnswer?: boolean;
+  /** True when segmentation flagged this answer for lecturer review. */
+  needsReview?: boolean;
+  /** Plain-language reason the answer was flagged, when given. */
+  reviewReason?: string | null;
 }
 

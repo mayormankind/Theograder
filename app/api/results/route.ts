@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { sumCountedScores } from "@/lib/utils/result-totals";
+import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -47,40 +48,98 @@ export async function GET(request: NextRequest) {
 
     // Special case: Fetch specific result by scriptId for ResultsPageTwo
     if (scriptId) {
-      const result = await prisma.result.findFirst({
-        where: { scriptId, gradedById: session.userId },
+      // includeReviewFields=false is the pre-migration fallback: until
+      // 20261211100000_add_needs_review is applied, selecting the new
+      // columns throws P2022, so retry selecting every other column
+      // explicitly and report needsReview=false / reviewReason=null.
+      const fetchResult = (includeReviewFields: boolean) => {
+        const where = { scriptId, gradedById: session.userId };
         // Always return the most recent grading for this script. (Re-grading
         // now replaces prior results, but this ordering also protects any
         // legacy duplicates from being shown non-deterministically.)
-        orderBy: { gradedAt: "desc" },
-        include: {
-          script: {
-            select: {
-              studentId: true,
-              studentName: true,
-            },
-          },
-          exam: {
-            select: {
-              title: true,
-              courseCode: true,
-              courseName: true,
-            },
-          },
-          questions: {
+        const orderBy = { gradedAt: "desc" } as const;
+        const script = { select: { studentId: true, studentName: true } } as const;
+        const exam = {
+          select: { title: true, courseCode: true, courseName: true },
+        } as const;
+        if (includeReviewFields) {
+          return prisma.result.findFirst({
+            where,
+            orderBy,
             include: {
-              rubricQuestion: {
-                include: {
-                  points: true,
-                },
+              script,
+              exam,
+              questions: {
+                include: { rubricQuestion: { include: { points: true } } },
+                orderBy: { questionId: "asc" },
               },
             },
-            orderBy: {
-              questionId: "asc",
+          });
+        }
+        return prisma.result.findFirst({
+          where,
+          orderBy,
+          include: {
+            script,
+            exam,
+            questions: {
+              select: {
+                id: true,
+                questionId: true,
+                question: true,
+                answer: true,
+                score: true,
+                maxScore: true,
+                confidence: true,
+                breakdown: true,
+                feedback: true,
+                overridden: true,
+                originalScore: true,
+                countedInTotal: true,
+                excludedReason: true,
+                attempted: true,
+                answerFound: true,
+                resultId: true,
+                rubricQuestionId: true,
+                rubricQuestion: { include: { points: true } },
+              },
+              orderBy: { questionId: "asc" },
             },
           },
-        },
-      });
+        });
+      };
+
+      type ResultWithQuestions = Prisma.ResultGetPayload<{
+        include: {
+          script: { select: { studentId: true; studentName: true } };
+          exam: { select: { title: true; courseCode: true; courseName: true } };
+          questions: {
+            include: { rubricQuestion: { include: { points: true } } };
+          };
+        };
+      }>;
+
+      let result: ResultWithQuestions | null;
+      try {
+        result = (await fetchResult(true)) as ResultWithQuestions | null;
+      } catch (error) {
+        if (!isMissingReviewColumnError(error)) throw error;
+        console.warn(
+          "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
+            "returning results without segmentation-warning flags",
+        );
+        const fallback = await fetchResult(false);
+        result = fallback
+          ? ({
+              ...fallback,
+              questions: fallback.questions.map((q) => ({
+                needsReview: false,
+                reviewReason: null,
+                ...q,
+              })),
+            } as ResultWithQuestions)
+          : null;
+      }
 
       if (!result) {
         return NextResponse.json({ results: [] });
@@ -158,6 +217,10 @@ export async function GET(request: NextRequest) {
           feedback: q.feedback || null,
           attempted: q.attempted,
           answerFound: q.answerFound,
+          // Segmentation warning persisted at grading time; false/null
+          // for older rows and in the pre-migration fallback above.
+          needsReview: q.needsReview ?? false,
+          reviewReason: q.reviewReason ?? null,
           // Optional AI-service flag (not sent yet): the answer may have
           // been merged into another question during segmentation.
           suspectedMergedAnswer:

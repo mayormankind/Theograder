@@ -57,9 +57,29 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   // Round to 2dp for display; avoids float artefacts like 59.999999.
   const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-  // Only questions counted in the total are listed and summed. Non-counted
-  // answers (e.g. dropped by a "best N" selection rule) are not shown here.
+  // Every question is shown, grouped by whether it counts toward the
+  // total. Not-counted answers (e.g. dropped by a "best N" selection
+  // rule) stay visible with the reason, so a lecturer-corrected score is
+  // never hidden while its marks are (or are not) in the total.
   const countedResults = results.filter((r) => r.countedInTotal !== false);
+  const notCountedResults = results.filter((r) => r.countedInTotal === false);
+
+  // Turn a stored exclusion reason into plain language a lecturer can
+  // act on at a glance. Lecturer notes are shown as written.
+  const plainNotCountedReason = (r: GradingResult): string => {
+    const reason = (r.excludedReason || "").trim();
+    if (!reason) return "Not counted toward the total.";
+    if (/lower score/i.test(reason)) {
+      return "Not counted: only the best answers count toward the total, and this one scored lower.";
+    }
+    if (/after.*limit|answered after/i.test(reason)) {
+      return "Not counted: the student answered more questions than required, and this one came after the limit.";
+    }
+    if (/^not (selected|counted)\b/i.test(reason)) {
+      return `Not counted toward the total. ${reason}`;
+    }
+    return reason;
+  };
 
   useEffect(() => {
     if (scriptId) {
@@ -70,15 +90,15 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   }, [scriptId]);
 
   useEffect(() => {
-    if (countedResults.length > 0 && !activeKey) {
-      const firstResult = countedResults[0];
+    if (results.length > 0 && !activeKey) {
+      const firstResult = countedResults[0] ?? results[0];
       setActiveKey(`${firstResult.questionId}-${firstResult.partLabel}`);
     }
-  }, [countedResults, activeKey]);
+  }, [results, countedResults, activeKey]);
 
-  const fetchResults = async (id: string) => {
+  const fetchResults = async (id: string, silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const response = await fetch(`/api/results?scriptId=${id}`);
       if (!response.ok) {
@@ -181,14 +201,11 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         throw new Error(err.error || "Failed to save override");
       }
 
-      // Apply the confirmed score locally and clear the draft.
-      setResults((prev) =>
-        prev.map((r) =>
-          `${r.questionId}-${r.partLabel}` === activeKey
-            ? { ...r, score: newScore }
-            : r,
-        ),
-      );
+      const saved = await response.json().catch(() => ({}));
+
+      // Clear the draft, then reload from the server: correcting a
+      // not-counted question can change which answers count, so the
+      // server's breakdown (not a local patch) is the truth.
       setOverrides((prev) => {
         const next = { ...prev };
         delete next[activeKey];
@@ -200,7 +217,14 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         return next;
       });
       setShowOverride((prev) => ({ ...prev, [activeKey]: false }));
-      toast.success("Override saved");
+      if (scriptId) {
+        await fetchResults(scriptId, true);
+      }
+      toast.success(
+        typeof saved.selectionNote === "string" && saved.selectionNote
+          ? saved.selectionNote
+          : "Override saved",
+      );
     } catch (err) {
       console.error("Error saving override:", err);
       toast.error(
@@ -291,10 +315,80 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const headlineTotal = storedTotal !== null ? round2(storedTotal) : totalScore;
   const headlineMax = storedMax !== null ? round2(storedMax) : totalMax;
 
+  // Reconciliation: the saved total should equal what the counted
+  // answers add up to (saved scores, not pending override drafts).
+  // Totals stored rounded to 1dp can differ by up to 0.05; anything
+  // larger is a real disagreement and must be said out loud instead of
+  // showing two totals as if they agree.
+  const countedSumSaved = round2(
+    countedResults.reduce((sum, r) => sum + r.score, 0),
+  );
+  const totalDifference =
+    storedTotal !== null ? round2(storedTotal - countedSumSaved) : 0;
+  const totalsDisagree =
+    storedTotal !== null && Math.abs(totalDifference) > 0.05;
+
   // Active question details
   const activePart = activeKey
     ? results.find((r) => `${r.questionId}-${r.partLabel}` === activeKey)
     : undefined;
+
+  const renderQuestionRow = (result: GradingResult) => {
+    const key = `${result.questionId}-${result.partLabel}`;
+    const isActive = activeKey === key;
+    const counted = result.countedInTotal !== false;
+    const displayScore =
+      overrides[key] !== undefined
+        ? parseFloat(overrides[key]) || 0
+        : result.score;
+    return (
+      <div
+        key={key}
+        className={cn(
+          "px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
+          isActive
+            ? "bg-emerald-50/40 border-emerald-500 font-semibold"
+            : "border-transparent text-slate-600",
+        )}
+        onClick={() => setActiveKey(key)}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-mono font-bold text-slate-400">
+              Q{result.questionNumber}
+            </span>
+            {result.partLabel && (
+              <span className="text-sm text-slate-600">
+                Part {result.partLabel}
+              </span>
+            )}
+          </div>
+          <span
+            className={cn(
+              "text-xs font-mono font-bold px-2 py-0.5 rounded-full border",
+              counted
+                ? "text-emerald-600 bg-emerald-50/80 border-emerald-100"
+                : "text-slate-500 bg-slate-100 border-slate-200",
+            )}
+          >
+            {round2(displayScore)}/{result.maxScore}
+          </span>
+        </div>
+        {result.overridden && (
+          <p className="mt-1 text-[11px] font-semibold text-amber-700">
+            Corrected by lecturer
+            {typeof result.originalScore === "number" &&
+              ` (was ${round2(result.originalScore)})`}
+          </p>
+        )}
+        {!counted && (
+          <p className="mt-1 text-[11px] leading-snug text-slate-400">
+            {plainNotCountedReason(result)}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   if (!scriptId) {
     return (
@@ -492,56 +586,42 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               )}
             </div>
 
-            {/* Interactive Navigation List */}
+            {/* Interactive Navigation List, grouped by whether each
+                answer counts toward the total */}
             <div className="flex flex-col gap-0.5">
-              {countedResults.map((result) => {
-                const key = `${result.questionId}-${result.partLabel}`;
-                const isActive = activeKey === key;
-                const displayScore =
-                  overrides[key] !== undefined
-                    ? parseFloat(overrides[key]) || 0
-                    : result.score;
-                return (
-                  <div
-                    key={key}
-                    className={cn(
-                      "flex items-center justify-between px-6 py-3.5 cursor-pointer border-l-2 transition-all select-none hover:bg-slate-100/50",
-                      isActive
-                        ? "bg-emerald-50/40 border-emerald-500 font-semibold"
-                        : "border-transparent text-slate-600"
-                    )}
-                    onClick={() => setActiveKey(key)}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs font-mono font-bold text-slate-400">
-                        Q{result.questionNumber}
-                      </span>
-                      {result.partLabel && (
-                        <span className="text-sm text-slate-600">
-                          Part {result.partLabel}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-xs font-mono text-emerald-600 font-bold bg-emerald-50/80 px-2 py-0.5 rounded-full border border-emerald-100">
-                      {round2(displayScore)}/{result.maxScore}
-                    </span>
-                  </div>
-                );
-              })}
+              <p className="px-6 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Counted in total
+              </p>
+              {countedResults.map(renderQuestionRow)}
+              {notCountedResults.length > 0 && (
+                <>
+                  <p className="px-6 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Not counted
+                  </p>
+                  {notCountedResults.map(renderQuestionRow)}
+                </>
+              )}
             </div>
           </div>
 
           {/* Sidebar Running Total Box */}
-          <div className="mx-4 p-4 bg-emerald-50/50 border border-emerald-100 rounded-xl flex justify-between items-center shadow-sm select-none">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Running Total
-            </span>
-            <span className="text-xl font-extrabold text-emerald-600 font-mono">
-              {totalScore}
-              <span className="text-xs text-slate-400 font-semibold font-mono">
-                /{totalMax}
+          <div className="mx-4 p-4 bg-emerald-50/50 border border-emerald-100 rounded-xl shadow-sm select-none">
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                Running Total
               </span>
-            </span>
+              <span className="text-xl font-extrabold text-emerald-600 font-mono">
+                {totalScore}
+                <span className="text-xs text-slate-400 font-semibold font-mono">
+                  /{totalMax}
+                </span>
+              </span>
+            </div>
+            {notCountedResults.length > 0 && (
+              <p className="mt-1 text-[11px] text-slate-400">
+                Answers under &quot;Not counted&quot; are not included.
+              </p>
+            )}
           </div>
         </div>
 
@@ -549,6 +629,19 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         <div className="flex-1 flex flex-col p-6 overflow-y-auto bg-white min-w-0">
           {activePart ? (
             <div className="flex-1 flex flex-col min-w-0">
+              {totalsDisagree && (
+                <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                  <p className="text-sm leading-relaxed text-amber-800">
+                    <span className="font-bold">Please check this total.</span>{" "}
+                    The saved total is {headlineTotal}, but the counted
+                    answers add up to {countedSumSaved} — a difference of{" "}
+                    {round2(Math.abs(totalDifference))} marks. Exports use
+                    the saved total. Correcting any score below will
+                    recalculate the total from the counted answers.
+                  </p>
+                </div>
+              )}
               {/* Active Question Header */}
               <div className="mb-6">
                 <div className="flex items-center justify-between flex-wrap gap-3 mb-3 select-none">
@@ -570,6 +663,42 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <p className="text-sm italic text-slate-500 leading-relaxed border-l-4 border-slate-300 pl-4 py-2 bg-slate-50 rounded-r-lg">
                   &quot;{activePart.questionText || activePart.expectedAnswer || "Describe the question requirements."}&quot;
                 </p>
+
+                {/* Counted / corrected status, in plain language */}
+                <div className="mt-3 flex flex-col gap-2">
+                  {activePart.countedInTotal === false ? (
+                    <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
+                      {plainNotCountedReason(activePart)} You can still
+                      correct its score below. If the new score earns a
+                      place among the counted answers, it will count and
+                      the lowest counted answer will drop out.
+                    </p>
+                  ) : (
+                    <p className="text-xs font-semibold text-emerald-700">
+                      Counted in total
+                    </p>
+                  )}
+                  {activePart.overridden && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                      <span className="font-bold">Corrected by lecturer:</span>{" "}
+                      {typeof activePart.originalScore === "number"
+                        ? `originally ${round2(activePart.originalScore)}, now ${round2(activePart.score)}.`
+                        : `now ${round2(activePart.score)}.`}
+                      {activePart.feedback && (
+                        <span className="block mt-0.5">
+                          Reason given: {activePart.feedback}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  {activePart.suspectedMergedAnswer && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+                      This answer may have been merged into another
+                      question when the script was read. Please check the
+                      original script before finalizing.
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* Student Written Response Box */}
@@ -586,9 +715,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <p className="text-sm leading-relaxed text-slate-700 whitespace-pre-wrap font-medium pl-1">
                   {activePart.studentAnswer || (
                     <span className="italic text-slate-400">
-                      {activePart.countedInTotal === false
-                        ? "Not Attempted"
-                        : "No text found — confirm"}
+                      No answer text was found for this question. If you
+                      expected an answer here, please check the original
+                      script.
                     </span>
                   )}
                 </p>
@@ -719,6 +848,16 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                         <span className="text-xs text-slate-400 font-bold">/ {activePart.maxScore} marks</span>
                       </div>
                     </div>
+                    {activePart.countedInTotal === false && (
+                      <p className="text-xs leading-relaxed text-amber-800">
+                        This answer is not counted right now. Saving a
+                        correction re-checks which answers count: if this
+                        score earns a place, it will count and the lowest
+                        counted answer will drop out. If it does not, the
+                        score is saved and stays visible under &quot;Not
+                        counted&quot;.
+                      </p>
+                    )}
                     <input
                       type="text"
                       value={overrideReason[activeKey] ?? ""}
@@ -794,7 +933,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
                 <div>
                   <p className="text-sm font-bold text-slate-800">
-                    Total marks finalized: {headlineTotal}/{headlineMax}
+                    {totalsDisagree
+                      ? `Saved total: ${headlineTotal}/${headlineMax} (counted answers add up to ${countedSumSaved})`
+                      : `Total marks finalized: ${headlineTotal}/${headlineMax}`}
                   </p>
                   <p className="text-xs text-slate-400 mt-0.5">
                     Average verification confidence: {activePart.confidence}%

@@ -92,5 +92,19 @@ export interface GradingResult {
   questionText?: string;
   countedInTotal?: boolean;
   excludedReason?: string | null;
+  /** True when a lecturer corrected this score by hand. */
+  overridden?: boolean;
+  /** Score before the lecturer's correction; null if never corrected. */
+  originalScore?: number | null;
+  /** Lecturer's note/reason for a correction, when given. */
+  feedback?: string | null;
+  attempted?: boolean;
+  answerFound?: boolean;
+  /**
+   * Optional flag from the AI service: this answer may have been merged
+   * into another question during segmentation. Absent until the service
+   * sends it.
+   */
+  suspectedMergedAnswer?: boolean;
 }
 

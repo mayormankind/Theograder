@@ -3,6 +3,13 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { logActivity } from '@/lib/services/activity-log';
+import { selectAnswers } from '@/lib/utils/answer-selector';
+import type { ParsedInstruction } from '@/lib/utils/instruction-parser';
+import {
+  round2,
+  selectionExcludedReason,
+  sumCountedScores,
+} from '@/lib/utils/result-totals';
 
 const updateResultSchema = z.object({
   status: z.enum(['PENDING', 'REVIEWED', 'APPROVED', 'REJECTED']).optional(),
@@ -111,7 +118,15 @@ export async function PUT(
         gradedById: session.userId,
       },
       include: {
-        questions: true,
+        questions: {
+          orderBy: { questionId: 'asc' },
+        },
+        exam: {
+          select: {
+            parsedInstruction: true,
+            selectionStrategy: true,
+          },
+        },
       },
     });
 
@@ -171,6 +186,102 @@ export async function PUT(
       }
     }
 
+    // If the lecturer corrects a question that is not counted in the
+    // total, the correction must never be silently ignored or added to
+    // the total while the question stays hidden. Re-run the same answer
+    // selection used at grading time (exam instruction + strategy) with
+    // the corrected scores: the corrected question counts if it now
+    // earns a place, and the lowest counted answer drops out. If it
+    // still does not earn a place, its new score is saved, it stays
+    // visible as not counted, and selectionNote says so plainly.
+    const rawInstruction = existingResult.exam?.parsedInstruction as
+      | Partial<ParsedInstruction>
+      | null
+      | undefined;
+    const instruction: ParsedInstruction | null =
+      rawInstruction &&
+      typeof rawInstruction.type === 'string' &&
+      typeof rawInstruction.choiceCount === 'number'
+        ? (rawInstruction as ParsedInstruction)
+        : null;
+    const strategy =
+      existingResult.exam?.selectionStrategy === 'FIRST_N'
+        ? 'FIRST_N'
+        : 'BEST_SCORE';
+
+    const overridesNotCounted = overrideDetails.some((detail) => {
+      const q = existingResult.questions.find(
+        (row) => row.id === detail.questionResultId,
+      );
+      return q !== undefined && !q.countedInTotal;
+    });
+
+    if (overridesNotCounted && !instruction) {
+      // Without the exam's selection rule we cannot tell which counted
+      // answer this correction should replace, so block rather than
+      // guess or silently drop the lecturer's marks.
+      return NextResponse.json(
+        {
+          error:
+            'This question is not counted in the total, and this exam has no saved rule for which answers count, so the correction cannot be applied safely. The score was not changed.',
+        },
+        { status: 400 },
+      );
+    }
+
+    let countedIds: Set<string> | null = null;
+    let selectionNote: string | null = null;
+
+    if (overridesNotCounted && instruction) {
+      const graded = existingResult.questions.map((q, index) => ({
+        id: q.id,
+        questionId: q.questionId,
+        score: newScores.get(q.id) ?? q.score,
+        maxScore: q.maxScore,
+        documentOrder: index,
+      }));
+      const selection = selectAnswers(graded, instruction, strategy);
+      countedIds = new Set(selection.selected.map((q) => q.id));
+
+      const label = (questionResultId: string) =>
+        existingResult.questions.find((q) => q.id === questionResultId)
+          ?.questionId ?? 'The corrected question';
+      const notes: string[] = [];
+      for (const detail of overrideDetails) {
+        const wasCounted = existingResult.questions.find(
+          (q) => q.id === detail.questionResultId,
+        )?.countedInTotal;
+        if (!wasCounted && countedIds.has(detail.questionResultId)) {
+          notes.push(
+            `${label(detail.questionResultId)} now counts toward the total.`,
+          );
+        } else if (!wasCounted && !countedIds.has(detail.questionResultId)) {
+          notes.push(
+            strategy === 'BEST_SCORE'
+              ? `${label(detail.questionResultId)} was saved but still does not count toward the total, because the counted answers scored higher. It stays visible under "Not counted".`
+              : `${label(detail.questionResultId)} was saved but still does not count toward the total, because this exam counts the first answers given. It stays visible under "Not counted".`,
+          );
+        }
+      }
+      const dropped = existingResult.questions.filter(
+        (q) => q.countedInTotal && !countedIds!.has(q.id),
+      );
+      for (const q of dropped) {
+        notes.push(
+          `${q.questionId} no longer counts toward the total. It stays visible under "Not counted".`,
+        );
+      }
+      selectionNote = notes.length > 0 ? notes.join(' ') : null;
+    }
+
+    const isCountedAfter = (q: (typeof existingResult.questions)[number]) =>
+      countedIds ? countedIds.has(q.id) : q.countedInTotal;
+    const countedSetChanged =
+      countedIds !== null &&
+      existingResult.questions.some(
+        (q) => q.countedInTotal !== countedIds!.has(q.id),
+      );
+
     const updatedResult = await prisma.$transaction(async (tx) => {
       // Apply question overrides, preserving the first original score so a
       // repeat override does not overwrite the audit trail.
@@ -192,17 +303,62 @@ export async function PUT(
         });
       }
 
+      // Apply the re-run selection, if any: update counted flags and
+      // reasons so the breakdown always explains the total.
+      if (countedIds) {
+        for (const q of existingResult.questions) {
+          const counted = countedIds.has(q.id);
+          // Skip rows that are already consistent; a counted row with a
+          // stale exclusion reason still gets cleaned up below.
+          if (
+            counted === q.countedInTotal &&
+            (counted ? !q.excludedReason : !!q.excludedReason)
+          ) {
+            continue;
+          }
+          await tx.questionResult.update({
+            where: { id: q.id },
+            data: {
+              countedInTotal: counted,
+              // Counted questions carry no exclusion reason. A question
+              // that stays not counted keeps its existing reason (it may
+              // be a lecturer note); only newly dropped questions get
+              // the selection reason.
+              excludedReason: counted
+                ? null
+                : q.countedInTotal || !q.excludedReason
+                  ? selectionExcludedReason(
+                      strategy,
+                      newScores.get(q.id) ?? q.score,
+                      q.maxScore,
+                    )
+                  : q.excludedReason,
+            },
+          });
+        }
+      }
+
       // Recompute the total from counted-in-total questions only, using the
       // new scores where an override was applied. A status-only update
       // (no overrides) leaves the stored total untouched.
       const totalScore = overrideDetails.length > 0
-        ? existingResult.questions
-            .filter(q => q.countedInTotal)
-            .reduce(
-              (sum, q) => sum + (newScores.get(q.id) ?? q.score),
-              0
-            )
+        ? sumCountedScores(
+            existingResult.questions.map((q) => ({
+              score: newScores.get(q.id) ?? q.score,
+              countedInTotal: isCountedAfter(q),
+            })),
+          )
         : existingResult.totalScore;
+
+      // The max only moves when the counted set itself changed (a swap
+      // between questions worth different marks).
+      const maxScore = countedSetChanged
+        ? round2(
+            existingResult.questions
+              .filter((q) => isCountedAfter(q))
+              .reduce((sum, q) => sum + q.maxScore, 0),
+          )
+        : existingResult.maxScore;
 
       // Update main result
       const result = await tx.result.update({
@@ -211,6 +367,7 @@ export async function PUT(
           status: validatedData.status || existingResult.status,
           feedback: validatedData.feedback,
           totalScore,
+          maxScore,
         },
         include: {
           questions: {
@@ -240,6 +397,12 @@ export async function PUT(
           questionId: detail.questionId,
           previousScore: detail.previousScore,
           newScore: detail.newScore,
+          countedInTotal: countedIds
+            ? countedIds.has(detail.questionResultId)
+            : existingResult.questions.find(
+                (q) => q.id === detail.questionResultId,
+              )?.countedInTotal,
+          selectionNote,
         },
       });
     }
@@ -255,7 +418,7 @@ export async function PUT(
       },
     }).catch(err => console.error('Failed to log script reviewed activity:', err));
 
-    return NextResponse.json(updatedResult);
+    return NextResponse.json({ ...updatedResult, selectionNote });
   } catch (error) {
     console.error('Error updating result:', error);
     

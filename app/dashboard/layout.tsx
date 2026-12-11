@@ -44,7 +44,7 @@ export default function DashboardLayout({
 
   return (
     <UserProvider>
-      <div className="dashboard-shell flex h-screen bg-slate-50 overflow-hidden">
+      <div className="dashboard-shell flex h-screen text-foreground overflow-hidden">
         <Sidebar 
           activePage={activePage} 
           onNavigate={handleNavigate} 
@@ -57,7 +57,7 @@ export default function DashboardLayout({
             onNavigate={handleNavigate} 
             onMenuClick={() => setMobileOpen(true)}
           />
-          <main className="flex-1 overflow-y-auto overflow-x-hidden">
+          <main className="flex-1 overflow-y-auto overflow-x-hidden text-foreground">
             {children}
           </main>
         </div>

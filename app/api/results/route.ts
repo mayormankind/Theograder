@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
+import { sumCountedScores } from "@/lib/utils/result-totals";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -149,6 +150,20 @@ export async function GET(request: NextRequest) {
           ],
           countedInTotal: q.countedInTotal,
           excludedReason: q.excludedReason || null,
+          // Lecturer-correction and attempt fields: the breakdown must be
+          // able to show every question, including not-counted and
+          // hand-corrected ones, instead of hiding them.
+          overridden: q.overridden,
+          originalScore: q.originalScore,
+          feedback: q.feedback || null,
+          attempted: q.attempted,
+          answerFound: q.answerFound,
+          // Optional AI-service flag (not sent yet): the answer may have
+          // been merged into another question during segmentation.
+          suspectedMergedAnswer:
+            breakdown.suspectedMergedAnswer === true ||
+            breakdown.suspected_merged_answer === true ||
+            breakdown.mergedAnswerSuspected === true,
         };
       });
 
@@ -163,6 +178,9 @@ export async function GET(request: NextRequest) {
         courseName: result.exam?.courseName || result.exam?.title || "",
         totalScore: result.totalScore,
         maxScore: result.maxScore,
+        // Sum of the counted answers, so the UI can warn plainly if the
+        // stored total and the counted answers ever disagree.
+        countedTotal: sumCountedScores(result.questions),
         results: mappedResults,
         selectionApplied,
       });

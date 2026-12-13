@@ -504,7 +504,7 @@ export async function GET(request: NextRequest) {
           const rows = await fetchExportResults(false);
           return rows.map((row) => ({
             ...row,
-            questions: row.questions.map((q) => ({ needsReview: false, ...q })),
+            questions: row.questions.map((q) => ({ ...q, needsReview: q.needsReview ?? false })),
           }));
         },
         "question_results.needs_review",

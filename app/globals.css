@@ -156,25 +156,32 @@ input[type="number"]::-webkit-outer-spin-button {
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --background: #0a1722;
-  --foreground: #e8f0f2;
-  --card: #132331;
-  --card-foreground: #e8f0f2;
-  --popover: #162a3a;
-  --popover-foreground: #e8f0f2;
+  --background: #0c1714;
+  --foreground: #f2f0e6;
+  --card: #14231e;
+  --card-foreground: #f2f0e6;
+  --popover: #182820;
+  --popover-foreground: #f2f0e6;
   --primary: #45c4b0;
   --primary-foreground: #06231f;
-  --secondary: #1a2f40;
-  --secondary-foreground: #d7e4ea;
-  --muted: #162a3a;
-  --muted-foreground: #a9bcc7;
-  --accent: #1a2f40;
-  --accent-foreground: #e8f0f2;
+  --secondary: #1c2f28;
+  --secondary-foreground: #dde3d5;
+  --muted: #182820;
+  --muted-foreground: #aebba9;
+  --accent: #1c2f28;
+  --accent-foreground: #f2f0e6;
   --destructive: oklch(0.7 0.19 22);
-  --border: #2a4256;
-  --input: #35536b;
+  --border: #2e4038;
+  --input: #3a5045;
   --ring: #45c4b0;
-  --page-background: #0a1722;
+  --page-background: #0c1714;
+  /* Sidebar joins the landing/auth green-black family in dark:
+     deepest step of the same ramp, not the light-mode navy frame. */
+  --sidebar: #081511;
+  --sidebar-foreground: #f2f0e6;
+  --sidebar-accent: #12241e;
+  --sidebar-accent-foreground: #f2f0e6;
+  --sidebar-border: rgba(174, 187, 169, 0.14);
 }
 
 /* Dashboard hardcoded light utilities, remapped in dark.
@@ -196,17 +203,17 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-white, .bg-slate-50, .bg-\[\#f8fafc\]) {
-  background-color: #132331;
+  background-color: #14231e;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-slate-100, .bg-slate-50\/50, .bg-slate-200) {
-  background-color: #1a2f40;
+  background-color: #1c2f28;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover, .hover\:bg-white:hover, .focus\:bg-white:focus) {
-  background-color: #213a4d;
+  background-color: #24382f;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -226,7 +233,7 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.bg-blue-50, .bg-blue-100) {
-  background-color: rgba(127, 168, 201, 0.14);
+  background-color: rgba(110, 160, 145, 0.14);
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -246,28 +253,28 @@ html[data-theme="dark"]
     .border-teal-100, .border-teal-200, .border-teal-300,
     .border-emerald-100
   ) {
-  border-color: #2a4256;
-  --tw-ring-color: #2a4256;
+  border-color: #2e4038;
+  --tw-ring-color: #2e4038;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.ring-teal-100, .ring-teal-200, .ring-amber-200, .ring-blue-200, .ring-red-200, .ring-emerald-100, .ring-green-100, .ring-orange-200, .ring-amber-100, .ring-blue-100) {
-  --tw-ring-color: #2a4256;
+  --tw-ring-color: #2e4038;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-800, .text-slate-900, .text-slate-700, .text-black) {
-  color: #e8f0f2;
+  color: #f2f0e6;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-600, .text-slate-500) {
-  color: #a9bcc7;
+  color: #aebba9;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-slate-400, .text-slate-300) {
-  color: #8499a8;
+  color: #8a9a8c;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -277,7 +284,7 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
   :is(.text-blue-600, .text-blue-700, .text-blue-800) {
-  color: #93b8d4;
+  color: #8fb3a8;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -307,7 +314,7 @@ html[data-theme="dark"]
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
   :is(.bg-white\/50, .bg-slate-50\/80, .hover\:bg-slate-50\/80:hover, .hover\:bg-slate-50\/50:hover, .hover\:bg-slate-50\/30:hover, .hover\:bg-slate-100\/50:hover) {
-  background-color: #1a2f40;
+  background-color: #1c2f28;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell)
@@ -321,10 +328,10 @@ html[data-theme="dark"]
 }
 html[data-theme="dark"] .dashboard-shell :is(input, textarea, select) {
   color: var(--foreground);
-  background-color: #132331;
+  background-color: #14231e;
 }
 html[data-theme="dark"] .dashboard-shell :is(input, textarea)::placeholder {
-  color: #8499a8;
+  color: #8a9a8c;
 }
 
 /* Typography and uniformity tokens, one stack across surfaces */
@@ -463,11 +470,11 @@ html[data-theme="dark"] .landing-root .confidence-badge { color: #fde68a; backgr
    near-white text never sits on a light panel; primary CTAs stay
    white on teal despite the unlayered landing link colour. */
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
-  :is(.bg-\[\#fffdf8\], .bg-\[\#faf7f1\]) { background-color: #132331; }
+  :is(.bg-\[\#fffdf8\], .bg-\[\#faf7f1\]) { background-color: #14231e; }
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
-  .hover\:bg-\[\#f7f2e7\]:hover { background-color: #1a2f40; }
+  .hover\:bg-\[\#f7f2e7\]:hover { background-color: #1c2f28; }
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
-  .border-\[\#e3ddd0\] { border-color: #2a4256; }
+  .border-\[\#e3ddd0\] { border-color: #2e4038; }
 /* nav-cta is unscoped: the shared Navbar also renders on /demo, which
    has no .landing-root wrapper, and the unlayered `a { color: inherit }`
    in theograder.css otherwise beats the text-white utility there,
@@ -480,10 +487,12 @@ a.nav-cta, .landing-root .cta-card a.btn-white,
   font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
 }
 
-/* Dark dashboard harmonised with the navy sidebar: workspace and cards
-   tint toward sidebar navy-teal (never violet charcoal), one clear
-   step page -> card -> raised -> border, one muted teal accent for
-   links/nav/buttons, amber muted to a warning ink. Light unchanged. */
+/* Dark dashboard unified toward the landing/auth green-black marking
+   desk: page #0c1714 -> card #14231e -> raised #1c2f28 -> border
+   #2e4038, sidebar deepest #081511, warm off-white text, sage muted,
+   one teal accent, amber muted to a warning ink. The demo body uses
+   the same ramp as its green-black header, so no navy band seam.
+   Light unchanged. */
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
   :is(.dark\:text-teal-300, .dark\:text-teal-400) { color: #45c4b0; }
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
@@ -500,3 +509,20 @@ html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
   .dark\:bg-teal-950 { background-color: rgba(69, 196, 176, 0.12); }
 html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
   .dark\:bg-amber-950 { background-color: rgba(217, 164, 65, 0.12); }
+/* Slate dark utilities and navy action blocks join the green ramp */
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.dark\:text-slate-400, .dark\:text-slate-500) { color: #aebba9; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:text-slate-300 { color: #cdd6c6; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:text-slate-200 { color: #e6e8da; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:text-slate-600 { color: #8a9a8c; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .dark\:bg-slate-800 { background-color: #1c2f28; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  :is(.dark\:border-slate-700, .dark\:ring-slate-700) { border-color: #2e4038; --tw-ring-color: #2e4038; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .bg-\[\#0f1f3d\] { background-color: #0b3d36; }
+html[data-theme="dark"] :is(.dashboard-shell, .demo-shell)
+  .hover\:bg-\[\#162b52\]:hover { background-color: #115e59; }

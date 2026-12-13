@@ -91,8 +91,8 @@ interface DashboardStats {
 
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   const { theme } = useTheme();
-  const chartGrid = theme === "dark" ? "#2a4256" : "#f1f5f9";
-  const chartTick = theme === "dark" ? "#9db2c0" : "#94a3b8";
+  const chartGrid = theme === "dark" ? "#2e4038" : "#f1f5f9";
+  const chartTick = theme === "dark" ? "#a3b8a4" : "#94a3b8";
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +166,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
           <div className="border-b border-slate-100 px-5 py-4">
             <Skeleton className="h-4 w-32" />
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-[#213a4d] px-5 py-2">
+          <div className="divide-y divide-slate-100 dark:divide-[#24382f] px-5 py-2">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="flex items-center gap-3 py-3.5">
                 <Skeleton className="h-4 w-4 rounded" />
@@ -397,8 +397,8 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
                   <stop offset="95%" stopColor={theme === "dark" ? "#45c4b0" : "#0f766e"} stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="confidence" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0.25} />
-                  <stop offset="95%" stopColor={theme === "dark" ? "#7d99a8" : "#cbd5e1"} stopOpacity={0} />
+                  <stop offset="5%" stopColor={theme === "dark" ? "#7f9a8a" : "#cbd5e1"} stopOpacity={0.25} />
+                  <stop offset="95%" stopColor={theme === "dark" ? "#7f9a8a" : "#cbd5e1"} stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} />
@@ -416,9 +416,9 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
-                  color: theme === "dark" ? "#e8f0f2" : "#111118",
+                  border: theme === "dark" ? "1px solid #2e4038" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#182820" : "#ffffff",
+                  color: theme === "dark" ? "#f2f0e6" : "#111118",
                   fontSize: 12,
                   boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1)",
                 }}
@@ -433,7 +433,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Area
                 type="monotone"
                 dataKey="avgConfidence"
-                stroke={theme === "dark" ? "#7d99a8" : "#cbd5e1"}
+                stroke={theme === "dark" ? "#7f9a8a" : "#cbd5e1"}
                 strokeWidth={2}
                 fill="url(#confidence)"
               />
@@ -475,15 +475,15 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
               <Tooltip
                 contentStyle={{
                   borderRadius: 8,
-                  border: theme === "dark" ? "1px solid #2a4256" : "1px solid #e2e8f0",
-                  backgroundColor: theme === "dark" ? "#162a3a" : "#ffffff",
-                  color: theme === "dark" ? "#e8f0f2" : "#111118",
+                  border: theme === "dark" ? "1px solid #2e4038" : "1px solid #e2e8f0",
+                  backgroundColor: theme === "dark" ? "#182820" : "#ffffff",
+                  color: theme === "dark" ? "#f2f0e6" : "#111118",
                   fontSize: 12,
                 }}
               />
               <Bar dataKey="percentage" radius={[4, 4, 0, 0]}>
                 {stats.scoreDistribution.map((_, i) => (
-                  <Cell key={i} fill={i % 2 === 0 ? (theme === "dark" ? "#17877a" : "#0f766e") : theme === "dark" ? "#466b7a" : "#cbd5e1"} />
+                  <Cell key={i} fill={i % 2 === 0 ? (theme === "dark" ? "#17877a" : "#0f766e") : theme === "dark" ? "#4a6b5e" : "#cbd5e1"} />
                 ))}
               </Bar>
             </BarChart>
@@ -498,7 +498,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
         aria-label="Recent activity"
         className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden"
       >
-        <div className="border-b border-slate-100 dark:border-[#213a4d] px-5 py-4">
+        <div className="border-b border-slate-100 dark:border-[#24382f] px-5 py-4">
           <h3 className="text-sm font-semibold text-slate-800">Recent activity</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             What has happened on your marking desk, newest first.
@@ -520,7 +520,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
             </Button>
           </div>
         ) : (
-          <ol className="divide-y divide-slate-100 dark:divide-[#213a4d]">
+          <ol className="divide-y divide-slate-100 dark:divide-[#24382f]">
             {visibleActivity.map((group) => {
               const item = group.item;
               const Icon = activityIcons[item.action] || Activity;

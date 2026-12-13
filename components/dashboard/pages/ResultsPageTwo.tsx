@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import type { Page, GradingResult } from "@/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { generateIndividualReportPDF } from "@/lib/pdf-report";
 
 interface ResultsPageTwoProps {
   onNavigate: (page: Page, params?: Record<string, string>) => void;
@@ -143,6 +144,42 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       setError("Failed to load results");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Individual report for THIS script, generated from the loaded
+  // breakdown. (It used to open the all-results server export, which
+  // 500ed and was not the individual report the label promised.)
+  const handleExportIndividualPDF = async () => {
+    try {
+      await generateIndividualReportPDF({
+        totalScore: storedTotal ?? undefined,
+        maxScore: storedMax ?? undefined,
+        studentId: studentId ?? undefined,
+        courseCode: courseCode ?? undefined,
+        courseName: courseName ?? undefined,
+        questions: results.map((r) => ({
+          label: r.label || `Q${r.questionNumber}${r.partLabel ? `(${r.partLabel})` : ""}`,
+          score: r.score,
+          maxScore: r.maxScore,
+          confidence: r.confidence,
+          similarityScore: r.similarityScore,
+          studentAnswer: r.studentAnswer,
+          countedInTotal: r.countedInTotal,
+          excludedReason: r.excludedReason,
+          needsReview: r.needsReview,
+          reviewReason: r.reviewReason,
+          overridden: r.overridden,
+          originalScore: r.originalScore,
+          feedback: r.feedback,
+          matchedConcepts: r.matchedConcepts,
+          partialConcepts: r.partialConcepts,
+          missingConcepts: r.missingConcepts,
+        })),
+      });
+    } catch (err) {
+      console.error("Error generating individual PDF:", err);
+      toast.error("Failed to generate PDF report");
     }
   };
 
@@ -542,8 +579,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           </button>
           <button
             type="button"
-            onClick={() => window.open("/api/results?export=pdf", "_blank", "noopener,noreferrer")}
-            title="Exports all results, not just this script"
+            onClick={handleExportIndividualPDF}
+            title="Download the PDF report for this script"
             className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 md:py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
           >
             Export PDF
@@ -683,7 +720,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               type="button"
               onClick={() => setSummaryOpen((open) => !open)}
               aria-expanded={summaryOpen}
-              className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-white/70 px-3 py-2 text-xs font-semibold text-teal-700 md:hidden"
+              className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-700 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-300 dark:hover:bg-teal-900 md:hidden"
             >
               {summaryOpen ? "Hide counted summary" : "Show counted summary"}
               {summaryOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}

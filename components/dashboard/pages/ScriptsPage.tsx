@@ -18,11 +18,12 @@ import {
   Flag,
   RefreshCw,
 } from "lucide-react";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 import type { Page } from "@/types";
 import { cn } from "@/lib/utils";
-import { generateIndividualReportPDF } from "@/lib/pdf-report";
+import {
+  generateIndividualReportPDF,
+  generateOverallReportPDF,
+} from "@/lib/pdf-report";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -429,118 +430,34 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
     });
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     if (filtered.length === 0) {
       toast.error("No scripts to export");
       return;
     }
-
-    const doc = new jsPDF();
-    const pageWidth = doc.internal.pageSize.getWidth();
-
-    // -- Header Section --
-    doc.setFillColor(15, 31, 61); // #0f1f3d
-    doc.rect(0, 0, pageWidth, 40, "F");
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(22);
-    doc.setFont("helvetica", "bold");
-    doc.text("Examination Results", 14, 25);
-
-    // Filter to graded scripts for statistics
-    const gradedScripts = filtered.filter(
-      (s) => s.status === "GRADED" || s.status === "PENDING_REVIEW",
-    );
-    const totalScripts = gradedScripts.length;
-    let avgScoreText = "N/A";
-
-    if (totalScripts > 0) {
-      const totalScore = gradedScripts.reduce(
-        (acc, curr) => acc + (curr.score || 0),
-        0,
+    const selectedExam = exams.find((e) => e.id === selectedExamId);
+    try {
+      await generateOverallReportPDF(
+        filtered.map((script) => ({
+          studentId: script.studentId,
+          examTitle: script.examTitle,
+          totalScore: script.score,
+          maxScore: script.totalMarks,
+          confidence: script.confidence,
+          status: script.status,
+          needsReviewCount: script.status === "PENDING_REVIEW" ? 1 : 0,
+        })),
+        {
+          title: selectedExam ? selectedExam.title : "All examinations",
+          subtitle: selectedExam?.courseCode
+            ? `${selectedExam.courseCode} · ${filtered.length} script${filtered.length === 1 ? "" : "s"}`
+            : undefined,
+        },
       );
-      const totalPossible = gradedScripts.reduce(
-        (acc, curr) => acc + (curr.totalMarks || 0),
-        0,
-      );
-      if (totalPossible > 0) {
-        const avgPct = Math.round((totalScore / totalPossible) * 100);
-        avgScoreText = `${avgPct}%`;
-
-        // Draw Circular Average in Header
-        doc.setFillColor(255, 255, 255);
-        doc.circle(pageWidth - 30, 20, 12, "F");
-        doc.setTextColor(15, 31, 61);
-        doc.setFontSize(10);
-        doc.setFont("helvetica", "bold");
-        doc.text(avgScoreText, pageWidth - 30, 20, {
-          align: "center",
-          baseline: "middle",
-        });
-        doc.setFontSize(7);
-        doc.setFont("helvetica", "normal");
-        doc.text("Avg Score", pageWidth - 30, 26, {
-          align: "center",
-          baseline: "middle",
-        });
-      }
+    } catch (err) {
+      console.error("Error generating summary PDF:", err);
+      toast.error("Failed to generate PDF summary");
     }
-
-    // -- Exam Details --
-    doc.setTextColor(50, 50, 50);
-    doc.setFontSize(12);
-    doc.setFont("helvetica", "normal");
-    const examName = selectedExam ? selectedExam.title : "All Examinations";
-    doc.text(`Exam: ${examName}`, 14, 50);
-    doc.text(`Date Generated: ${new Date().toLocaleDateString()}`, 14, 56);
-    doc.text(`Total Graded: ${totalScripts}`, 14, 62);
-
-    // -- Table Data --
-    const tableColumns = [
-      "Matric Number",
-      "Status",
-      "Score",
-      "Total",
-      "Percentage",
-    ];
-    const tableRows = filtered.map((script) => {
-      const pct =
-        script.score !== undefined && script.totalMarks !== undefined
-          ? Math.round((script.score / script.totalMarks) * 100) + "%"
-          : "-";
-
-      return [
-        script.studentId || "Unknown",
-        script.status,
-        script.score !== undefined ? script.score : "-",
-        script.totalMarks !== undefined ? script.totalMarks : "-",
-        pct,
-      ];
-    });
-
-    autoTable(doc, {
-      startY: 70,
-      head: [tableColumns],
-      body: tableRows,
-      theme: "grid",
-      headStyles: { fillColor: [15, 31, 61], textColor: 255 },
-      styles: { fontSize: 10, cellPadding: 4 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-    });
-
-    // -- Footer Section --
-    doc.setFontSize(9);
-    doc.setTextColor(150, 150, 150);
-    doc.text(
-      "Generated with TheoGrader",
-      pageWidth / 2,
-      doc.internal.pageSize.getHeight() - 10,
-      { align: "center" },
-    );
-
-    doc.save(
-      `examination_results_${new Date().toISOString().split("T")[0]}.pdf`,
-    );
   };
 
   const handleDownloadAllReports = async () => {
@@ -569,7 +486,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
       // Loop and download each PDF report with a short delay to avoid overwhelming the browser
       for (let i = 0; i < resultsToDownload.length; i++) {
         const result = resultsToDownload[i];
-        generateIndividualReportPDF(result);
+        await generateIndividualReportPDF(result);
         if (i < resultsToDownload.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 300));
         }

@@ -251,7 +251,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       {/* Rubrics List */}
       <div className="flex flex-col gap-4">
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 md:px-5 py-3.5">
             <div className="flex items-center gap-2">
               <ClipboardList size={14} className="text-slate-500" />
               <p className="text-sm font-semibold text-slate-800">Your Rubrics</p>

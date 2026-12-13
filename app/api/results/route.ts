@@ -459,7 +459,8 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ results: mappedResults });
       }
 
-      const results = await prisma.result.findMany({
+      const fetchExportResults = (includeReview: boolean) =>
+        prisma.result.findMany({
         where,
         include: {
           script: {
@@ -485,6 +486,8 @@ export async function GET(request: NextRequest) {
               score: true,
               maxScore: true,
               confidence: true,
+              countedInTotal: true,
+              ...(includeReview ? { needsReview: true } : {}),
             },
             orderBy: {
               questionId: "asc",
@@ -493,6 +496,19 @@ export async function GET(request: NextRequest) {
         },
         orderBy: [{ exam: { title: "asc" } }, { script: { studentId: "asc" } }],
       });
+      // Tolerate a DB where the needs_review migration is still
+      // pending: retry without that column instead of 500ing.
+      const results = await withMissingColumnFallback(
+        () => fetchExportResults(true),
+        async () => {
+          const rows = await fetchExportResults(false);
+          return rows.map((row) => ({
+            ...row,
+            questions: row.questions.map((q) => ({ ...q, needsReview: q.needsReview ?? false })),
+          }));
+        },
+        "question_results.needs_review",
+      );
 
       if (exportFormat === "csv") {
         return generateCSVExport(results);
@@ -574,6 +590,14 @@ interface ExportResult {
     courseName: string | null;
     totalMarks: number;
   };
+  questions: {
+    questionId: string;
+    score: number;
+    maxScore: number;
+    confidence: number;
+    countedInTotal: boolean;
+    needsReview: boolean;
+  }[];
 }
 
 // Helper function to generate CSV export
@@ -617,47 +641,57 @@ function generateCSVExport(results: ExportResult[]) {
   });
 }
 
-// Helper function to generate PDF export
+// Helper function to generate PDF export.
+// Root cause of the preview HTTP 500: jspdf-autotable v5 no longer
+// attaches doc.autoTable() as a side effect, so the old cast call
+// threw "doc.autoTable is not a function". The shared design core
+// imports autoTable(doc, ...) properly and is also used by the
+// browser exports, so server and client PDFs match.
 async function generatePDFExport(results: ExportResult[]) {
-  const { jsPDF } = await import('jspdf');
-  await import('jspdf-autotable');
-  const doc = new jsPDF();
+  const { createOverallPdf } = await import("@/lib/pdf-design");
+  const { readFile } = await import("fs/promises");
+  const path = await import("path");
 
-  // Title
-  doc.setFontSize(20);
-  doc.setTextColor(15, 31, 61); // #0f1f3d
-  doc.text("TheoGrader - Results Export", 14, 22);
+  let logoDataUrl: string | null = null;
+  try {
+    const logo = await readFile(path.join(process.cwd(), "public", "logo.png"));
+    logoDataUrl = `data:image/png;base64,${logo.toString("base64")}`;
+  } catch {
+    // Logo is decoration; never fail an export over it.
+  }
 
-  doc.setFontSize(11);
-  doc.setTextColor(100);
-  doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 30);
-
-  const tableData = results.map((result) => [
-    result.script.studentId || "N/A",
-    result.exam.title,
-    `${result.totalScore}/${result.maxScore}`,
-    `${((result.totalScore / result.maxScore) * 100).toFixed(2)}%`,
-    result.confidence?.toFixed(2) || "N/A",
-    result.status,
-  ]);
-
-  (doc as unknown as { autoTable: (opts: unknown) => void }).autoTable({
-    startY: 36,
-    head: [
-      ["Matric Number", "Exam", "Score", "%", "Confidence", "Status"],
-    ],
-    body: tableData,
-    theme: "grid",
-    headStyles: { fillColor: [15, 31, 61] },
-    styles: { fontSize: 9 },
-  });
+  const courses = [
+    ...new Set(
+      results
+        .map((r) => [r.exam.courseCode, r.exam.courseName].filter(Boolean).join(" · "))
+        .filter(Boolean),
+    ),
+  ];
+  const doc = createOverallPdf(
+    results.map((result) => ({
+      studentId: result.script.studentId,
+      studentName: result.script.studentName,
+      examTitle: result.exam.title,
+      courseCode: result.exam.courseCode,
+      courseName: result.exam.courseName,
+      totalScore: result.totalScore,
+      maxScore: result.maxScore,
+      confidence: result.confidence,
+      status: result.status,
+      needsReviewCount: result.questions.filter((q) => q.needsReview).length,
+      countedCount: result.questions.filter((q) => q.countedInTotal).length,
+      questionCount: result.questions.length,
+    })),
+    { title: courses.length === 1 ? courses[0] : "All examinations" },
+    logoDataUrl,
+  );
 
   const pdfBuffer = doc.output("arraybuffer");
 
   return new NextResponse(pdfBuffer, {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="results-export-${new Date().toISOString().split("T")[0]}.pdf"`,
+      "Content-Disposition": `attachment; filename="theograder-results-summary-${new Date().toISOString().split("T")[0]}.pdf"`,
     },
   });
 }

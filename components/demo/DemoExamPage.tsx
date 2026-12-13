@@ -200,11 +200,11 @@ export default function DemoExamPage() {
         {/* Result viewer: modelled on the dashboard results review screen */}
         <div className="bg-[#fffdf8] rounded-lg border border-[#e3ddd0] shadow-sm overflow-hidden">
           {/* Breadcrumb */}
-          <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-200 text-sm">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 md:px-6 py-3 border-b border-slate-200 text-sm">
             <span className="font-medium text-slate-600">Scripts</span>
             <ChevronRight size={14} className="text-slate-300" />
             <span className="font-semibold text-slate-700">Review Script</span>
-            <span className="font-mono tabular-nums text-xs text-slate-600 truncate">
+            <span className="font-mono tabular-nums text-xs text-slate-600 break-all">
               · {activeScript.matricNumber}
             </span>
             <span className="ml-auto rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
@@ -214,9 +214,9 @@ export default function DemoExamPage() {
 
           <div className="flex flex-col md:flex-row min-h-[540px]">
             {/* Sidebar: question list + running total */}
-            <div className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-slate-200 bg-[#f8fafc] flex flex-col justify-between py-6 shrink-0">
+            <div className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-slate-200 bg-[#f8fafc] flex flex-col justify-between py-4 md:py-6 shrink-0">
               <div>
-                <div className="px-6 pb-4 border-b border-slate-200/80 mb-4">
+                <div className="px-4 md:px-6 pb-4 border-b border-slate-200/80 mb-4">
                   <div className="text-lg font-semibold text-slate-800 tracking-tight uppercase">
                     {DEMO_EXAM.courseCode}
                   </div>
@@ -239,7 +239,7 @@ export default function DemoExamPage() {
                       <div
                         key={key}
                         className={cn(
-                          "flex items-center justify-between px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
+                          "flex items-center justify-between px-4 md:px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
                           isActive
                             ? "bg-teal-50/40 border-teal-500 font-semibold"
                             : "border-transparent text-slate-600",
@@ -303,7 +303,7 @@ export default function DemoExamPage() {
             </div>
 
             {/* Main detail */}
-            <div className="flex-1 flex flex-col p-6 bg-white min-w-0">
+            <div className="flex-1 flex flex-col p-4 md:p-6 bg-white min-w-0">
               {activePart ? (
                 <div className="flex-1 flex flex-col min-w-0">
                   <div className="mb-6">

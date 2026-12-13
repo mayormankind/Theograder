@@ -102,6 +102,11 @@ interface ReportGradingResult {
     questionText?: string;
     countedInTotal?: boolean;
     excludedReason?: string | null;
+    needsReview?: boolean;
+    reviewReason?: string | null;
+    overridden?: boolean;
+    originalScore?: number | null;
+    feedback?: string | null;
   }>;
 }
 
@@ -117,9 +122,9 @@ export default function ReportPage({ onNavigate }: ReportPageProps) {
     if (downloading || !gradingResult) return;
     setDownloading(true);
     // Defer so the spinner can paint before the synchronous PDF generation blocks the main thread
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        generateIndividualReportPDF(gradingResult);
+        await generateIndividualReportPDF(gradingResult);
       } catch (err) {
         console.error("Error generating report:", err);
         toast.error("Failed to generate report");

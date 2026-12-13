@@ -2461,14 +2461,16 @@ img {
 .auth-float-card {
   position: absolute;
   /* Cream paper cards on the dark-teal panel in both themes, so text
-     stays ink-on-cream regardless of the page theme. */
-  background: #fffdf8;
-  border: 1px solid rgba(45, 212, 168, 0.25);
+     stays ink-on-cream regardless of the page theme. The tint is a
+     step down from near-white so the cards sit in the panel instead
+     of popping hard against the dark green. */
+  background: #f4edda;
+  border: 1px solid rgba(45, 212, 168, 0.18);
   border-radius: var(--radius-md);
   padding: 14px 18px;
   font-size: 13px;
   line-height: 1.45;
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
   color: #0f1f3d;
   max-width: min(270px, 82%);
 }

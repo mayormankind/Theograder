@@ -77,7 +77,14 @@ export default function Navbar() {
           >
             {themeIcon}
           </button>
-          {!loading && user ? (
+          {loading ? (
+            /* Auth unresolved: reserve the CTA space instead of flashing
+               signed-out links that swap to Dashboard a moment later. */
+            <span aria-hidden="true" className="flex items-center gap-3">
+              <span className="h-10 w-16 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+              <span className="h-10 w-36 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            </span>
+          ) : user ? (
             <Link
               href="/dashboard"
               className="nav-cta inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-4 py-2 text-base font-semibold text-white transition-colors hover:bg-[#115e59] dark:bg-teal-700 dark:hover:bg-teal-600"
@@ -151,7 +158,12 @@ export default function Navbar() {
               {themeIcon}
               {mounted && theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
-            {!loading && user ? (
+            {loading ? (
+              <span aria-hidden="true" className="flex flex-col gap-3">
+                <span className="h-11 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+                <span className="h-11 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+              </span>
+            ) : user ? (
               <Link
                 href="/dashboard"
                 onClick={closeMobileMenu}

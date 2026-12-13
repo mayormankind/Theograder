@@ -22,6 +22,7 @@ import {
 export default function LoginPage() {
   const router = useRouter();
 
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [useOTP, setUseOTP] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -43,19 +44,28 @@ export default function LoginPage() {
 
   useEffect(() => { document.title = "Login | TheoGrader"; }, []);
 
-  // Check if user is already logged in
+  // Check if user is already logged in. Until this resolves we show a
+  // skeleton, so a signed-in lecturer never sees the form flash before
+  // the redirect, and a signed-out one gets the form as soon as we know.
   useEffect(() => {
+    let cancelled = false;
     const checkAuth = async () => {
       try {
         const response = await fetch("/api/auth/me");
+        if (cancelled) return;
         if (response.ok) {
           router.push("/dashboard");
+          return; // keep the skeleton up while navigating away
         }
+        setCheckingAuth(false);
       } catch {
-        // User is not logged in, continue to login page
+        if (!cancelled) setCheckingAuth(false);
       }
     };
     checkAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   // ── Submit handlers ────────────────────────────────────────────────────────
@@ -134,6 +144,25 @@ export default function LoginPage() {
   const illustration: never[] = [];
 
   // ── Render ────────────────────────────────────────────────────────────────
+
+  if (checkingAuth) {
+    return (
+      <AuthLayout illustration={illustration}>
+        <div role="status" aria-label="Checking your sign-in">
+          <div aria-hidden="true" className="space-y-4">
+            <div className="h-9 w-56 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-5 w-full max-w-md rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-px bg-[#e3ddd0] dark:bg-slate-700/60" />
+            <div className="h-4 w-28 rounded bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-12 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-4 w-24 rounded bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-12 rounded-md bg-[#e7e0cf] motion-safe:animate-pulse dark:bg-slate-700/50" />
+            <div className="h-12 rounded-md bg-[#d8cfb8] motion-safe:animate-pulse dark:bg-slate-600/50" />
+          </div>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout

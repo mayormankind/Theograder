@@ -97,12 +97,14 @@ export default function DemoExamPage() {
   ).length;
 
   return (
-    <div className="demo-shell min-h-screen bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100 pt-[82px]">
-      {/* Demo banner: on every demo screen, sample data is labelled. */}
-      <div className="bg-amber-50 border-b border-amber-200">
-        <div className="mx-auto max-w-6xl px-4 py-3 flex items-start gap-3">
-          <Sparkles size={16} className="text-amber-600 mt-0.5 shrink-0" />
-          <p className="text-sm text-amber-800 leading-relaxed">
+    <div className="demo-shell min-h-screen bg-[#faf7f1] text-[#0f1f3d] dark:bg-[#101613] dark:text-slate-100">
+      {/* Demo notice: on every demo screen, sample data is labelled.
+          Integrated into the page column (no full-width band, no spacer:
+          the navbar is sticky, so it already occupies its own height). */}
+      <div className="mx-auto max-w-6xl px-4 pt-6">
+        <div className="flex items-start gap-3 rounded-lg border border-amber-200/80 bg-amber-50/70 px-4 py-3 dark:border-amber-300/25 dark:bg-amber-300/10">
+          <Sparkles size={16} className="text-amber-600 dark:text-amber-300 mt-0.5 shrink-0" />
+          <p className="text-sm text-amber-800 dark:text-amber-100/90 leading-relaxed">
             <span className="font-semibold">Demo data: sample only.</span>{" "}
             These scripts, matric numbers, answers and marks are fictional
             samples written for this demo. They are not real student results,
@@ -111,7 +113,7 @@ export default function DemoExamPage() {
         </div>
       </div>
 
-      <div className="mx-auto max-w-6xl px-4 py-8">
+      <div className="mx-auto max-w-6xl px-4 pt-6 pb-8">
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-800 transition-colors mb-6"

@@ -195,7 +195,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
       case "GRADING_COMPLETE": return "bg-teal-400";
       case "SCRIPT_FLAGGED": return "bg-amber-400";
       case "SYSTEM_ERROR": return "bg-red-400";
-      case "RUBRIC_EXTRACTED": return "bg-blue-400";
+      case "RUBRIC_EXTRACTED": return "bg-slate-400";
       default: return "bg-slate-300";
     }
   };
@@ -227,12 +227,12 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
         <nav className="hidden sm:flex items-center gap-1">
           {breadcrumbs.map((crumb, i) => (
             <span key={i} className="flex items-center gap-1">
-              {i > 0 && <span className="text-slate-400 text-[10px]">/</span>}
+              {i > 0 && <span className="text-slate-400 text-xs">/</span>}
               <span
                 className={
                   i === breadcrumbs.length - 1
-                    ? "text-[10px] md:text-[11px] font-medium text-teal-600"
-                    : "text-[10px] md:text-[11px] text-slate-400"
+                    ? "text-xs font-medium text-teal-600"
+                    : "text-xs text-slate-400"
                 }
               >
                 {crumb}
@@ -252,7 +252,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
         title={mounted && theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
         className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 transition-colors"
       >
-        {mounted && theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+        {mounted && theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
       </button>
 
       {/* Notifications */}
@@ -261,9 +261,9 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
           onClick={() => setShowNotifs(!showNotifs)}
           className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 transition-colors"
         >
-          <Bell size={15} />
+          <Bell size={16} />
           {unreadCount > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white">
+            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-0.5 text-xs font-semibold font-mono tabular-nums text-white">
               {unreadCount}
             </span>
           )}
@@ -275,12 +275,12 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
               <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 bg-slate-50">
                 <div>
                   <p className="text-xs font-semibold text-slate-800">Notifications</p>
-                  <p className="text-[10px] text-slate-400 font-medium">{unreadCount} unread items</p>
+                  <p className="text-xs text-slate-400 font-medium">{unreadCount} unread items</p>
                 </div>
                 {unreadCount > 0 && (
                   <button
                     onClick={handleMarkAllAsRead}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700 transition-colors"
+                    className="text-xs font-semibold text-teal-600 hover:text-teal-700 transition-colors"
                   >
                     Mark all read
                   </button>
@@ -291,7 +291,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
                 {notifications.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-center px-4">
                     <p className="text-xs font-semibold text-slate-400">All caught up! 🎉</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">No notifications yet.</p>
+                    <p className="text-xs text-slate-400 mt-0.5">No notifications yet.</p>
                   </div>
                 ) : (
                   notifications.map((n) => (
@@ -308,8 +308,8 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
                         <p className={cn("text-xs text-slate-700 truncate", !n.read ? "font-semibold" : "font-medium")}>
                           {n.title}
                         </p>
-                        <p className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">{n.message}</p>
-                        <p className="text-[9px] text-slate-400 font-semibold mt-1">{formatTime(n.createdAt)}</p>
+                        <p className="text-xs text-slate-400 line-clamp-2 mt-0.5">{n.message}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono tabular-nums mt-1">{formatTime(n.createdAt)}</p>
                       </div>
                     </div>
                   ))
@@ -324,7 +324,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           {/* <button className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 hover:bg-slate-100 transition-colors outline-none"> */}
-            <div className="relative h-7 w-7 shrink-0 overflow-hidden rounded-full bg-linear-to-br from-teal-400 to-blue-500 ring-1 ring-slate-200">
+            <div className="relative h-7 w-7 shrink-0 overflow-hidden rounded-full bg-linear-to-br from-teal-500 to-slate-600 ring-1 ring-slate-200">
               {user?.avatar ? (
                 <img
                   src={user.avatar}
@@ -332,7 +332,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-white uppercase">
+                <div className="flex h-full w-full items-center justify-center text-xs font-semibold text-white uppercase">
                   {userInitials}
                 </div>
               )}
@@ -342,7 +342,7 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
         <DropdownMenuContent align="end" className="w-48">
           <DropdownMenuLabel className="py-2 px-3 text-xs normal-case tracking-normal font-normal">
             <p className="font-semibold text-foreground">{user?.name || "User"}</p>
-            <p className="text-muted-foreground text-[10px]">{user?.email}</p>
+            <p className="text-muted-foreground text-xs">{user?.email}</p>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => onNavigate("settings", { tab: "profile" })}>

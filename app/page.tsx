@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Navbar from "@/components/landing/Navbar";
 import Hero from "@/components/landing/Hero";
-import LogosStrip from "@/components/landing/LogosStrip";
 import Features from "@/components/landing/Features";
 import HowItWorks from "@/components/landing/HowItWorks";
 import ProductPreview from "@/components/landing/ProductPreview";
@@ -10,7 +9,6 @@ import Testimonials from "@/components/landing/Testimonials";
 import FAQ from "@/components/landing/FAQ";
 import CTASection from "@/components/landing/CTASection";
 import Footer from "@/components/landing/Footer";
-import CursorGlow from "@/components/landing/CursorGlow";
 import LandingAnimations from "@/components/landing/LandingAnimations";
 import { UserProvider } from "@/hooks/useUser";
 
@@ -96,11 +94,9 @@ export default function LandingPage() {
         <a href="#main-content" className="skip-link">
           Skip to main content
         </a>
-        <CursorGlow />
         <Navbar />
         <main id="main-content">
           <Hero />
-          <LogosStrip />
           <Features />
           <HowItWorks />
           <ProductPreview />

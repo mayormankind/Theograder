@@ -1,94 +1,31 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
-
-function useCountUp(target: number, duration: number = 2000) {
-  const [count, setCount] = useState(0);
-  const [hasStarted, setHasStarted] = useState(false);
-  const elementRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setHasStarted(true);
-        }
-      },
-      { threshold: 0.5 },
-    );
-
-    if (elementRef.current) observer.observe(elementRef.current);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!hasStarted) return;
-
-    // Reduced motion: render the final value, no animation.
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setCount(target);
-      return;
-    }
-
-    const end = target;
-    const totalFrames = (duration / 1000) * 60;
-    let frame = 0;
-
-    const animate = () => {
-      frame++;
-      const progress = frame / totalFrames;
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setCount(Math.round(eased * end));
-
-      if (frame < totalFrames) {
-        requestAnimationFrame(animate);
-      }
-    };
-
-    requestAnimationFrame(animate);
-  }, [hasStarted, target, duration]);
-
-  return { count, elementRef };
-}
-
-function StatCard({
-  target,
-  label,
-  suffix,
-}: {
-  target: number;
-  label: string;
-  suffix: string;
-}) {
-  const { count, elementRef } = useCountUp(target);
-  return (
-    <div className="stat-card" ref={elementRef}>
-      <div className="stat-number">{count.toLocaleString()}</div>
-      <div className="stat-suffix">{suffix}</div>
-      <div className="stat-label">{label}</div>
-    </div>
-  );
-}
+// Former stat-card structure, honest pilot figures only: five real FUTA
+// scripts compared with the lecturer's own marks. A feasibility result,
+// stated as one.
+const stats = [
+  { value: "79.75%", label: "Agreement with the lecturer's marks in the pilot" },
+  { value: "4.05", label: "Marks mean absolute error on 20-mark questions" },
+  { value: "5", label: "Real scripts graded in the FUTA pilot" },
+  { value: "20", label: "Scripts per batch upload" },
+];
 
 export default function StatsSection() {
-  // Real product facts. The old "100% AI scores you can override" stat was
-  // removed: it read as 100% accuracy. Every score is in fact reviewable
-  // and overrideable, so that is stated in words on the page instead of
-  // as a percentage. The pilot figure below is the measured one: 5 real
-  // scripts graded in the FUTA pilot, 79.75% agreement with the lecturer.
-  const stats = [
-    { target: 3, label: "Pipeline stages — OCR, segment, score", suffix: "" },
-    { target: 1536, label: "Dimensions per answer embedding", suffix: "" },
-    { target: 5, label: "Real scripts graded in the FUTA pilot", suffix: "" },
-    { target: 20, label: "Scripts per batch upload", suffix: "" },
-  ];
-
   return (
     <section className="stats-section">
       <div className="container">
-        <div className="stats-grid" data-animate="fade-up">
-          {stats.map((stat, i) => (
-            <StatCard key={i} {...stat} />
+        <div className="section-header" data-animate="fade-up">
+          <span className="section-tag">Pilot Results</span>
+          <h2 className="section-title">What the pilot actually showed</h2>
+          <p className="section-desc">
+            Tested on real examination scripts at FUTA. Five scripts is a
+            feasibility check, not proof, and we would rather say so plainly.
+          </p>
+        </div>
+        <div className="stats-grid" data-animate="fade-up" data-delay="200">
+          {stats.map((stat) => (
+            <div key={stat.label} className="stat-card">
+              <div className="stat-number">{stat.value}</div>
+              <div className="stat-label">{stat.label}</div>
+            </div>
           ))}
         </div>
       </div>

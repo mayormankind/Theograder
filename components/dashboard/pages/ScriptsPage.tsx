@@ -14,7 +14,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Download,
-  Hash,
+  Check,
+  Flag,
   RefreshCw,
 } from "lucide-react";
 import jsPDF from "jspdf";
@@ -657,7 +658,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                 setSelectedExamId(e.target.value);
                 setCurrentPage(1);
               }}
-              className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-4 pr-10 text-sm font-medium text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all sm:min-w-[250px]"
+              className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-4 pr-10 text-sm font-medium text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors sm:min-w-[250px]"
             >
               <option value="all">All Examinations</option>
               {exams.map((exam) => (
@@ -717,11 +718,11 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
             <div>
               {selectedExam.hasRubric ? (
                 <span className="flex items-center gap-1 text-teal-600">
-                  <CheckCircle2 size={11} /> Rubric: {selectedExam.rubricTitle}
+                  <CheckCircle2 size={14} /> Rubric: {selectedExam.rubricTitle}
                 </span>
               ) : (
                 <span className="flex items-center gap-1 text-amber-600">
-                  <AlertTriangle size={11} /> No rubric - Create one first
+                  <AlertTriangle size={14} /> No rubric - Create one first
                 </span>
               )}
             </div>
@@ -743,7 +744,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by matric number or exam…"
-            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-4 text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-4 text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
           />
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 overflow-x-auto no-scrollbar">
@@ -792,7 +793,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50">
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 w-10">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400 w-10">
                   <input
                     type="checkbox"
                     checked={
@@ -816,25 +817,25 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                     className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                   Matric Number
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hidden md:table-cell">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400 hidden md:table-cell">
                   Examination
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hidden sm:table-cell">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400 hidden sm:table-cell">
                   Uploaded
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                   Status
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
                   Score
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hidden md:table-cell">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400 hidden md:table-cell">
                   Confidence
                 </th>
-                <th className="px-5 py-3.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 min-w-45">
+                <th className="px-5 py-3.5 text-left text-xs font-medium text-slate-500 dark:text-slate-400 min-w-45">
                   Actions
                 </th>
               </tr>
@@ -875,25 +876,20 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                       />
                     </td>
                     <td className="px-5 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-slate-200 to-slate-300 text-slate-500">
-                          <Hash size={13} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-semibold font-mono text-slate-800 truncate">
-                            {script.studentId &&
-                            script.studentId !== "Not extracted" ? (
-                              script.studentId
-                            ) : (
-                              <span className="font-sans font-medium italic text-slate-400">
-                                Not extracted
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate max-w-45">
-                            {script.fileName}
-                          </p>
-                        </div>
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-semibold font-mono tabular-nums text-slate-800 truncate">
+                          {script.studentId &&
+                          script.studentId !== "Not extracted" ? (
+                            script.studentId
+                          ) : (
+                            <span className="font-sans font-medium italic text-slate-400">
+                              Not extracted
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-45">
+                          {script.fileName}
+                        </p>
                       </div>
                     </td>
                     <td className="px-5 py-4 hidden md:table-cell">
@@ -913,7 +909,7 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                         />
                         <span
                           className={cn(
-                            "rounded-full px-2.5 py-1 text-[10px] font-semibold",
+                            "rounded-full px-2.5 py-1 text-xs font-semibold",
                             st.style,
                           )}
                         >
@@ -924,7 +920,12 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                     <td className="px-5 py-4">
                       {script.score !== undefined && scorePct !== null ? (
                         <div>
-                          <p className="text-[13px] font-semibold text-slate-800">
+                          <p className="flex items-center gap-1.5 text-[13px] font-semibold font-mono tabular-nums text-slate-800">
+                            {script.status === "PENDING_REVIEW" ? (
+                              <Flag size={14} className="shrink-0 text-amber-600 dark:text-amber-300" />
+                            ) : (
+                              <Check size={14} className="shrink-0 text-teal-600 dark:text-teal-300" />
+                            )}
                             {script.score}/{script.totalMarks}
                           </p>
                           <div className="mt-1 h-1 w-16 rounded-full bg-slate-100">
@@ -955,13 +956,13 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                                 script.confidence >= 85
                                   ? "bg-teal-500"
                                   : script.confidence >= 70
-                                    ? "bg-blue-400"
+                                    ? "bg-slate-400"
                                     : "bg-amber-400",
                               )}
                               style={{ width: `${script.confidence}%` }}
                             />
                           </div>
-                          <span className="text-[12px] text-slate-600 font-medium">
+                          <span className="text-[12px] font-mono tabular-nums text-slate-600 font-medium">
                             {script.confidence}%
                           </span>
                         </div>
@@ -983,12 +984,12 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                           >
                             {gradingScriptIds.includes(script.id) ? (
                               <>
-                                <Loader2 size={12} className="animate-spin" />{" "}
+                                <Loader2 size={14} className="animate-spin" />{" "}
                                 Grading...
                               </>
                             ) : (
                               <>
-                                <Zap size={12} /> Grade
+                                <Zap size={14} /> Grade
                               </>
                             )}
                           </button>
@@ -1001,10 +1002,10 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                               onNavigate("results", { scriptId: script.id })
                             }
                             disabled={batchGrading}
-                            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 dark:text-teal-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                             title="Review grading"
                            >
-                             <Eye size={12} /> Review
+                             <Eye size={14} /> Review
                            </button>
                          )}
                          {(script.status === "GRADED" ||
@@ -1020,12 +1021,12 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                            >
                              {regradingScriptIds.includes(script.id) ? (
                                <>
-                                 <Loader2 size={12} className="animate-spin" />{" "}
+                                 <Loader2 size={14} className="animate-spin" />{" "}
                                  Regrading...
                                </>
                              ) : (
                                <>
-                                 <RefreshCw size={12} /> Regrade
+                                 <RefreshCw size={14} /> Regrade
                                </>
                              )}
                            </button>
@@ -1042,12 +1043,12 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                         >
                           {deletingScriptIds.includes(script.id) ? (
                             <>
-                              <Loader2 size={12} className="animate-spin" />{" "}
+                              <Loader2 size={14} className="animate-spin" />{" "}
                               Deleting...
                             </>
                           ) : (
                             <>
-                              <Trash2 size={12} /> Delete
+                              <Trash2 size={14} /> Delete
                             </>
                           )}
                         </button>

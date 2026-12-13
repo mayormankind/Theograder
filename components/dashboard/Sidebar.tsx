@@ -149,7 +149,7 @@ export default function Sidebar({
 
       <aside
         className={cn(
-          "fixed lg:relative flex flex-col bg-sidebar text-sidebar-foreground transition-all duration-300 ease-in-out z-50 lg:z-0",
+          "fixed lg:relative flex flex-col bg-sidebar text-sidebar-foreground transition-[width,transform] duration-300 ease-in-out z-50 lg:z-0",
           collapsed ? "lg:w-17 w-60" : "w-60",
           isMobile
             ? mobileOpen
@@ -167,18 +167,18 @@ export default function Sidebar({
           )}
         >
           <Image
-            src="/logo.png"
+            className="logo-harmonised rounded-lg"
+                  src="/logo.png"
             alt="TheoGrader Logo"
             width={50}
             height={50}
-            className="rounded-lg"
           />
           {!collapsed && (
             <div className="flex flex-1 flex-col overflow-hidden">
-              <span className="block truncate text-sm font-bold tracking-tight text-white">
-                TheoGrader
+              <span className="block truncate text-sm font-semibold tracking-tight text-white">
+                Theo<span className="text-[#45c4b0]">Grader</span>
               </span>
-              <span className="block truncate text-[10px] font-medium uppercase tracking-widest text-white/40">
+              <span className="block truncate text-xs font-medium text-white/40">
                 Academic System
               </span>
             </div>
@@ -188,14 +188,14 @@ export default function Sidebar({
               onClick={() => setMobileOpen(false)}
               className="ml-2 text-white/60 hover:text-white lg:hidden"
             >
-              <X size={20} />
+              <X size={18} />
             </button>
           )}
         </div>
 
         {/* Nav Label */}
         {!collapsed && (
-          <p className="px-4 pt-5 pb-2 text-[10px] font-semibold uppercase tracking-widest text-white/30">
+          <p className="px-4 pt-5 pb-2 text-xs font-medium text-white/30">
             Navigation
           </p>
         )}
@@ -210,22 +210,22 @@ export default function Sidebar({
                 key={item.id}
                 onClick={() => onNavigate(item.id)}
                 className={cn(
-                  "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150",
+                  "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150",
                   isActive
-                    ? "bg-teal-500/15 text-teal-300 ring-1 ring-teal-400/20"
+                    ? "bg-[#45c4b0]/15 text-[#45c4b0] ring-1 ring-[#45c4b0]/25"
                     : "text-white/60 hover:bg-white/5 hover:text-white/90",
                 )}
                 title={collapsed ? item.label : undefined}
               >
                 {isActive && (
-                  <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-teal-400" />
+                  <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-[#45c4b0]" />
                 )}
                 <Icon
-                  size={17}
+                  size={18}
                   className={cn(
                     "shrink-0 transition-colors",
                     isActive
-                      ? "text-teal-400"
+                      ? "text-[#45c4b0]"
                       : "text-white/50 group-hover:text-white/80",
                   )}
                 />
@@ -237,9 +237,9 @@ export default function Sidebar({
                 {!collapsed && item.badge !== undefined && (
                   <span
                     className={cn(
-                      "ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                      "ml-auto rounded-full px-1.5 py-0.5 text-xs font-semibold font-mono tabular-nums",
                       isActive
-                        ? "bg-teal-400/20 text-teal-300"
+                        ? "bg-[#45c4b0]/20 text-[#45c4b0]"
                         : "bg-white/10 text-white/50",
                     )}
                   >
@@ -247,7 +247,7 @@ export default function Sidebar({
                   </span>
                 )}
                 {collapsed && item.badge !== undefined && (
-                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-teal-400" />
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#45c4b0]" />
                 )}
               </button>
             );
@@ -263,7 +263,7 @@ export default function Sidebar({
               collapsed && "justify-center",
             )}
           >
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full bg-teal-500 ring-1 ring-white/20">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full bg-[#17877a] ring-1 ring-white/20">
               {user?.avatar ? (
                 <img
                   src={user.avatar}
@@ -271,7 +271,7 @@ export default function Sidebar({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-xs font-bold text-white uppercase">
+                <div className="flex h-full w-full items-center justify-center text-xs font-semibold text-white uppercase">
                   {userInitials}
                 </div>
               )}
@@ -281,7 +281,7 @@ export default function Sidebar({
                 <p className="truncate text-[12px] font-semibold text-white/80">
                   {user?.name || "Loading..."}
                 </p>
-                <p className="truncate text-[10px] text-white/40 capitalize">
+                <p className="truncate text-xs text-white/40 capitalize">
                   {user?.role?.toLowerCase() || "Lecturer"}
                 </p>
               </div>
@@ -290,19 +290,19 @@ export default function Sidebar({
           {!collapsed && (
             <button
               onClick={() => setShowLogoutDialog(true)}
-              className="mt-4 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-white/60 hover:bg-red-500/10 hover:text-red-400 transition-all duration-150"
+              className="mt-4 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-white/60 hover:bg-red-500/10 hover:text-red-400 transition-colors duration-150"
             >
-              <LogOut size={17} />
+              <LogOut size={18} />
               <span>Logout</span>
             </button>
           )}
           {collapsed && (
             <button
               onClick={() => setShowLogoutDialog(true)}
-              className="mt-4 flex w-full justify-center rounded-lg py-2 text-white/60 hover:bg-red-500/10 hover:text-red-400 transition-all duration-150"
+              className="mt-4 flex w-full justify-center rounded-lg py-2 text-white/60 hover:bg-red-500/10 hover:text-red-400 transition-colors duration-150"
               title="Logout"
             >
-              <LogOut size={17} />
+              <LogOut size={18} />
             </button>
           )}
         </div>
@@ -312,7 +312,7 @@ export default function Sidebar({
           onClick={() => setCollapsed(!collapsed)}
           className="hidden lg:flex absolute -right-3 top-18 h-6 w-6 items-center justify-center rounded-full bg-sidebar ring-1 ring-sidebar-border text-sidebar-foreground/60 hover:text-sidebar-foreground transition-colors z-10"
         >
-          {collapsed ? <ChevronRight size={12} /> : <ChevronLeft size={12} />}
+          {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
         </button>
       </aside>
 

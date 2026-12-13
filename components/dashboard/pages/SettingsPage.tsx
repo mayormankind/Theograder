@@ -297,7 +297,7 @@ export default function SettingsPage({}: SettingsPageProps) {
       {/* Error Display */}
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-          <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+          <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
           <div>
             <p className="text-xs font-semibold text-red-800">Error</p>
             <p className="text-xs text-red-600 mt-0.5">{error}</p>
@@ -337,7 +337,7 @@ export default function SettingsPage({}: SettingsPageProps) {
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center gap-6 mb-8 text-center sm:text-left">
               <div className="relative group mx-auto sm:mx-0">
-                 <div className="flex h-20 w-20 items-center justify-center rounded-full bg-linear-to-br from-teal-400 to-blue-500 text-2xl font-bold text-white shadow-md overflow-hidden relative">
+                 <div className="flex h-20 w-20 items-center justify-center rounded-full bg-linear-to-br from-teal-500 to-slate-600 text-2xl font-semibold text-white shadow-md overflow-hidden relative">
                    {avatarUploading ? (
                      <Loader2 className="animate-spin" size={24} />
                    ) : settings.avatar ? (
@@ -372,7 +372,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                 />
               </div>
               <div>
-                <p className="text-base font-bold text-slate-800">
+                <p className="text-base font-semibold text-slate-800">
                   {settings.title} {settings.firstName} {settings.lastName}
                 </p>
                 <p className="text-sm text-slate-500 font-medium">
@@ -459,9 +459,9 @@ export default function SettingsPage({}: SettingsPageProps) {
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2 mb-2">
             {mounted && theme === "dark" ? (
-              <Moon size={15} className="text-teal-500" />
+              <Moon size={16} className="text-teal-500" />
             ) : (
-              <Sun size={15} className="text-teal-500" />
+              <Sun size={16} className="text-teal-500" />
             )}
             <p className="text-sm font-semibold text-slate-800">Appearance</p>
           </div>
@@ -495,7 +495,7 @@ export default function SettingsPage({}: SettingsPageProps) {
         <div className="flex flex-col gap-4">
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center gap-2 mb-5">
-              <Cpu size={15} className="text-teal-500" />
+              <Cpu size={16} className="text-teal-500" />
               <p className="text-sm font-semibold text-slate-800">
                 AI Processing Configuration
               </p>
@@ -507,7 +507,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                   <label className="text-sm font-medium text-slate-700">
                     Confidence Threshold for Auto-Flag
                   </label>
-                  <span className="text-sm font-bold text-teal-600">
+                  <span className="text-sm font-semibold text-teal-600">
                     {settings.confidenceThreshold}%
                   </span>
                 </div>
@@ -589,7 +589,7 @@ export default function SettingsPage({}: SettingsPageProps) {
 
               {/* Model Info */}
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
                   Model Configuration
                 </p>
                 <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
@@ -600,7 +600,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                     { label: "Final Score", value: "Lecturer decides" },
                   ].map((item) => (
                     <div key={item.label}>
-                      <p className="text-[10px] text-slate-400">{item.label}</p>
+                      <p className="text-xs text-slate-400">{item.label}</p>
                       <p className="text-[12px] font-medium text-slate-700 truncate">
                         {item.value}
                       </p>
@@ -616,7 +616,7 @@ export default function SettingsPage({}: SettingsPageProps) {
       {activeTab === "notifications" && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2 mb-5">
-            <Bell size={15} className="text-teal-500" />
+            <Bell size={16} className="text-teal-500" />
             <p className="text-sm font-semibold text-slate-800">
               Notification Preferences
             </p>
@@ -677,7 +677,7 @@ export default function SettingsPage({}: SettingsPageProps) {
       {activeTab === "security" && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2 mb-5">
-            <Shield size={15} className="text-teal-500" />
+            <Shield size={16} className="text-teal-500" />
             <p className="text-sm font-semibold text-slate-800">
               Security Settings
             </p>
@@ -685,7 +685,7 @@ export default function SettingsPage({}: SettingsPageProps) {
           <div className="flex flex-col gap-4">
             {passwordError && (
               <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-                <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+                <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
                 <div>
                   <p className="text-xs font-semibold text-red-800">Error</p>
                   <p className="text-xs text-red-600 mt-0.5">{passwordError}</p>
@@ -698,7 +698,7 @@ export default function SettingsPage({}: SettingsPageProps) {
               { label: "Confirm New Password", key: "confirmPassword" as const, showKey: "confirm" as const },
             ].map((field) => (
               <div key={field.label}>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   {field.label}
                 </label>
                 <div className="relative">
@@ -709,7 +709,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                       setPasswordData({ ...passwordData, [field.key]: e.target.value })
                     }
                     placeholder="••••••••••"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-3 pr-10 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-3 pr-10 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
                   />
                   <button
                     type="button"
@@ -742,7 +742,7 @@ export default function SettingsPage({}: SettingsPageProps) {
       {/* Getting Started — reopen the first-time tour */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex items-center gap-2 mb-2">
-          <Compass size={15} className="text-teal-500" />
+          <Compass size={16} className="text-teal-500" />
           <p className="text-sm font-semibold text-slate-800">
             Getting started
           </p>

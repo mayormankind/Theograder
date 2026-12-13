@@ -21,9 +21,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Find user
+    // Explicit select: a bare findUnique selects every column, so login
+    // breaks (P2022) whenever a migration such as onboardingDismissed
+    // has not been applied yet. Login only needs these fields.
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email: email.toLowerCase() },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatar: true,
+        password: true,
+        isActive: true,
+      },
     });
 
     if (!user) {
@@ -53,7 +64,8 @@ export async function POST(request: NextRequest) {
         data: {
           otpCode: hashedOtp,
           otpExpiresAt: otpExpiresAt
-        }
+        },
+        select: { id: true },
       });
 
       // Send OTP email
@@ -90,7 +102,8 @@ export async function POST(request: NextRequest) {
 
       await prisma.user.update({
         where: { id: user.id },
-        data: { lastLoginAt: new Date() }
+        data: { lastLoginAt: new Date() },
+        select: { id: true },
       });
 
       const { ipAddress, userAgent } = getClientMeta(request);
@@ -160,9 +173,17 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Find user
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email: email.toLowerCase() },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        avatar: true,
+        otpCode: true,
+        otpExpiresAt: true,
+      },
     });
 
     if (!user) {
@@ -189,7 +210,8 @@ export async function PUT(request: NextRequest) {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { otpCode: null, otpExpiresAt: null, lastLoginAt: new Date() }
+      data: { otpCode: null, otpExpiresAt: null, lastLoginAt: new Date() },
+      select: { id: true },
     });
 
     const { ipAddress, userAgent } = getClientMeta(request);

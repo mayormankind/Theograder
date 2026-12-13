@@ -361,7 +361,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
       {/* Error / notice */}
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 p-4">
-          <AlertCircle size={15} className="mt-0.5 shrink-0 text-red-500" />
+          <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500" />
           <div>
             <p className="text-xs font-semibold text-red-800">Notice</p>
             <p className="text-xs text-red-600 mt-0.5">{error}</p>
@@ -379,7 +379,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
 
       {/* Exam selector + rubric readiness */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+        <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
           Associate with Examination
         </label>
         <div className="relative">
@@ -387,7 +387,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
             value={selectedExamId}
             onChange={(e) => { setSelectedExamId(e.target.value); setShowSummary(false); }}
             disabled={examsLoading || exams.length === 0 || running}
-            className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-4 pr-10 text-sm font-medium text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-4 pr-10 text-sm font-medium text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {examsLoading ? (
               <option value="">Loading exams...</option>
@@ -408,12 +408,12 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
         {selectedExam && (
           <div className="mt-3">
             {selectedExam.hasRubric ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-teal-700">
-                <CheckCircle2 size={12} /> Rubric ready{selectedExam.rubricTitle ? `: ${selectedExam.rubricTitle}` : ''}
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700">
+                <CheckCircle2 size={14} /> Rubric ready{selectedExam.rubricTitle ? `: ${selectedExam.rubricTitle}` : ''}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-600">
-                <AlertTriangle size={12} /> No rubric yet — scripts can be uploaded, but grading is disabled until you create one.
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600">
+                <AlertTriangle size={14} /> No rubric yet — scripts can be uploaded, but grading is disabled until you create one.
               </span>
             )}
           </div>
@@ -428,7 +428,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
         onDrop={handleDrop}
         onClick={() => !running && fileInputRef.current?.click()}
         className={cn(
-          'relative flex flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed bg-white px-6 py-10 sm:px-8 sm:py-14 text-center transition-all',
+          'relative flex flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed bg-white px-6 py-10 sm:px-8 sm:py-14 text-center transition-colors',
           running ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
           isDragging
             ? 'border-teal-400 bg-teal-50/50 scale-[1.01]'
@@ -459,13 +459,13 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <span className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-[10px] sm:text-[11px] font-medium text-slate-600">
-            <FileText size={11} /> PDF
+          <span className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
+            <FileText size={14} /> PDF
           </span>
-          <span className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-[10px] sm:text-[11px] font-medium text-slate-600">
-            <ImageIcon size={11} /> JPG / PNG
+          <span className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
+            <ImageIcon size={14} /> JPG / PNG
           </span>
-          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[10px] sm:text-[11px] font-medium text-slate-600">
+          <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
             Max 20MB
           </span>
         </div>
@@ -478,7 +478,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
             <div className="flex items-center gap-2">
               <FolderOpen size={14} className="text-slate-500" />
               <p className="text-sm font-semibold text-slate-800">Files</p>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
                 {files.length}
               </span>
             </div>
@@ -497,31 +497,31 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
                   <div className="flex items-center gap-4 flex-1 min-w-0">
                     <div className={cn(
                       'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                      isImg ? 'bg-slate-50 ring-1 ring-slate-200' : 'bg-blue-50 ring-1 ring-blue-200',
+                      'bg-slate-50 ring-1 ring-slate-200',
                     )}>
                       {isImg ? (
-                        <ImageIcon size={15} className="text-slate-600" />
+                        <ImageIcon size={16} className="text-slate-600" />
                       ) : (
-                        <FileText size={15} className="text-blue-600" />
+                        <FileText size={16} className="text-slate-600" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[13px] font-medium text-slate-800 truncate">{file.name}</p>
                       <div className="flex items-center gap-3 mt-1">
-                        <span className="text-[11px] text-slate-400">{formatSize(file.size)}</span>
+                        <span className="text-xs text-slate-400">{formatSize(file.size)}</span>
                         {file.status === 'uploading' && (
                           <div className="flex items-center gap-2 flex-1 max-w-[140px]">
                             <div className="h-1 w-full rounded-full bg-slate-100">
                               <div
-                                className="h-1 rounded-full bg-blue-400 transition-all"
+                                className="h-1 rounded-full bg-blue-400 transition-[width]"
                                 style={{ width: `${file.progress}%` }}
                               />
                             </div>
-                            <span className="text-[10px] text-slate-400 tabular-nums">{file.progress}%</span>
+                            <span className="text-xs text-slate-400 tabular-nums">{file.progress}%</span>
                           </div>
                         )}
                         {file.status === 'error' && file.errorMessage && (
-                          <span className="text-[11px] text-red-500 truncate max-w-[220px]" title={file.errorMessage}>
+                          <span className="text-xs text-red-500 truncate max-w-[220px]" title={file.errorMessage}>
                             {file.stage === 'grade' ? 'Grading: ' : 'Upload: '}{file.errorMessage}
                           </span>
                         )}
@@ -529,18 +529,18 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
                     </div>
                   </div>
                   <div className="flex items-center justify-between xs:justify-end gap-2 xs:ml-auto">
-                    <span className={cn('flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold ring-1', cfg.bg, cfg.color, cfg.ring)}>
-                      <Icon size={11} className={cfg.spin ? 'animate-spin' : ''} />
+                    <span className={cn('flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1', cfg.bg, cfg.color, cfg.ring)}>
+                      <Icon size={14} className={cfg.spin ? 'animate-spin' : ''} />
                       {cfg.label}
                     </span>
                     {file.status === 'error' && (
                       <button
                         onClick={() => retryFile(file)}
                         disabled={running}
-                        className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-teal-700 bg-teal-50 ring-1 ring-teal-200 hover:bg-teal-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-teal-700 bg-teal-50 ring-1 ring-teal-200 hover:bg-teal-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         title="Retry this file"
                       >
-                        <RefreshCw size={11} /> Retry
+                        <RefreshCw size={14} /> Retry
                       </button>
                     )}
                     {(file.status === 'queued' || file.status === 'error') && !running && (
@@ -598,7 +598,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
               className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-3.5 w-3.5 disabled:opacity-50"
             />
             <span className="inline-flex items-center gap-1">
-              <Zap size={12} /> Grade immediately after upload
+              <Zap size={14} /> Grade immediately after upload
             </span>
           </label>
         </div>

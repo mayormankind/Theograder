@@ -38,20 +38,35 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setMounted(true);
   }, []);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-    document.documentElement.dataset.theme = next;
+  // Instant swap: suppress transitions for the flip frame so every
+  // surface changes in one paint, then restore them next frame so
+  // hover feedback works normally. The dataset write and the React
+  // state update happen in the same handler/commit, so CSS tokens
+  // and context readers (charts, icons) flip together.
+  const applyTheme = useCallback((next: Theme) => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.dataset.theme = next;
     window.localStorage.setItem(STORAGE_KEY, next);
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setThemeState((prev) => {
-      const next = prev === "light" ? "dark" : "light";
-      document.documentElement.dataset.theme = next;
-      window.localStorage.setItem(STORAGE_KEY, next);
-      return next;
+    setThemeState(next);
+    // Force reflow so the no-transition state is committed before
+    // transitions are re-enabled.
+    void root.offsetHeight;
+    window.requestAnimationFrame(() => {
+      root.classList.remove("theme-switching");
     });
   }, []);
+
+  const setTheme = useCallback(
+    (next: Theme) => {
+      applyTheme(next);
+    },
+    [applyTheme],
+  );
+
+  const toggleTheme = useCallback(() => {
+    applyTheme(theme === "light" ? "dark" : "light");
+  }, [applyTheme, theme]);
 
   return (
     <ThemeContext.Provider value={{ theme, mounted, toggleTheme, setTheme }}>

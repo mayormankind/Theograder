@@ -98,7 +98,7 @@ export default function HowItWorks() {
             <div key={index} className={`process-step ${activeStep >= index + 1 ? "active" : ""}`} data-step={index + 1}>
               <div className="step-node">
                 <div className="step-icon"><Icon size={24} /></div>
-                <div className="step-pulse"></div>
+                
               </div>
               <div className="step-content">
                 <h3>{step.title}</h3>

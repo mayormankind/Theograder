@@ -1,34 +1,6 @@
-"use client";
-
-import { useEffect, useRef } from "react";
-import { Brain, Check, FileText, ListChecks, Pen, ShieldCheck, UserPen } from "lucide-react";
+import { Brain, Check, FileText, Flag, ListChecks, Pen, ShieldCheck, UserPen } from "lucide-react";
 
 export default function Features() {
-  const gridRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const cards = gridRef.current?.querySelectorAll<HTMLElement>(".bento-card");
-    if (!cards) return;
-
-    const handleMouseMove = (e: MouseEvent, card: HTMLElement) => {
-      const rect = card.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * 100;
-      const y = ((e.clientY - rect.top) / rect.height) * 100;
-      card.style.setProperty("--mouse-x", `${x}%`);
-      card.style.setProperty("--mouse-y", `${y}%`);
-    };
-
-    cards.forEach((card) => {
-      card.addEventListener("mousemove", (e) => handleMouseMove(e, card));
-    });
-
-    return () => {
-      cards.forEach((card) => {
-        card.removeEventListener("mousemove", (e) => handleMouseMove(e, card));
-      });
-    };
-  }, []);
-
   return (
     <section className="features" id="features">
       <div className="container">
@@ -37,18 +9,17 @@ export default function Features() {
           <h2 className="section-title">
             Everything you need to
             <br />
-            grade with intelligence
+            grade theory scripts
           </h2>
           <p className="section-desc">
-            Five powerful capabilities working together to transform how
-            Nigerian universities assess theory examinations.
+            Five capabilities that take a pile of handwritten scripts to a result sheet you can defend, mark by mark.
           </p>
         </div>
         <div
           className="bento-grid"
           data-animate="fade-up"
           data-delay="200"
-          ref={gridRef}
+         
         >
           {/* Large card: OCR */}
           <div className="bento-card bento-large">
@@ -62,7 +33,7 @@ export default function Features() {
                     <div className="ocr-line" style={{ width: "60%" }}></div>
                     <div className="ocr-line" style={{ width: "80%" }}></div>
                     <div className="ocr-line" style={{ width: "45%" }}></div>
-                    <div className="ocr-scan-line"></div>
+                    
                   </div>
                   <div className="ocr-arrow">
                     <svg width="40" height="24" viewBox="0 0 40 24" fill="none">
@@ -144,7 +115,7 @@ export default function Features() {
                 </div>
               </div>
               <div className="bento-info">
-                <div className="bento-icon-wrap icon-blue">
+                <div className="bento-icon-wrap">
                   <ListChecks size={18} />
                 </div>
                 <h3>Rubric-Based Grading</h3>
@@ -171,7 +142,7 @@ export default function Features() {
                     <span>Model Answer</span>
                   </div>
                   <div className="semantic-node node-3">
-                    <span>0.87</span>
+                    <span>Matched</span>
                   </div>
                   <svg className="semantic-lines" viewBox="0 0 300 200">
                     <line
@@ -205,7 +176,7 @@ export default function Features() {
                 </div>
               </div>
               <div className="bento-info">
-                <div className="bento-icon-wrap icon-purple">
+                <div className="bento-icon-wrap">
                   <Brain size={18} />
                 </div>
                 <h3>Semantic Similarity</h3>
@@ -222,56 +193,23 @@ export default function Features() {
           <div className="bento-card bento-small">
             <div className="bento-card-inner">
               <div className="bento-visual confidence-visual">
-                <div className="confidence-gauge">
-                  <svg viewBox="0 0 120 120" className="gauge-svg">
-                    <circle
-                      cx="60"
-                      cy="60"
-                      r="50"
-                      stroke="var(--border-color)"
-                      strokeWidth="8"
-                      fill="none"
-                    />
-                    <circle
-                      cx="60"
-                      cy="60"
-                      r="50"
-                      stroke="url(#gauge-grad)"
-                      strokeWidth="8"
-                      fill="none"
-                      strokeDasharray="314"
-                      strokeDashoffset="31"
-                      strokeLinecap="round"
-                      transform="rotate(-90 60 60)"
-                      className="gauge-progress"
-                    />
-                    <defs>
-                      <linearGradient
-                        id="gauge-grad"
-                        x1="0"
-                        y1="0"
-                        x2="1"
-                        y2="1"
-                      >
-                        <stop stopColor="#0f766e" />
-                        <stop offset="1" stopColor="#2dd4a8" />
-                      </linearGradient>
-                    </defs>
-                  </svg>
-                  <div className="gauge-value">
-                    <span className="gauge-number">91</span>
-                    <span className="gauge-percent">%</span>
-                  </div>
+                <div className="mx-auto max-w-xs rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-left text-sm leading-snug text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <Flag size={16} aria-hidden="true" />
+                    Needs review
+                  </span>
+                  Uncertain scores wait in your review queue with the reason
+                  attached, instead of being finalised quietly.
                 </div>
               </div>
               <div className="bento-info">
-                <div className="bento-icon-wrap icon-amber">
+                <div className="bento-icon-wrap">
                   <ShieldCheck size={18} />
                 </div>
                 <h3>Confidence & Explainability</h3>
                 <p>
-                  Every score comes with a confidence rating and detailed
-                  explanation of why marks were awarded or deducted.
+                  Every score comes with an explanation of which rubric points
+                  matched, partly matched or were missing.
                 </p>
               </div>
             </div>
@@ -315,7 +253,7 @@ export default function Features() {
                 </div>
               </div>
               <div className="bento-info">
-                <div className="bento-icon-wrap icon-red">
+                <div className="bento-icon-wrap">
                   <UserPen size={18} />
                 </div>
                 <h3>Lecturer Review & Override</h3>

@@ -11,6 +11,8 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Flag,
   FileText,
   MinusCircle,
@@ -57,6 +59,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const [storedTotal, setStoredTotal] = useState<number | null>(null);
   const [storedMax, setStoredMax] = useState<number | null>(null);
   const [activeKey, setActiveKey] = useState<string>("");
+  // Mobile only: counted/not-counted summary starts collapsed so the
+  // answer gets the screen height; running total stays visible.
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
   // Round to 2dp for display; avoids float artefacts like 59.999999.
   const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -361,6 +366,21 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
     ? results.find((r) => `${r.questionId}-${r.partLabel}` === activeKey)
     : undefined;
 
+  // Natural question order for the mobile sticky chips and prev/next,
+  // regardless of counted/not-counted grouping in the sidebar.
+  const sortedResults = [...results].sort(
+    (a, b) =>
+      a.questionNumber - b.questionNumber ||
+      String(a.partLabel ?? "").localeCompare(String(b.partLabel ?? "")),
+  );
+  const activeIndex = sortedResults.findIndex(
+    (r) => `${r.questionId}-${r.partLabel}` === activeKey,
+  );
+  const goToQuestion = (index: number) => {
+    const target = sortedResults[index];
+    if (target) setActiveKey(`${target.questionId}-${target.partLabel}`);
+  };
+
   const renderQuestionRow = (result: GradingResult) => {
     const key = `${result.questionId}-${result.partLabel}`;
     const isActive = activeKey === key;
@@ -373,7 +393,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       <div
         key={key}
         className={cn(
-          "px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
+          "px-4 md:px-6 py-3.5 cursor-pointer border-l-2 transition-colors select-none hover:bg-slate-100/50",
           isActive
             ? "bg-teal-50/40 border-teal-500 font-semibold"
             : "border-transparent text-slate-600",
@@ -493,27 +513,30 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   return (
     <div className="flex flex-col gap-0 h-full w-full bg-white animate-in fade-in duration-300">
       {/* Breadcrumb / Back navigation */}
-      <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-200 bg-white text-sm shrink-0">
-        <button
-          onClick={() => onNavigate("scripts")}
-          className="inline-flex items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800 transition-colors"
-        >
-          <ArrowLeft size={16} className="opacity-75" />
-          Scripts
-        </button>
-        <ChevronRight size={14} className="text-slate-300" />
-        <span className="font-semibold text-slate-700">Review Script</span>
+      <div className="flex flex-col gap-3 px-4 py-3 border-b border-slate-200 bg-white text-sm shrink-0 md:flex-row md:items-center md:gap-2 md:px-6">
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <button
+            onClick={() => onNavigate("scripts")}
+            className="inline-flex items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800 transition-colors"
+          >
+            <ArrowLeft size={16} className="opacity-75" />
+            Scripts
+          </button>
+          <ChevronRight size={14} className="text-slate-300" />
+          <span className="font-semibold text-slate-700">Review Script</span>
+        </div>
         {studentId && studentId !== "Not extracted" && (
-          <span className="font-mono tabular-nums text-xs text-slate-400 truncate">
-            · {studentId}
+          <span className="font-mono tabular-nums text-xs text-slate-400 break-all">
+            <span className="hidden md:inline">· </span>
+            {studentId}
           </span>
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 md:ml-auto md:flex md:items-center">
           <button
             type="button"
             onClick={() => window.open("/api/results?export=csv", "_blank", "noopener,noreferrer")}
             title="Exports all results, not just this script"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 md:py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
           >
             Export CSV
           </button>
@@ -521,7 +544,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             type="button"
             onClick={() => window.open("/api/results?export=pdf", "_blank", "noopener,noreferrer")}
             title="Exports all results, not just this script"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 md:py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
           >
             Export PDF
           </button>
@@ -529,12 +552,12 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       </div>
 
       {/* Master Detail Inner Body */}
-      <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden">
+      <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
         {/* Sidebar Area */}
-        <div className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-slate-200 bg-[#f8fafc] flex flex-col justify-between py-6 shrink-0 overflow-y-auto">
+        <div className="w-full md:w-[280px] border-b md:border-b-0 md:border-r border-slate-200 bg-[#f8fafc] flex flex-col md:justify-between py-4 md:py-6 shrink-0 md:overflow-y-auto">
           <div>
             {/* Sidebar Header (Course Meta) */}
-            <div className="px-6 pb-4 border-b border-slate-200/80 mb-4">
+            <div className="px-4 md:px-6 pb-4 border-b border-slate-200/80 mb-4">
               {courseCode && (
                 <div className="text-lg font-semibold text-slate-800 tracking-tight uppercase">
                   {courseCode}
@@ -622,7 +645,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
 
             {/* Interactive Navigation List, grouped by whether each
                 answer counts toward the total */}
-            <div className="flex flex-col gap-0.5">
+            <div className="hidden md:flex flex-col gap-0.5">
               <p className="px-6 pt-1 pb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                 Counted in total
               </p>
@@ -639,8 +662,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
           </div>
 
           {/* Sidebar Running Total Box */}
-          <div className="mx-4 p-4 bg-teal-50/50 border border-teal-100 rounded-xl shadow-sm select-none">
-            <div className="flex justify-between items-center">
+          <div className="mx-4 mt-4 md:mt-0 p-4 bg-teal-50/50 border border-teal-100 rounded-xl shadow-sm select-none">
+            <div className="flex justify-between items-center gap-3">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Running Total
               </span>
@@ -656,11 +679,82 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 Answers under &quot;Not counted&quot; are not included.
               </p>
             )}
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((open) => !open)}
+              aria-expanded={summaryOpen}
+              className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-white/70 px-3 py-2 text-xs font-semibold text-teal-700 md:hidden"
+            >
+              {summaryOpen ? "Hide counted summary" : "Show counted summary"}
+              {summaryOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+            {summaryOpen && (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-white py-1 md:hidden">
+                <p className="px-4 pt-2 pb-1 text-xs font-medium text-slate-500">
+                  Counted in total
+                </p>
+                {countedResults.map(renderQuestionRow)}
+                {notCountedResults.length > 0 && (
+                  <>
+                    <p className="px-4 pt-3 pb-1 text-xs font-medium text-slate-500">
+                      Not counted
+                    </p>
+                    {notCountedResults.map(renderQuestionRow)}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
+        {/* Mobile sticky question selector: always reachable while the
+            answer scrolls underneath it. Desktop keeps the sidebar list. */}
+        <div className="sticky top-0 z-20 flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2.5 shrink-0 md:hidden">
+          {sortedResults.map((result) => {
+            const key = `${result.questionId}-${result.partLabel}`;
+            const isActive = activeKey === key;
+            const counted = result.countedInTotal !== false;
+            const flagged = result.needsReview || result.suspectedMergedAnswer;
+            const chipScore =
+              overrides[key] !== undefined
+                ? parseFloat(overrides[key]) || 0
+                : result.score;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveKey(key)}
+                aria-current={isActive ? "true" : undefined}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold font-mono tabular-nums transition-colors",
+                  isActive
+                    ? "border-teal-600 bg-teal-600 text-white"
+                    : counted
+                      ? "border-slate-200 bg-white text-slate-700"
+                      : "border-slate-200 bg-slate-50 text-slate-400",
+                )}
+              >
+                Q{result.questionNumber}
+                {result.partLabel ? result.partLabel : ""}
+                <span className={isActive ? "text-teal-50" : "text-slate-400"}>
+                  {round2(chipScore)}/{result.maxScore}
+                </span>
+                {counted && !flagged && (
+                  <Check size={12} className={isActive ? "text-white" : "text-teal-600"} />
+                )}
+                {flagged && (
+                  <span
+                    aria-label="Needs review"
+                    className="h-2 w-2 rounded-full bg-amber-500"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Main Detail Content Area */}
-        <div className="flex-1 flex flex-col p-6 overflow-y-auto bg-white min-w-0">
+        <div className="flex-1 flex flex-col p-4 md:p-6 md:overflow-y-auto bg-white min-w-0">
           {activePart ? (
             <div className="flex-1 flex flex-col min-w-0">
               {flaggedResults.length > 0 && (
@@ -785,7 +879,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               {/* Grading Breakdown Block */}
               <div className="grading-breakdown border border-slate-200 rounded-xl bg-slate-50/50 overflow-hidden shadow-sm flex-1 flex flex-col mb-6">
                 {/* Breakdown Top Info Row */}
-                <div className="breakdown-header flex justify-between items-center px-6 py-4 bg-white border-b border-slate-200">
+                <div className="breakdown-header flex justify-between items-center px-4 md:px-6 py-4 bg-white border-b border-slate-200">
                   <h4 className="text-sm font-semibold text-slate-800">
                     AI Concept Verification
                   </h4>
@@ -841,7 +935,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     return (
                       <div
                         key={`${item.status}-${idx}`}
-                        className="concept-item flex items-start justify-between gap-4 px-6 py-4 transition-colors hover:bg-slate-50/30"
+                        className="concept-item flex items-start justify-between gap-3 md:gap-4 px-4 md:px-6 py-4 transition-colors hover:bg-slate-50/30"
                       >
                         <div
                           className={`concept-status ${statusConfig.iconClass} text-base shrink-0 mt-0.5`}
@@ -856,7 +950,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                             {statusConfig.explanation}
                           </span>
                         </div>
-                        <div className="concept-sim flex items-center gap-3 shrink-0 select-none">
+                        <div className="concept-sim hidden sm:flex items-center gap-3 shrink-0 select-none">
                           <div className="sim-bar w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
                             <div
                               className={`sim-fill h-full ${statusConfig.barClass} rounded-full`}
@@ -889,7 +983,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
 
                 {/* Interactive Score Override & Comment boxes */}
                 {showOverride[activeKey] && (
-                  <div className="mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60 flex flex-col gap-3 animate-in fade-in duration-200">
+                  <div className="mx-4 md:mx-6 mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/60 flex flex-col gap-3 animate-in fade-in duration-200">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-2 text-amber-800 select-none">
                         <Pen size={14} />
@@ -960,11 +1054,11 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 )}
 
                 {/* Grading Bottom Actions Bar (Mockup Style) */}
-                <div className="flex items-center gap-2.5 px-6 py-4 border-t border-slate-200 bg-slate-50 select-none">
+                <div className="flex items-center gap-2.5 px-4 md:px-6 py-4 border-t border-slate-200 bg-slate-50 select-none">
                   <button
                     onClick={handleFinalize}
                     disabled={finalizeBlocked}
-                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs text-white bg-teal-600 shadow-sm transition-colors hover:bg-teal-700 disabled:opacity-50"
+                    className="flex flex-1 sm:flex-none items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs text-white bg-teal-600 shadow-sm transition-colors hover:bg-teal-700 disabled:opacity-50"
                   >
                     {finalizing ? (
                       <Loader2 size={14} className="animate-spin" />
@@ -981,7 +1075,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                       }))
                     }
                     className={cn(
-                      "flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs transition-colors border border-amber-200",
+                      "flex flex-1 sm:flex-none items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-xs transition-colors border border-amber-200",
                       showOverride[activeKey]
                         ? "bg-amber-100 text-amber-800"
                         : "bg-amber-50/50 text-amber-700 hover:bg-amber-50"
@@ -1011,7 +1105,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
               )}
 
               {/* Bottom Finalize Button Box */}
-              <div className="flex items-center justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 pt-5 mt-auto bg-white select-none">
                 <div>
                   <p className="text-sm font-semibold text-slate-800">
                     {totalsDisagree
@@ -1030,7 +1124,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                 <button
                   onClick={handleFinalize}
                   disabled={finalizeBlocked}
-                  className="flex items-center gap-2 rounded-lg bg-[#0f1f3d] hover:bg-[#162b52] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
+                  className="flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] hover:bg-[#162b52] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
                 >
                   {finalizing ? (
                     <Loader2 size={14} className="animate-spin" />
@@ -1038,6 +1132,32 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
                     <ArrowRight size={14} />
                   )}
                   {finalizing ? "Finalizing..." : "Finalize & Approve Script"}
+                </button>
+              </div>
+
+              {/* Previous / next question: move through the script
+                  without scrolling back to the selector. */}
+              <div className="mt-4 flex items-center justify-between gap-3 select-none">
+                <button
+                  type="button"
+                  onClick={() => goToQuestion(activeIndex - 1)}
+                  disabled={activeIndex <= 0}
+                  className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ChevronLeft size={14} />
+                  Previous question
+                </button>
+                <span className="shrink-0 text-xs font-medium text-slate-400 font-mono tabular-nums">
+                  {activeIndex + 1} of {sortedResults.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => goToQuestion(activeIndex + 1)}
+                  disabled={activeIndex >= sortedResults.length - 1}
+                  className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Next question
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>

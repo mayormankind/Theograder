@@ -1,8 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Geist, Newsreader } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toast";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
+import PwaInstall from "@/components/pwa/PwaInstall";
+import {
+  PWA_APPLE_ICON,
+  PWA_BACKGROUND_COLOR,
+  PWA_SHORT_NAME,
+  PWA_THEME_COLOR,
+} from "@/lib/pwa";
 import { cn } from "@/lib/utils";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
@@ -37,6 +44,28 @@ export const metadata: Metadata = {
     "rubric scoring",
     "vision OCR",
     "assessment automation",
+  ],
+  // Installable PWA: manifest comes from app/manifest.ts; these cover iOS,
+  // which reads Apple-specific tags instead of the manifest.
+  applicationName: PWA_SHORT_NAME,
+  appleWebApp: {
+    capable: true,
+    title: PWA_SHORT_NAME,
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    apple: [{ url: PWA_APPLE_ICON, sizes: "180x180", type: "image/png" }],
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
+    "apple-mobile-web-app-capable": "yes",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: PWA_BACKGROUND_COLOR },
+    { media: "(prefers-color-scheme: dark)", color: PWA_THEME_COLOR },
   ],
 };
 
@@ -89,6 +118,7 @@ export default function RootLayout({
         <ThemeProvider>
           {children}
           <Toaster richColors position="top-right" />
+          <PwaInstall />
         </ThemeProvider>
       </body>
     </html>

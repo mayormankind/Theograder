@@ -370,7 +370,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   // regardless of counted/not-counted grouping in the sidebar.
   const sortedResults = [...results].sort(
     (a, b) =>
-      a.questionNumber - b.questionNumber ||
+      Number(a.questionNumber) - Number(b.questionNumber) ||
       String(a.partLabel ?? "").localeCompare(String(b.partLabel ?? "")),
   );
   const activeIndex = sortedResults.findIndex(

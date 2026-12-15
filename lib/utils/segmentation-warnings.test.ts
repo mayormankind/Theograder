@@ -36,6 +36,18 @@ describe("extractReviewFlags", () => {
     assert.equal(reviewFlagFor(flags, "Q1").needsReview, false);
   });
 
+  test("merged-into label is flagged, clean labels are not", () => {
+    const flags = extractReviewFlags({
+      questions: [{ question: "Q1" }, { question: "Q2" }, { question: "Q5" }],
+      segmentation_warnings: [
+        { question: "2", suspected_merged_into: "5", reason: "Heading inside Q5." },
+      ],
+    });
+    assert.equal(reviewFlagFor(flags, "Q2").needsReview, true);
+    assert.equal(reviewFlagFor(flags, "Q5").needsReview, true);
+    assert.equal(reviewFlagFor(flags, "Q1").needsReview, false);
+  });
+
   test("unscoped top-level warning applies to every question", () => {
     const flags = extractReviewFlags({
       questions: [{ question: "Q1" }],

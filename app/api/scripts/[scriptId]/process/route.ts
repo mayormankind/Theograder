@@ -20,6 +20,12 @@ import {
 import { logActivity } from '@/lib/services/activity-log';
 
 import { normalizeMatric, isValidMatric } from "@/lib/utils/matric";
+import {
+  validateRubric,
+  validateSegments,
+  validateGrade,
+  type GuardrailFailure,
+} from "@/lib/utils/grading-guardrails";
 
 // POST /api/scripts/[scriptId]/process - Process a single script (OCR, segment, grade)
 export async function POST(
@@ -28,6 +34,38 @@ export async function POST(
 ) {
   const { scriptId } = await params;
   const AI_SERVICE_URL = process.env.AI_SERVICE_URL;
+
+  // `force` only overrides the catastrophic-drop guard, after the
+  // lecturer has seen the old and new scores and chosen to replace.
+  // It never overrides segmentation/grade sanity checks.
+  const requestBody = await request.json().catch(() => ({}));
+  const forceRegrade = requestBody?.force === true;
+
+  // Current stored result, read before anything can replace it. Every
+  // guardrail failure below preserves this row untouched; the script
+  // status also returns to PROCESSED when one exists, so a failed
+  // regrade never makes a graded script look ungraded.
+  let previousResult: { totalScore: number; maxScore: number } | null = null;
+
+  const guardrailResponse = async (failure: GuardrailFailure) => {
+    await prisma.script
+      .update({
+        where: { id: scriptId },
+        data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
+      })
+      .catch(() => {});
+    return NextResponse.json(
+      {
+        error: failure.message,
+        code: failure.code,
+        transient: failure.transient,
+        preservedPrevious: Boolean(previousResult),
+        previousTotalScore: previousResult?.totalScore ?? null,
+        previousMaxScore: previousResult?.maxScore ?? null,
+      },
+      { status: failure.status },
+    );
+  };
 
   try {
     const session = await requireAuth(request);
@@ -62,6 +100,12 @@ export async function POST(
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
     }
 
+    previousResult = await prisma.result.findFirst({
+      where: { scriptId: script.id },
+      orderBy: { gradedAt: "desc" },
+      select: { totalScore: true, maxScore: true },
+    });
+
     const rubric = script.exam.rubrics?.[0];
 
     if (!rubric || !rubric.questions || rubric.questions.length === 0) {
@@ -73,6 +117,12 @@ export async function POST(
         { status: 400 },
       );
     }
+
+    // Refuse an ungradeable rubric before touching status or storage:
+    // a question with no points / bad weights / bad labels would
+    // otherwise come back as silent zeros and replace a real result.
+    const rubricFailure = validateRubric(rubric.questions);
+    if (rubricFailure) return guardrailResponse(rubricFailure);
 
     // Fetch user preferences for auto-flagging and confidence threshold
     const userSettings = await prisma.user.findUnique({
@@ -265,10 +315,30 @@ export async function POST(
     });
 
     if (!segmentResponse.ok) {
-      throw new Error(`Segmentation failed: ${segmentResponse.statusText}`);
+      const detail = await segmentResponse.text().catch(() => "");
+      if (segmentResponse.status === 503 || segmentResponse.status === 422) {
+        return guardrailResponse({
+          code: "SEGMENTATION_SERVICE_FAILED",
+          message:
+            "The AI service could not separate this script into answers, so it was NOT graded and any previous result is unchanged. Please retry in a moment.",
+          status: segmentResponse.status,
+          transient: segmentResponse.status === 503,
+        });
+      }
+      throw new Error(`Segmentation failed: ${detail || segmentResponse.statusText}`);
     }
 
     const segments = (await segmentResponse.json()) as Record<string, string>;
+
+    // An "Uncategorized" blob or zero recognised answers on a
+    // substantial script grades everything 0. Fail here, before the
+    // grade call and long before the previous result is deleted.
+    const segmentFailure = validateSegments(
+      segments,
+      expectedLabels,
+      extractedText,
+    );
+    if (segmentFailure) return guardrailResponse(segmentFailure);
 
     // ── STAGE 3: GRADING ──────────────────────────────────
     // Build rubric payload in the shape FastAPI /grade expects
@@ -312,24 +382,28 @@ export async function POST(
         (transientErr as unknown as { transient: boolean }).transient = true;
         throw transientErr;
       }
+      if (gradeResponse.status === 422) {
+        return guardrailResponse({
+          code: "GRADE_SERVICE_REJECTED",
+          message:
+            "The AI service rejected this grading request (the rubric may be incomplete), so the script was NOT graded and any previous result is unchanged.",
+          status: 422,
+          transient: false,
+        });
+      }
       throw new Error(`Grading failed: ${errorText}`);
     }
 
     const gradeData = await gradeResponse.json();
 
     if (!gradeData.questions || gradeData.questions.length === 0) {
-      await prisma.script.update({
-        where: { id: scriptId },
-        data: { status: "UPLOADED" },
+      return guardrailResponse({
+        code: "GRADE_EMPTY",
+        message:
+          "Grading produced no question results. This usually means the rubric is empty or the OCR text could not be matched to any rubric questions. The script was NOT graded, any previous result is unchanged, and it can be retried.",
+        status: 422,
+        transient: false,
       });
-      return NextResponse.json(
-        {
-          error:
-            "Grading produced no question results. This usually means the rubric is empty or the OCR text could not be matched to any rubric questions. The script was NOT graded and can be retried.",
-          transient: false,
-        },
-        { status: 422 },
-      );
     }
 
     // ── APPLY ANSWER SELECTION ──────────────────────
@@ -403,6 +477,20 @@ export async function POST(
     const avgConfidencePct = Math.round(avgConfidence * 100);
     const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;
     const resultStatus = isFlagged ? "PENDING" : "APPROVED";
+
+    // Last check before the delete-and-replace transaction: answer
+    // coverage, all-zero-on-substantial-text, score ranges and the
+    // catastrophic-drop guard against the previous result.
+    const gradeFailure = validateGrade({
+      questions: gradeData.questions,
+      rubric: rubric.questions,
+      segments,
+      extractedText,
+      newTotal: totalScore,
+      previous: previousResult,
+      force: forceRegrade,
+    });
+    if (gradeFailure) return guardrailResponse(gradeFailure);
 
     // Segmentation warnings from the AI service (per-question
     // needs_review/review_reason and/or top-level
@@ -614,13 +702,14 @@ export async function POST(
   } catch (error: unknown) {
     console.error(`Processing failed for script ${scriptId}:`, error);
 
-    // Mark script as UPLOADED so it can be retried. We deliberately do NOT
-    // persist a zero-score Result on failure — an ungraded script must never
-    // look like a student who scored 0.
+    // Mark script retryable. We deliberately do NOT persist a zero-score
+    // Result on failure — an ungraded script must never look like a
+    // student who scored 0. When a previous result exists the script
+    // goes back to PROCESSED, because that result is still current.
     await prisma.script
       .update({
         where: { id: scriptId },
-        data: { status: "UPLOADED" },
+        data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
       })
       .catch(() => {});
 

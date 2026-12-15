@@ -271,11 +271,11 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
         {showNotifs && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setShowNotifs(false)} />
-            <div className="absolute right-0 top-12 z-50 w-80 rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 bg-slate-50">
+            <div className="absolute right-0 top-12 z-50 w-80 rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3 bg-muted/50">
                 <div>
-                  <p className="text-xs font-semibold text-slate-800">Notifications</p>
-                  <p className="text-xs text-slate-400 font-medium">{unreadCount} unread items</p>
+                  <p className="text-xs font-semibold text-popover-foreground">Notifications</p>
+                  <p className="text-xs text-muted-foreground font-medium">{unreadCount} unread items</p>
                 </div>
                 {unreadCount > 0 && (
                   <button
@@ -299,17 +299,17 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
                       key={n.id}
                       onClick={() => handleMarkAsRead(n.id, n.link)}
                       className={cn(
-                        "flex items-start gap-3 px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer border-b border-slate-50",
+                        "flex items-start gap-3 px-4 py-3 hover:bg-accent transition-colors cursor-pointer border-b border-border/60",
                         !n.read && "bg-teal-50/20"
                       )}
                     >
                       <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", getTypeColor(n.type))} />
                       <div className="flex-1 min-w-0">
-                        <p className={cn("text-xs text-slate-700 truncate", !n.read ? "font-semibold" : "font-medium")}>
+                        <p className={cn("text-xs text-popover-foreground truncate", !n.read ? "font-semibold" : "font-medium")}>
                           {n.title}
                         </p>
-                        <p className="text-xs text-slate-400 line-clamp-2 mt-0.5">{n.message}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium font-mono tabular-nums mt-1">{formatTime(n.createdAt)}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{n.message}</p>
+                        <p className="text-xs text-muted-foreground font-medium font-mono tabular-nums mt-1">{formatTime(n.createdAt)}</p>
                       </div>
                     </div>
                   ))

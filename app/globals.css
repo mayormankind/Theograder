@@ -90,23 +90,27 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  /* Light tokens join the marking-desk cream family (paper #faf7f1,
+     raised #fffdf8, rule #e7e0d2) instead of stock shadcn white/grey,
+     so popovers, cards and muted surfaces match the dashboard page
+     (#f7f5f0) rather than sitting on it as pure-white slabs. */
+  --background: #f7f5f0;
+  --foreground: #0f1f3d;
+  --card: #fffdf8;
+  --card-foreground: #0f1f3d;
+  --popover: #fffdf8;
+  --popover-foreground: #0f1f3d;
   --primary: oklch(0.155 0.045 254);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --secondary: #f3eee3;
+  --secondary-foreground: #0f1f3d;
+  --muted: #f3eee3;
+  --muted-foreground: #5b6b82;
+  --accent: #f7f2e7;
+  --accent-foreground: #0f1f3d;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --border: #e7e0d2;
+  --input: #ddd2bd;
   --ring: oklch(0.6 0.118 185);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
@@ -166,7 +170,10 @@ input[type="number"]::-webkit-outer-spin-button {
   --primary-foreground: #06231f;
   --secondary: #1c2f28;
   --secondary-foreground: #dde3d5;
-  --muted: #182820;
+  /* Muted is the raised step (#1c2f28), one step above card/popover,
+     so bg-muted and bg-muted/50 footers stay visible on a card
+     instead of matching the popover colour exactly. */
+  --muted: #1c2f28;
   --muted-foreground: #aebba9;
   --accent: #1c2f28;
   --accent-foreground: #f2f0e6;
@@ -247,8 +254,6 @@ html[data-theme="dark"]
     .divide-slate-50 > :not([hidden]) ~ :not([hidden]),
     .divide-slate-200\/80 > :not([hidden]) ~ :not([hidden]),
     .ring-slate-200,
-    .border-red-100, .border-red-200,
-    .border-amber-100, .border-amber-200, .border-amber-300,
     .border-blue-100, .border-blue-200,
     .border-teal-100, .border-teal-200, .border-teal-300,
     .border-emerald-100
@@ -258,8 +263,57 @@ html[data-theme="dark"]
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
-  :is(.ring-teal-100, .ring-teal-200, .ring-amber-200, .ring-blue-200, .ring-red-200, .ring-emerald-100, .ring-green-100, .ring-orange-200, .ring-amber-100, .ring-blue-100) {
+  :is(.ring-teal-100, .ring-teal-200, .ring-blue-200, .ring-emerald-100, .ring-green-100, .ring-orange-200, .ring-blue-100) {
   --tw-ring-color: #2e4038;
+}
+/* Warning/danger borders keep their meaning in dark instead of
+   collapsing to the green ramp border: amber stays amber (Results
+   needs-review panels), red stays red. Opacity variants included,
+   they were previously not remapped at all and stayed pale. */
+html[data-theme="dark"]
+  :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.border-amber-100, .border-amber-200, .border-amber-300, .border-amber-200\/60, .border-amber-200\/80, .border-amber-300\/25) {
+  border-color: rgba(217, 164, 65, 0.4);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.ring-amber-100, .ring-amber-200) {
+  --tw-ring-color: rgba(217, 164, 65, 0.4);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  :is(.border-red-100, .border-red-200) {
+  border-color: rgba(248, 113, 113, 0.4);
+}
+html[data-theme="dark"]
+  :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
+  .ring-red-200 {
+  --tw-ring-color: rgba(248, 113, 113, 0.4);
+}
+/* Self-matching portal slots: the remap rules above only reach
+   DESCENDANTS of a slot, so a slot element that itself carries a
+   light utility (confirm dialog's bg-white/border-slate-200 on
+   alert-dialog-content) stayed white while its title/description
+   descendants turned pale. Match the slot itself too. */
+html[data-theme="dark"]
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"]):is(.bg-white, .bg-slate-50, .bg-\[\#f8fafc\], .bg-\[\#fffdf8\], .bg-\[\#faf7f1\]) {
+  background-color: #14231e;
+}
+html[data-theme="dark"]
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"]):is(.bg-slate-100, .bg-slate-200) {
+  background-color: #1c2f28;
+}
+html[data-theme="dark"]
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"]):is(.border-slate-100, .border-slate-200, .border-slate-300, .border-\[\#e3ddd0\]) {
+  border-color: #2e4038;
+}
+html[data-theme="dark"]
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"]):is(.text-slate-800, .text-slate-900, .text-slate-700, .text-black) {
+  color: #f2f0e6;
+}
+html[data-theme="dark"]
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"]):is(.text-slate-600, .text-slate-500) {
+  color: #aebba9;
 }
 html[data-theme="dark"]
   :is(.dashboard-shell, .demo-shell, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="sheet-content"], [data-slot="select-content"])
@@ -351,12 +405,39 @@ body {
   letter-spacing: -0.01em;
   line-height: 1.3;
 }
-/* Onboarding tour popover matches app typography in both themes */
-.driver-popover {
+/* Onboarding tour popover matches app typography in both themes.
+   Specificity matters: driver.css is imported by OnboardingTour.tsx,
+   so it loads after globals.css and wins equal-specificity rules.
+   The two-class selector below (popover + our popoverClass) beats
+   driver.css's single .driver-popover, which otherwise kept the
+   tour card white with dark text in dark mode. */
+.driver-popover.theograder-tour-popover {
   font-family: var(--tg-font-sans);
   border-radius: var(--tg-radius-card);
   background: var(--popover);
   color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+/* Arrow is a CSS triangle: driver.css colours the border facing the
+   target white. Match each side to the popover surface. */
+.driver-popover.theograder-tour-popover .driver-popover-arrow-side-left {
+  border-left-color: var(--popover);
+}
+.driver-popover.theograder-tour-popover .driver-popover-arrow-side-right {
+  border-right-color: var(--popover);
+}
+.driver-popover.theograder-tour-popover .driver-popover-arrow-side-top {
+  border-top-color: var(--popover);
+}
+.driver-popover.theograder-tour-popover .driver-popover-arrow-side-bottom {
+  border-bottom-color: var(--popover);
+}
+/* Settings toggle knob stays cream in both themes. It used bg-white,
+   which the dark dashboard remap turned into the card colour, so the
+   knob vanished against the track. */
+.toggle-knob {
+  background-color: #fffdf8;
 }
 .driver-popover-title {
   font-size: 0.9375rem;
@@ -381,6 +462,15 @@ body {
   font-size: 13px;
   line-height: 1.5;
   color: var(--muted-foreground);
+}
+
+/* Footer buttons: driver.css paints them white with a grey border,
+   which stayed white in dark mode. Token surface instead; the Next
+   rule below repaints the primary action teal. */
+.theograder-tour-popover .driver-popover-footer-btn {
+  background-color: var(--muted);
+  border-color: var(--border);
+  color: var(--popover-foreground);
 }
 
 .theograder-tour-popover .driver-popover-next-btn {

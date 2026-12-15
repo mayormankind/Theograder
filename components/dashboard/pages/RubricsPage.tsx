@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   HelpCircle,
   Edit3,
-  X,
   AlertCircle,
   ClipboardList,
   Upload,
@@ -20,6 +19,14 @@ import type { Page } from '@/types';
 import { rubricsApi, type Rubric } from '@/lib/api/rubrics';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 
 interface Exam {
@@ -379,70 +386,78 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
         </div>
       </div>
 
-      {/* Link to Exam Modal */}
-      {showLinkModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 max-w-md w-full mx-4">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-slate-800">Link Rubric to Exam</h3>
-              <button
-                onClick={() => {
-                  setShowLinkModal(false);
-                  setLinkingRubric(null);
-                  setSelectedExamId('');
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-700 mb-2">
-                Select Exam
-              </label>
-              <select
-                value={selectedExamId}
-                onChange={(e) => setSelectedExamId(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-teal-400 focus:bg-white focus:ring-2 focus:ring-teal-100 transition-colors"
-              >
-                <option value="">Choose an exam...</option>
-                {exams.map((exam) => (
-                  <option key={exam.id} value={exam.id}>
-                    {exam.title} {exam.courseCode ? `(${exam.courseCode})` : ''}
-                  </option>
-                ))}
-              </select>
-              {exams.length === 0 && (
-                <p className="text-xs text-slate-500 mt-2">No exams available. Create an exam first.</p>
-              )}
-            </div>
-            <div className="flex gap-3">
-              <button
-                onClick={() => {
-                  setShowLinkModal(false);
-                  setLinkingRubric(null);
-                  setSelectedExamId('');
-                }}
-                className="flex-1 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleLink}
-                disabled={!selectedExamId || linking}
-                className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {linking ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Link size={14} />
-                )}
-                {linking ? 'Linking…' : 'Link'}
-              </button>
-            </div>
+      {/* Link to Exam Modal: shared Dialog so it gets the popover
+          tokens, scrim, focus trap and Escape handling every other
+          modal has, instead of a hand-rolled white overlay. */}
+      <Dialog
+        open={showLinkModal}
+        onOpenChange={(open) => {
+          if (!open) {
+            setShowLinkModal(false);
+            setLinkingRubric(null);
+            setSelectedExamId('');
+          }
+        }}
+      >
+        <DialogContent className="max-w-md p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">
+              Link Rubric to Exam
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Choose the exam this rubric should be linked to.
+            </DialogDescription>
+          </DialogHeader>
+          <div>
+            <label
+              htmlFor="link-rubric-exam"
+              className="block text-sm font-medium text-popover-foreground mb-2"
+            >
+              Select Exam
+            </label>
+            <select
+              id="link-rubric-exam"
+              value={selectedExamId}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="w-full h-10 rounded-lg border border-input bg-muted/50 px-3 text-sm text-popover-foreground outline-none focus:border-teal-400 focus:bg-popover focus:ring-2 focus:ring-teal-100 transition-colors"
+            >
+              <option value="">Choose an exam...</option>
+              {exams.map((exam) => (
+                <option key={exam.id} value={exam.id}>
+                  {exam.title} {exam.courseCode ? `(${exam.courseCode})` : ''}
+                </option>
+              ))}
+            </select>
+            {exams.length === 0 && (
+              <p className="text-xs text-muted-foreground mt-2">No exams available. Create an exam first.</p>
+            )}
           </div>
-        </div>
-      )}
+          <DialogFooter className="-mx-6 -mb-6 px-6">
+            <button
+              onClick={() => {
+                setShowLinkModal(false);
+                setLinkingRubric(null);
+                setSelectedExamId('');
+              }}
+              className="flex-1 rounded-lg border border-border bg-popover px-4 py-2.5 text-sm font-medium text-popover-foreground hover:bg-accent transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleLink}
+              disabled={!selectedExamId || linking}
+              className="flex-1 flex items-center justify-center gap-2 rounded-lg bg-[#0f1f3d] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#162b52] dark:bg-[#0b3d36] dark:hover:bg-[#115e59] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {linking ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Link size={14} />
+              )}
+              {linking ? 'Linking…' : 'Link'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         isOpen={confirmState.isOpen}

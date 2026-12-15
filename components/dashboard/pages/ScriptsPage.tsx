@@ -272,6 +272,57 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
     });
   };
 
+  // One process call for grade/regrade. Success reports the score so a
+  // surprising total is visible immediately; a guardrail refusal says
+  // the previous result was kept, and a catastrophic drop offers an
+  // explicit replace-anyway retry instead of silently wiping it.
+  const processScript = async (
+    scriptId: string,
+    verb: "graded" | "regraded",
+    force = false,
+  ) => {
+    const response = await fetch(`/api/scripts/${scriptId}/process`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = data.error || `Failed to ${verb === "graded" ? "grade" : "regrade"} script`;
+      if (data.code === "CATASTROPHIC_SCORE_DROP" && !force) {
+        toast.error(message, {
+          duration: 15000,
+          action: {
+            label: "Replace anyway",
+            onClick: () => {
+              void (async () => {
+                try {
+                  await processScript(scriptId, verb, true);
+                  await fetchScripts(currentPage);
+                } catch {
+                  // processScript already toasted the failure.
+                }
+              })();
+            },
+          },
+        });
+      } else {
+        toast.error(message, {
+          description: data.preservedPrevious
+            ? `Previous result kept: ${data.previousTotalScore}/${data.previousMaxScore}.`
+            : data.transient
+              ? "This looks temporary. Please retry in a moment."
+              : undefined,
+        });
+      }
+      throw new Error(message);
+    }
+    toast.success(
+      `Script ${verb}: ${data.totalScore}/${data.totalPossible}`,
+    );
+    return data;
+  };
+
    const handleGradeScript = async (scriptId: string) => {
     const selectedExam = exams.find((e) => e.id === selectedExamId);
     if (selectedExamId !== "all" && !selectedExam?.hasRubric) {
@@ -284,22 +335,11 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
     setGradingScriptIds((prev) => [...prev, scriptId]);
 
     try {
-      const response = await fetch(`/api/scripts/${scriptId}/process`, {
-        method: "POST",
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to grade script");
-      }
-
-      toast.success("Script graded successfully");
+      await processScript(scriptId, "graded");
       await fetchScripts(currentPage);
     } catch (err) {
+      // processScript already toasted the exact failure.
       console.error("Error grading script:", err);
-      toast.error(
-        err instanceof Error ? err.message : "Failed to grade script",
-      );
     } finally {
       setGradingScriptIds((prev) => prev.filter((id) => id !== scriptId));
     }
@@ -311,22 +351,13 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
     setRegradingScriptIds((prev) => [...prev, scriptId]);
 
     try {
-      const response = await fetch(`/api/scripts/${scriptId}/process`, {
-        method: "POST",
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to regrade script");
-      }
-
-      toast.success("Script regraded successfully");
+      await processScript(scriptId, "regraded");
       await fetchScripts(currentPage);
     } catch (err) {
+      // processScript already toasted the exact failure, including
+      // whether the previous result was preserved.
       console.error("Error regrading script:", err);
-      toast.error(
-        err instanceof Error ? err.message : "Failed to regrade script",
-      );
+      await fetchScripts(currentPage);
     } finally {
       setRegradingScriptIds((prev) => prev.filter((id) => id !== scriptId));
     }
@@ -375,7 +406,11 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
 
               if (!response.ok) {
                 const errorData = await response.json();
-                throw new Error(errorData.error || "Failed to grade script");
+                throw new Error(
+                  errorData.preservedPrevious
+                    ? `${errorData.error} Previous result kept.`
+                    : errorData.error || "Failed to grade script",
+                );
               }
 
               successCount++;

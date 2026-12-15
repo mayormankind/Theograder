@@ -580,7 +580,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                 >
                   <span
                     className={cn(
-                      "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+                      "absolute top-0.5 left-0.5 h-5 w-5 rounded-full toggle-knob shadow transition-transform",
                       settings.autoFlag ? "translate-x-5" : "translate-x-0",
                     )}
                   />
@@ -663,7 +663,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                 >
                   <span
                     className={cn(
-                      "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform",
+                      "absolute top-0.5 left-0.5 h-5 w-5 rounded-full toggle-knob shadow transition-transform",
                       item.value ? "translate-x-5" : "translate-x-0",
                     )}
                   />

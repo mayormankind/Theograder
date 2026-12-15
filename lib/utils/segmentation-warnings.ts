@@ -117,16 +117,24 @@ export function extractReviewFlags(gradeData: {
         const rec = warning as Record<string, unknown>;
         // A warning object is itself a flag even without needs_review.
         const flag = flagFromRecord(rec);
+        const scopedFlag = flag.needsReview
+          ? flag
+          : {
+              needsReview: true,
+              reviewReason:
+                "This answer may not have been read correctly. Please check it against the original script.",
+            };
         add(
           rec.question ?? rec.question_id ?? rec.questionId ?? rec.label,
-          flag.needsReview
-            ? flag
-            : {
-                needsReview: true,
-                reviewReason:
-                  "This answer may not have been read correctly. Please check it against the original script.",
-              },
+          scopedFlag,
         );
+        // The answer another question may be merged into is uncertain too,
+        // but only that answer: scoped warnings never flag the whole script.
+        const mergedInto =
+          rec.suspected_merged_into ?? rec.suspectedMergedInto;
+        if (typeof mergedInto === "string" && mergedInto.trim()) {
+          add(mergedInto, scopedFlag);
+        }
       }
     }
   } else if (typeof topLevel === "string" && topLevel.trim()) {

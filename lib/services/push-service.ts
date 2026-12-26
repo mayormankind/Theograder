@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import { prisma } from "@/lib/prisma";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 import {
@@ -138,7 +138,7 @@ export async function sendPushToUser(input: {
       return { configured: true, sent: 0, failed: 0, removed: 0 };
     }
 
-    webpush.setVapidDetails(
+    setVapidDetails(
       process.env.VAPID_SUBJECT!.trim(),
       config.publicKey,
       process.env.VAPID_PRIVATE_KEY!.trim(),
@@ -150,7 +150,7 @@ export async function sendPushToUser(input: {
     const results = await Promise.allSettled(
       subscriptions.map(async (subscription) => {
         try {
-          await webpush.sendNotification(
+          await sendNotification(
             {
               endpoint: subscription.endpoint,
               expirationTime: subscription.expirationTime?.getTime() ?? null,

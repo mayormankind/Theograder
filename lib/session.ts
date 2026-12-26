@@ -1,5 +1,4 @@
 // lib/session.ts
-import crypto from "crypto";
 import { getIronSession, sealData, type IronSession, type SessionOptions } from "iron-session";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -202,7 +201,7 @@ export async function createAuthenticatedSession(
 ): Promise<SessionData> {
   const prior = await getSessionData(request);
   const timing = createSessionTiming(options.rememberMe);
-  const sessionId = crypto.randomUUID();
+  const sessionId = globalThis.crypto.randomUUID();
   const userAgent = truncatedUserAgent(request);
   try {
     await prisma.$transaction(async (tx) => {

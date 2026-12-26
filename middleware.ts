@@ -227,8 +227,11 @@ export default async function middleware(request: NextRequest) {
   if (pathname.startsWith('/api/') && pathname !== '/api/internal/outbox-sweep' && MUTATION_METHODS.has(request.method)) {
     const contentType = request.headers.get('content-type') ?? '';
     const contentLength = Number(request.headers.get('content-length') ?? '0');
+    // Direct upload accepts 40MB total (app/api/upload); the
+    // multipart cap must cover that plus form overhead, or
+    // legitimate multi-file uploads die here at 22MB.
     const bodyCap = contentType.includes('multipart/form-data')
-      ? 22 * 1024 * 1024
+      ? 42 * 1024 * 1024
       : 1024 * 1024;
     if (Number.isFinite(contentLength) && contentLength > bodyCap) {
       return withSecurityHeaders(

@@ -7,7 +7,8 @@ re-audited. The migrations in
 `prisma/migrations/20261226210000_security_round3/`,
 `prisma/migrations/20261226230000_security_round4/` and
 `prisma/migrations/20261227000000_security_round5/` and
-`prisma/migrations/20261228000000_security_round6/` are **unapplied**;
+`prisma/migrations/20261228000000_security_round6/` and
+`prisma/migrations/20261229000000_security_round7/` are **unapplied**;
 several features fail closed (503/500) until they run.
 
 ## 1. Environment isolation (platform gate)
@@ -186,7 +187,20 @@ SELECT schemaname, tablename, policyname, roles FROM pg_policies
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 / round-3 / round-4 / round-5 / round-6 notes
+## 8. Round-2 / round-3 / round-4 / round-5 / round-6 / round-7 notes
+
+- Round 7: canonical OCR warnings persist on the script beside
+  `extractedText` (round-7 migration, migration-before-code);
+  null warning state on legacy cached OCR forces one re-OCR
+  instead of regrading possibly truncated text as clean, local
+  warnings merge into review flags even if `/grade` drops the
+  echo, only canonical AI warning codes are sent, and `/segment`
+  is called with `include_warnings: true` so excess unnumbered
+  headings flag review. Logout sends both the current and any
+  distinct stored push endpoint and retains the sealed cookie
+  until browser unsubscribe is confirmed, then a confirm call
+  clears it, so a stale stored endpoint or failed unsubscribe
+  can never strand the actual subscription row.
 
 - Round 6: override re-selection confidence-flags any newly
   counted low-confidence answer (persisted, noted, approval-gated);

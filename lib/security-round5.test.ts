@@ -29,8 +29,11 @@ describe("logout failure preserves cookie and subscription for retry", () => {
             return true;
           },
         }),
-        fetchLogout: async (endpoint: string | undefined) => {
-          calls.endpoints.push(endpoint);
+        fetchLogout: async (options: {
+          pushEndpoints: string[];
+          browserCleanupPending: boolean;
+        }) => {
+          calls.endpoints.push(options);
           if (response instanceof Error) throw response;
           return response;
         },
@@ -47,7 +50,10 @@ describe("logout failure preserves cookie and subscription for retry", () => {
     );
     const response = await performLogoutCleanup(deps);
     expect(response.ok).toBe(true);
-    expect(calls.endpoints).toEqual(["https://push.example/sub"]);
+    expect(calls.endpoints).toEqual([
+      { pushEndpoints: ["https://push.example/sub"], browserCleanupPending: true },
+      { pushEndpoints: ["https://push.example/sub"], browserCleanupPending: false },
+    ]);
     expect(calls.unsubscribed).toBe(1);
     expect(calls.cleared).toBe(1);
   });

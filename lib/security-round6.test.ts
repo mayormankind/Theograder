@@ -69,15 +69,17 @@ describe("M2 logout stored-endpoint fallback and unsubscribe failure", () => {
     const response = await performLogoutCleanup({
       getSubscription: async () => { throw new Error("sw gone"); },
       getStoredEndpoint: () => "https://push.example/stored",
-      fetchLogout: async (endpoint) => {
-        calls.endpoints.push(endpoint);
+      fetchLogout: async (options) => {
+        calls.endpoints.push(options);
         return new Response(JSON.stringify({ success: true }), { status: 200 });
       },
       clearStoredEndpoint: () => { calls.cleared += 1; },
     });
     expect(response.ok).toBe(false);
     expect(response.status).toBe(503);
-    expect(calls.endpoints).toEqual(["https://push.example/stored"]);
+    expect(calls.endpoints).toEqual([
+      { pushEndpoints: ["https://push.example/stored"], browserCleanupPending: true },
+    ]);
     expect(calls.cleared).toBe(0);
     const data = await response.json();
     expect(data.code).toBe("PUSH_CLEANUP_INCOMPLETE");
@@ -87,14 +89,16 @@ describe("M2 logout stored-endpoint fallback and unsubscribe failure", () => {
     const response = await performLogoutCleanup({
       getSubscription: async () => null,
       getStoredEndpoint: () => "https://push.example/stored",
-      fetchLogout: async (endpoint) => {
-        calls.endpoints.push(endpoint);
+      fetchLogout: async (options) => {
+        calls.endpoints.push(options);
         return new Response(JSON.stringify({ success: true }), { status: 200 });
       },
       clearStoredEndpoint: () => { calls.cleared += 1; },
     });
     expect(response.ok).toBe(true);
-    expect(calls.endpoints).toEqual(["https://push.example/stored"]);
+    expect(calls.endpoints).toEqual([
+      { pushEndpoints: ["https://push.example/stored"], browserCleanupPending: false },
+    ]);
     expect(calls.cleared).toBe(1);
   });
   test("unsubscribe false/throw preserves stored endpoint and surfaces retry", async () => {

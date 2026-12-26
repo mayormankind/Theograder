@@ -27,7 +27,13 @@ import { demoteApprovedDuplicateResults, lockExamRow } from '@/lib/exam-lock';
 import { makeGradingPin, gradingPinMatches, type GradingPin } from '@/lib/grading-pin';
 import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
-import { gradeResponseSchema, ocrResponseSchema, parseAiResponse, segmentResponseSchema } from '@/lib/ai-schemas';
+import { gradeResponseSchema, normalizeSegmentResponse, ocrResponseSchema, parseAiResponse, segmentResponseSchema } from '@/lib/ai-schemas';
+import {
+  canonicalOcrWarnings,
+  mergeOcrWarnings,
+  parsePersistedOcrWarnings,
+  type CanonicalOcrWarning,
+} from '@/lib/ocr-warnings';
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
 import {
   extractReviewFlags,
@@ -598,18 +604,28 @@ export async function POST(
     // score drift between attempts. We only re-OCR when there is no usable
     // text yet (or the previous extraction was flagged low quality).
     let extractedText: string = script.extractedText || "";
+    // Round 7: persisted warning state travels with cached OCR.
+    // Null/malformed state on legacy cached text is unknown, not
+    // clean: re-OCR once to establish the truth instead of letting
+    // a previously truncated/flagged extraction regrade clean.
+    const persistedOcrWarnings = parsePersistedOcrWarnings(
+      script.ocrWarnings,
+    );
     const needsOcr =
       !extractedText.trim() ||
-      script.confidenceFlag === "low_quality_fallback_used";
+      script.confidenceFlag === "low_quality_fallback_used" ||
+      persistedOcrWarnings === null;
 
     let ocrData: { extraction_method?: string; confidence_flag?: string } = {
       extraction_method: script.extractionMethod || "hybrid",
       confidence_flag: script.confidenceFlag || "acceptable",
     };
-    // Round 6: warnings from this run's /ocr call are forwarded to
-    // /grade as ocr_warnings so truncation/failure flags survive
-    // into the grade response and persisted needs-review flags.
-    let ocrWarnings: Array<{ code: string; page?: number | null; reason: string }> = [];
+    // Round 6/7: warnings known locally (fresh /ocr or persisted
+    // with cached text) are forwarded to /grade as ocr_warnings
+    // AND merged into the persisted review flags locally, so they
+    // survive even if /grade drops or fails to echo them. Only
+    // canonical AI codes are ever sent (unknown codes would 422).
+    let ocrWarnings: CanonicalOcrWarning[] = persistedOcrWarnings ?? [];
 
     if (needsOcr) {
       const ocrFormData = new FormData();
@@ -644,19 +660,19 @@ export async function POST(
         extraction_method: freshOcr.extraction_method,
         confidence_flag: freshOcr.confidence_flag,
       };
-      ocrWarnings = [...(freshOcr.warnings ?? [])];
+      ocrWarnings = canonicalOcrWarnings(freshOcr.warnings ?? []);
       if (
         (freshOcr.needs_review || freshOcr.truncated) &&
         ocrWarnings.length === 0
       ) {
-        ocrWarnings = [
+        ocrWarnings = canonicalOcrWarnings([
           {
-            code: freshOcr.truncated ? "ocr_page_incomplete" : "ocr_low_quality",
+            code: freshOcr.truncated
+              ? "ocr_page_truncated"
+              : "ocr_low_quality",
             page: null,
-            reason:
-              "Part of this script may not have been read completely. Please check it against the original script.",
           },
-        ];
+        ]);
       }
     }
 
@@ -681,6 +697,9 @@ export async function POST(
 
     const dataToUpdate: Prisma.ScriptUpdateInput = {
       extractedText: extractedText,
+      // Persist known warning state (empty array = known clean)
+      // atomically with the text it describes, under the claim.
+      ocrWarnings: ocrWarnings as unknown as Prisma.InputJsonValue,
       extractionMethod: ocrData.extraction_method || "hybrid",
       confidenceFlag: ocrData.confidence_flag || "acceptable",
     };
@@ -800,6 +819,10 @@ export async function POST(
       body: JSON.stringify({
         raw_text: extractedText,
         expected_labels: expectedLabels,
+        // AI 19f54ec: excess/unassigned unnumbered headings only
+        // surface as warnings in this shape; a bare dict must
+        // never be treated as proof the split was clean.
+        include_warnings: true,
       }),
     }, stageTimeoutMs({ startedAt, stageCapMs: STAGE_CAPS_MS.segment }));
 
@@ -821,11 +844,16 @@ export async function POST(
       throw aiUpstreamError(segmentResponse.status);
     }
 
-    const segments = parseAiResponse(
+    const segmentPayload = parseAiResponse(
       segmentResponseSchema,
       await readAiJson<unknown>(segmentResponse, 2_000_000),
     );
-    if (!segments) throw new AiUnavailableError(502);
+    if (!segmentPayload) throw new AiUnavailableError(502);
+    const {
+      segments,
+      segmentationWarnings: segmentWarnings,
+      needsReview: segmentNeedsReview,
+    } = normalizeSegmentResponse(segmentPayload);
 
     // An "Uncategorized" blob or zero recognised answers on a
     // substantial script grades everything 0. Fail here, before the
@@ -1052,7 +1080,24 @@ export async function POST(
     // segmentation_warnings). Absent on older service versions, in
     // which case nothing is flagged. Grading completes either way;
     // flagged answers need lecturer acknowledgement before finalising.
-    const reviewFlags = extractReviewFlags(gradeData);
+    // Local OCR knowledge is merged regardless of the /grade echo,
+    // and /segment warnings are merged with /grade warnings: a
+    // dropped echo can never turn a flagged script clean.
+    const reviewFlags = extractReviewFlags({
+      ...gradeData,
+      segmentation_warnings: [
+        ...segmentWarnings,
+        ...(gradeData.segmentation_warnings ?? []),
+      ],
+      ocr_warnings: mergeOcrWarnings(
+        ocrWarnings,
+        canonicalOcrWarnings(gradeData.ocr_warnings ?? []),
+      ),
+      needs_review:
+        gradeData.needs_review === true ||
+        segmentNeedsReview ||
+        ocrWarnings.length > 0,
+    });
     const segmentationNeedsReview =
       reviewFlags.forAll.needsReview ||
       [...reviewFlags.byLabel.values()].some((flag) => flag.needsReview);

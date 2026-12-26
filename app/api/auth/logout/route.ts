@@ -29,7 +29,15 @@ export const runtime = "nodejs";
  *
  * Expired-session shared-device cleanup: when the session row is
  * expired/revoked but the sealed cookie still identifies its owner,
- * the endpoint is deleted only if it belongs to that same user.
+ * the endpoints are deleted only if they belong to that same user.
+ *
+ * Round 7: the client sends BOTH the current browser endpoint and
+ * any distinct stored endpoint, and sets browserCleanupPending
+ * while browser unsubscribe is unconfirmed. In that state the
+ * session is revoked and both owned rows are deleted, but the
+ * sealed cookie is retained so a retry can still identify the
+ * owner and delete the actual row; the confirm call
+ * (browserCleanupPending=false) clears the cookie.
  */
 async function confirmRevoked(sessionId: string): Promise<void> {
   const revoked = await revokeSessionById(sessionId);
@@ -53,8 +61,14 @@ export async function POST(request: NextRequest) {
     const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
     if (bodyError) return bodyError;
     const body = (rawBody ?? {}) as Record<string, unknown>;
-    const endpoint = body?.pushEndpoint;
-    const hasEndpoint = isAllowedPushEndpoint(endpoint);
+    const rawEndpoints = [
+      ...(Array.isArray(body?.pushEndpoints) ? body.pushEndpoints : []),
+      body?.pushEndpoint,
+    ];
+    const endpoints = [
+      ...new Set(rawEndpoints.filter(isAllowedPushEndpoint)),
+    ].slice(0, 4);
+    const browserCleanupPending = body?.browserCleanupPending === true;
     const session = await requireAuth(request);
 
     if (!(session instanceof NextResponse) && session.userId && session.sessionId) {
@@ -64,9 +78,13 @@ export async function POST(request: NextRequest) {
       // expired-session path below and can finish cleanup. The
       // cookie is cleared only once everything is confirmed.
       await confirmRevoked(session.sessionId);
-      if (hasEndpoint) {
+      if (endpoints.length > 0) {
         try {
-          await deleteOwnedPushSubscription(session.userId, endpoint, { strict: true });
+          for (const endpoint of endpoints) {
+            await deleteOwnedPushSubscription(session.userId, endpoint, {
+              strict: true,
+            });
+          }
         } catch {
           return NextResponse.json(
             {
@@ -82,8 +100,13 @@ export async function POST(request: NextRequest) {
       const response = NextResponse.json({
         success: true,
         message: "Logged out successfully",
+        loggedOut: true,
+        pushCleanupPending: browserCleanupPending,
       });
-      clearSessionCookie(response);
+      // Retain the sealed identity until the client confirms
+      // browser cleanup; clearing it here would strand the actual
+      // push row if unsubscribe then fails.
+      if (!browserCleanupPending) clearSessionCookie(response);
       return response;
     }
 
@@ -110,7 +133,7 @@ export async function POST(request: NextRequest) {
         await confirmRevoked(sealed.sessionId);
       }
       // Push deletion only after revocation is confirmed above.
-      if (hasEndpoint) {
+      for (const endpoint of endpoints) {
         await deleteOwnedPushSubscription(sealed.userId, endpoint, {
           strict: true,
         });
@@ -120,9 +143,11 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({
       success: true,
       message: "Logged out successfully",
+      loggedOut: true,
       pushCleaned: cleaned,
+      pushCleanupPending: browserCleanupPending,
     });
-    clearSessionCookie(response);
+    if (!browserCleanupPending) clearSessionCookie(response);
     return response;
   } catch (error) {
     console.error("Logout failed", {

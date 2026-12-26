@@ -192,6 +192,11 @@ model Script {
   studentId   String?      // Student identifier if extracted
   studentName String?      // Student name if extracted
   extractedText String?    // OCR extracted text
+  // Canonical OCR warnings for extractedText (round 7). Null means
+  // unknown (legacy cached OCR): re-OCR once before grading so a
+  // truncated/flagged extraction can never regrade as clean. An
+  // empty array is known-clean state and may be reused.
+  ocrWarnings Json?
   extractionMethod String? // "tesseract", "gpt4", "hybrid"
   confidenceFlag  String?  // "acceptable", "low_quality_fallback_used"
   status      ScriptStatus @default(UPLOADED)

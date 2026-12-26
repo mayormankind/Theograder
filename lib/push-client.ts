@@ -232,26 +232,46 @@ export async function sendTestPush(): Promise<void> {
   }
 }
 
+export interface LogoutFetchOptions {
+  /** Current browser endpoint plus distinct stored endpoint. */
+  pushEndpoints: string[];
+  /**
+   * True while browser cleanup is not yet confirmed (subscription
+   * unread or not yet unsubscribed): the server revokes and
+   * deletes both owned rows but must NOT clear the sealed cookie,
+   * so a retry still carries the identity needed to delete the
+   * actual row. False is the confirm call that clears it.
+   */
+  browserCleanupPending: boolean;
+}
+
 export interface LogoutCleanupDeps {
   getSubscription: () => Promise<{ endpoint: string; unsubscribe: () => Promise<boolean> } | null>;
   getStoredEndpoint?: () => string | null;
-  fetchLogout: (pushEndpoint: string | undefined) => Promise<Response>;
+  fetchLogout: (options: LogoutFetchOptions) => Promise<Response>;
   clearStoredEndpoint: () => void;
 }
 
+function cleanupIncomplete(code: string, error: string): Response {
+  return new Response(
+    JSON.stringify({ error, code, loggedOut: true }),
+    { status: 503, headers: { "Content-Type": "application/json" } },
+  );
+}
+
 /**
- * Logout cleanup ordering (rounds 5-6): the browser subscription
- * and the stored endpoint are removed ONLY after the server
- * confirms logout (session revoked + server-side push row
- * deleted). On any failure — non-OK response, thrown fetch,
- * getSubscription() throwing, or unsubscribe() returning
- * false/throwing — the stored endpoint is preserved as retry
- * evidence and a non-OK response surfaces the incomplete state,
- * so pressing logout again can retry instead of the still-live
- * browser subscription silently syncing to the next account on a
- * shared device. When there is no browser subscription (or
- * reading it throws), the stored endpoint is sent as fallback so
- * the server row is still deleted.
+ * Logout cleanup ordering (rounds 5-7): BOTH the current browser
+ * endpoint and any distinct stored endpoint are sent, so a stale
+ * stored endpoint can never shadow the actual subscription row.
+ * While browser cleanup is unconfirmed the server is told to
+ * retain the sealed cookie (browserCleanupPending): revocation
+ * and row deletion happen, but the identity a retry needs is not
+ * destroyed. Only after unsubscribe succeeds (or there is provably
+ * no subscription) does a confirm call clear the cookie and the
+ * stored endpoint. Any failure preserves the stored endpoint and
+ * surfaces a retryable incomplete state, so the still-live
+ * browser subscription cannot silently sync to the next account
+ * on a shared device.
  */
 export async function performLogoutCleanup(
   deps: LogoutCleanupDeps,
@@ -270,41 +290,56 @@ export async function performLogoutCleanup(
   } catch {
     storedEndpoint = null;
   }
-  const endpoint = subscription?.endpoint ?? storedEndpoint ?? undefined;
-  const response = await deps.fetchLogout(endpoint);
+  const pushEndpoints = [
+    ...new Set(
+      [subscription?.endpoint, storedEndpoint].filter(
+        (endpoint): endpoint is string => Boolean(endpoint),
+      ),
+    ),
+  ];
+  const browserCleanupPending = subscriptionReadFailed || Boolean(subscription);
+  const response = await deps.fetchLogout({
+    pushEndpoints,
+    browserCleanupPending,
+  });
   if (!response.ok) return response;
+  if (!browserCleanupPending) {
+    deps.clearStoredEndpoint();
+    return response;
+  }
   if (subscriptionReadFailed) {
-    // Server row deleted via the stored endpoint, but a browser
-    // subscription may still exist unread: keep the evidence and
-    // surface a retryable incomplete cleanup.
-    return new Response(
-      JSON.stringify({
-        error:
-          "You are logged out, but this device's notifications could not be checked. Please retry logout to finish cleanup.",
-        code: "PUSH_CLEANUP_INCOMPLETE",
-        loggedOut: true,
-      }),
-      { status: 503, headers: { "Content-Type": "application/json" } },
+    return cleanupIncomplete(
+      "PUSH_CLEANUP_INCOMPLETE",
+      "You are logged out, but this device's notifications could not be checked. Please retry logout to finish cleanup.",
     );
   }
-  if (subscription) {
-    const unsubscribed = await subscription
-      .unsubscribe()
-      .catch(() => false);
-    if (!unsubscribed) {
-      return new Response(
-        JSON.stringify({
-          error:
-            "You are logged out, but this device's notifications could not be removed. Please retry logout to finish cleanup.",
-          code: "PUSH_UNSUBSCRIBE_FAILED",
-          loggedOut: true,
-        }),
-        { status: 503, headers: { "Content-Type": "application/json" } },
-      );
-    }
+  const unsubscribed = await subscription!
+    .unsubscribe()
+    .catch(() => false);
+  if (!unsubscribed) {
+    return cleanupIncomplete(
+      "PUSH_UNSUBSCRIBE_FAILED",
+      "You are logged out, but this device's notifications could not be removed. Please retry logout to finish cleanup.",
+    );
   }
+  // Browser cleanup confirmed: second call deletes both rows again
+  // (idempotent) under the retained sealed identity and clears
+  // the cookie. A failure here preserves evidence for retry.
+  let confirm: Response;
+  try {
+    confirm = await deps.fetchLogout({
+      pushEndpoints,
+      browserCleanupPending: false,
+    });
+  } catch {
+    return cleanupIncomplete(
+      "PUSH_CLEANUP_INCOMPLETE",
+      "You are logged out, but this device's notifications could not be checked. Please retry logout to finish cleanup.",
+    );
+  }
+  if (!confirm.ok) return confirm;
   deps.clearStoredEndpoint();
-  return response;
+  return confirm;
 }
 
 export async function logoutWithPushCleanup(): Promise<Response> {
@@ -317,11 +352,16 @@ export async function logoutWithPushCleanup(): Promise<Response> {
         return null;
       }
     },
-    fetchLogout: (pushEndpoint) =>
+    fetchLogout: ({ pushEndpoints, browserCleanupPending }) =>
       fetch("/api/auth/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pushEndpoint }),
+        body: JSON.stringify({
+          pushEndpoints,
+          // Back-compat single-endpoint field for older servers.
+          pushEndpoint: pushEndpoints[0],
+          browserCleanupPending,
+        }),
       }),
     clearStoredEndpoint: () => {
       try {

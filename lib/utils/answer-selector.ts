@@ -217,3 +217,53 @@ export function selectAnswers(
     strategy,
   };
 }
+
+export interface OverrideSelectionRow {
+  id: string;
+  questionId: string;
+  /** Score AFTER the lecturer override is applied. */
+  score: number;
+  maxScore: number;
+  countedInTotal: boolean;
+  /** Persisted document order; null on pre-round-5 rows. */
+  documentOrder?: number | null;
+  attempted?: boolean;
+}
+
+/**
+ * Re-selection after a lecturer score override (round 5). This
+ * always re-runs selection over the corrected scores, not only
+ * when the corrected question was previously excluded:
+ * - BEST_SCORE: lowering a counted score below an excluded answer
+ *   reselects that excluded answer in and drops the lowered one.
+ * - FIRST_N: selection follows document order only; score changes
+ *   never move an answer in or out.
+ * Legacy rows without a persisted documentOrder fall back to the
+ * counted set encoding the original order (counted answers first),
+ * which preserves the FIRST_N set exactly and only affects
+ * BEST_SCORE tie-breaks.
+ */
+export function reselectionAfterOverride(
+  rows: OverrideSelectionRow[],
+  instruction: ParsedInstruction,
+  strategy: "BEST_SCORE" | "FIRST_N",
+): SelectionResult & { countedIds: Set<string> } {
+  const graded: GradedQuestion[] = rows.map((row, index) => ({
+    id: row.id,
+    questionId: row.questionId,
+    score: row.score,
+    maxScore: row.maxScore,
+    documentOrder:
+      typeof row.documentOrder === "number" && Number.isFinite(row.documentOrder)
+        ? row.documentOrder
+        : row.countedInTotal
+          ? index
+          : 1000 + index,
+    attempted: row.attempted,
+  }));
+  const selection = selectAnswers(graded, instruction, strategy);
+  return {
+    ...selection,
+    countedIds: new Set(selection.selected.map((q) => q.id)),
+  };
+}

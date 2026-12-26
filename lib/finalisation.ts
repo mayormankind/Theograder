@@ -88,6 +88,33 @@ export function finalisationBlock(
 }
 
 /**
+ * Per-counted-answer confidence gate (round 5): ANY counted answer
+ * below the lecturer's threshold needs review. An average must
+ * never mask one low-confidence counted answer (e.g. 0.99 + 0.41
+ * averaging over a 70% threshold). Excluded answers do not gate:
+ * they do not contribute to the total. A counted answer with no
+ * confidence at all counts as below threshold.
+ */
+export function isLowConfidenceCountedAnswer(
+  question: { confidence?: number | null; countedInTotal: boolean },
+  thresholdPct: number,
+): boolean {
+  if (!question.countedInTotal) return false;
+  const confidence = question.confidence;
+  if (typeof confidence !== "number" || !Number.isFinite(confidence)) {
+    return true;
+  }
+  return confidence * 100 < thresholdPct;
+}
+
+export function hasLowConfidenceCountedAnswer(
+  questions: Array<{ confidence?: number | null; countedInTotal: boolean }>,
+  thresholdPct: number,
+): boolean {
+  return questions.some((q) => isLowConfidenceCountedAnswer(q, thresholdPct));
+}
+
+/**
  * Status for a freshly graded result. Auto-approval is allowed
  * only when nothing is flagged: low confidence (when auto-flag is
  * on), segmentation/needs-review flags and an invalid or duplicate

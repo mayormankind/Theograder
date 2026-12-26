@@ -10,6 +10,8 @@ import { withMissingColumnFallback } from "@/lib/db-compat";
 import { requireSameOrigin, PRIVATE_NO_STORE } from "@/lib/request-security";
 import { buildCsv } from "@/lib/security-text";
 import { finalisationBlock } from "@/lib/finalisation";
+import { duplicateMatricExists, lockExamRow } from "@/lib/exam-lock";
+import { consumeRateLimits, rateLimitedResponse } from "@/lib/rate-limit";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -142,6 +144,7 @@ export async function GET(request: NextRequest) {
                 answerFound: true,
                 needsReview: true,
                 reviewReason: true,
+                documentOrder: true,
               },
               include: { rubricQuestion: { include: { points: true } } },
               orderBy: { questionId: "asc" },
@@ -157,6 +160,7 @@ export async function GET(request: NextRequest) {
             answerFound: false,
             needsReview: false,
             reviewReason: null,
+            documentOrder: null,
           })),
         };
       };
@@ -178,6 +182,7 @@ export async function GET(request: NextRequest) {
                 questions: fallback.questions.map((q) => ({
                   needsReview: false,
                   reviewReason: null,
+                  documentOrder: null,
                   ...q,
                 })),
               } as ResultWithQuestions)
@@ -339,6 +344,36 @@ export async function GET(request: NextRequest) {
 
     // If export format is requested, return all results without pagination
     if (exportFormat === "csv" || exportFormat === "pdf" || exportFormat === "json") {
+      // Round 5: exports are the bulk-read path (up to 1000
+      // results with question detail), so they are rate-limited
+      // per user before any export query runs. PDF generation is
+      // the expensive format and gets the tighter hourly cap;
+      // both caps are consumed atomically.
+      const exportLimited = await consumeRateLimits([
+        {
+          action: "results-export",
+          identifiers: [`user:${session.userId}`],
+          limit: 30,
+          windowSeconds: 60 * 60,
+        },
+        ...(exportFormat === "pdf"
+          ? [
+              {
+                action: "results-export-pdf",
+                identifiers: [`user:${session.userId}`],
+                limit: 10,
+                windowSeconds: 60 * 60,
+              },
+            ]
+          : []),
+        {
+          action: "results-export-daily",
+          identifiers: [`user:${session.userId}`],
+          limit: 100,
+          windowSeconds: 24 * 60 * 60,
+        },
+      ]);
+      if (!exportLimited.allowed) return rateLimitedResponse(exportLimited);
       // Never silently truncate an export: over the cap, refuse and
       // tell the lecturer to narrow the filter (e.g. by exam).
       const exportCount = await prisma.result.count({ where });
@@ -421,6 +456,7 @@ export async function GET(request: NextRequest) {
                     answerFound: true,
                     needsReview: true,
                     reviewReason: true,
+                    documentOrder: true,
                   },
                   include: {
                     rubricQuestion: {
@@ -444,6 +480,7 @@ export async function GET(request: NextRequest) {
                 answerFound: false,
                 needsReview: false,
                 reviewReason: null,
+                documentOrder: null,
               })),
             }));
           },
@@ -857,13 +894,20 @@ export async function PUT(request: NextRequest) {
         blocked.push({ id, code: "NOT_FOUND", message: "Result not found or access denied." });
       }
     }
-    // Per-result CAS under the script row lock, so a concurrent
-    // override/re-grade between the read above and the write is
-    // blocked and reported, never overwritten.
+    // Per-result CAS under the exam lock then the script row
+    // lock (round 5), with a fresh duplicate-matric re-check
+    // inside the transaction: a concurrent matric correction or
+    // approval in the same exam serialises against this write
+    // instead of racing the pre-check above.
     let updatedCount = 0;
     for (const candidate of approvable) {
       const expected = expectedVersionFor(candidate.id) as number;
-      const updated = await prisma.$transaction(async (tx) => {
+      const outcome = await prisma.$transaction(async (tx) => {
+        if (
+          !(await lockExamRow(tx, candidate.script.examId, session.userId!))
+        ) {
+          return { count: 0, block: null as null | { code: string; message: string } };
+        }
         const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
           SELECT "status" FROM "scripts"
           WHERE "id" = ${candidate.scriptId}
@@ -872,7 +916,32 @@ export async function PUT(request: NextRequest) {
           lockedScript.length !== 1 ||
           lockedScript[0].status === "PROCESSING"
         ) {
-          return 0;
+          return { count: 0, block: null };
+        }
+        if (status === "APPROVED") {
+          const freshScript = await tx.script.findFirst({
+            where: { id: candidate.scriptId },
+            select: { studentId: true, examId: true },
+          });
+          if (!freshScript || freshScript.examId !== candidate.script.examId) {
+            return { count: 0, block: null };
+          }
+          const duplicate = freshScript.studentId
+            ? await duplicateMatricExists(tx, {
+                examId: freshScript.examId,
+                studentId: freshScript.studentId,
+                excludeScriptId: candidate.scriptId,
+              })
+            : false;
+          const block = finalisationBlock({
+            studentId: freshScript.studentId,
+            duplicateMatric: duplicate,
+            totalScore: candidate.totalScore,
+            maxScore: candidate.maxScore,
+            questions: candidate.questions,
+            acknowledgeReview,
+          });
+          if (block) return { count: 0, block };
         }
         const cas = await tx.result.updateMany({
           where: {
@@ -896,10 +965,12 @@ export async function PUT(request: NextRequest) {
             data: { status: "GRADED" },
           });
         }
-        return cas.count;
+        return { count: cas.count, block: null };
       });
-      if (updated === 1) updatedCount += 1;
-      else {
+      if (outcome.count === 1) updatedCount += 1;
+      else if (outcome.block) {
+        blocked.push({ id: candidate.id, ...outcome.block });
+      } else {
         blocked.push({
           id: candidate.id,
           code: "RESULT_VERSION_CONFLICT",

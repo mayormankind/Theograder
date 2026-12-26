@@ -3,6 +3,7 @@ import { matchRosterMatric } from '@/lib/utils/roster-match';
 import { aiFetch, readAiJson } from '@/lib/ai-service';
 import { identityResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
 import { isValidMatric, normalizeMatric } from '@/lib/utils/matric';
+import { lockExamRow } from '@/lib/exam-lock';
 
 /**
  * Fire-and-forget identity extraction. The verified file bytes are
@@ -56,18 +57,31 @@ export async function extractAndSaveIdentity(
     // empty/placeholder value on a still-UPLOADED script. A late
     // extraction landing after approval would otherwise rewrite
     // who an approved result belongs to.
-    await prisma.script.updateMany({
-      where: {
-        id: scriptId,
-        status: 'UPLOADED',
-        OR: [
-          { studentId: null },
-          { studentId: '' },
-          { studentId: 'UNKNOWN' },
-          { studentId: 'Not extracted' },
-        ],
-      },
-      data: { studentId },
+    // Under the exam lock (round 5) so this identity write
+    // serialises against approval/override/matric-correction
+    // duplicate checks in the same exam.
+    const owner = await prisma.script.findFirst({
+      where: { id: scriptId },
+      select: { examId: true, exam: { select: { createdById: true } } },
+    });
+    if (!owner) return;
+    await prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, owner.examId, owner.exam.createdById))) {
+        return;
+      }
+      await tx.script.updateMany({
+        where: {
+          id: scriptId,
+          status: 'UPLOADED',
+          OR: [
+            { studentId: null },
+            { studentId: '' },
+            { studentId: 'UNKNOWN' },
+            { studentId: 'Not extracted' },
+          ],
+        },
+        data: { studentId },
+      });
     });
   } catch (error) {
     console.warn('[identity] extraction failed', {

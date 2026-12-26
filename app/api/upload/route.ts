@@ -10,7 +10,8 @@ import {
 } from '@/lib/supabase';
 import { extractAndSaveIdentity } from '@/lib/upload-utils';
 import { logActivity } from '@/lib/services/activity-log';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
+import { lockExamRow } from '@/lib/exam-lock';
 import {
   SCRIPT_MAX_BYTES,
   extensionForMime,
@@ -33,6 +34,19 @@ export async function POST(request: NextRequest) {
     if (session instanceof NextResponse) return session;
     const tooLarge = requireMultipartWithinLimit(request, MAX_TOTAL_BYTES + 1024 * 1024);
     if (tooLarge) return tooLarge;
+
+    // Round 5: the hourly direct-upload cap is consumed BEFORE
+    // formData() buffers up to 41MB, so a capped user cannot make
+    // the server parse/buffer oversized multipart bodies for free.
+    // Daily file/byte caps follow atomically once file metadata
+    // is known, before any file bytes are read.
+    const hourly = await consumeRateLimits([
+      {
+        action: 'upload-direct', identifiers: [`user:${session.userId}`],
+        limit: 30, windowSeconds: 60 * 60,
+      },
+    ]);
+    if (!hourly.allowed) return rateLimitedResponse(hourly);
 
     const formData = await request.formData();
     let files = formData.getAll('files').filter((f): f is File => f instanceof File);
@@ -59,9 +73,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
     }
 
-    // Validate every file (size, declared type, magic bytes) before
-    // anything is stored, so a bad file cannot leave partial uploads.
-    const prepared = [];
+    // Validate metadata for every file, consume the daily
+    // file/byte caps atomically, and only then read file bytes:
+    // a capped or invalid request never buffers file content and
+    // a bad file cannot leave partial uploads.
+    const metadata = [];
     for (const file of files) {
       const mime = normalizeScriptMime(file.type, file.name);
       if (!mime || file.size === 0 || file.size > SCRIPT_MAX_BYTES) {
@@ -70,6 +86,24 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
+      metadata.push({ file, mime });
+    }
+    const daily = await consumeRateLimits([
+      {
+        action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+        limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
+      },
+      {
+        action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
+        limit: 1024, windowSeconds: 24 * 60 * 60,
+        amount: Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)),
+      },
+    ]);
+    if (!daily.allowed) return rateLimitedResponse(daily);
+
+    const prepared = [];
+    const seenHashes = new Set<string>();
+    for (const { file, mime } of metadata) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (bytes.length !== file.size || sniffMime(bytes) !== mime) {
         return NextResponse.json(
@@ -78,32 +112,32 @@ export async function POST(request: NextRequest) {
         );
       }
       const contentHash = crypto.createHash('sha256').update(bytes).digest('hex');
+      // The same exact file twice in one request is a duplicate
+      // before anything is stored, not a partial upload + 409.
+      if (seenHashes.has(contentHash)) {
+        return NextResponse.json(
+          {
+            error: 'This exact file has already been uploaded to this exam.',
+            code: 'DUPLICATE_CONTENT',
+            uploaded: 0,
+          },
+          { status: 409 },
+        );
+      }
+      seenHashes.add(contentHash);
       prepared.push({ file, mime, bytes, contentHash });
     }
 
-    const hourly = await consumeRateLimit({
-      action: 'upload-direct', identifiers: [`user:${session.userId}`],
-      limit: 30, windowSeconds: 60 * 60,
-    });
-    if (!hourly.allowed) return rateLimitedResponse(hourly);
-    const dailyFiles = await consumeRateLimit({
-      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
-      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
-    });
-    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
-    const dailyBytes = await consumeRateLimit({
-      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
-      limit: 1024, windowSeconds: 24 * 60 * 60,
-      amount: Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)),
-    });
-    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
-
     const uploadedScripts = [];
     for (const { file, mime, bytes, contentHash } of prepared) {
+      // Fast-fail duplicate pre-check; the authoritative check
+      // is repeated under the exam lock in the create
+      // transaction below, so concurrent identical uploads
+      // cannot both pass. A lookup failure fails closed.
       const duplicate = await prisma.script.findFirst({
         where: { examId, contentHash },
         select: { id: true },
-      }).catch(() => null);
+      });
       if (duplicate) {
         return NextResponse.json(
           {
@@ -134,6 +168,18 @@ export async function POST(request: NextRequest) {
           Buffer.from(bytes), uploadsBucket(), storagePath, mime,
         );
         const script = await prisma.$transaction(async (tx) => {
+          if (!(await lockExamRow(tx, examId, session.userId!))) {
+            throw new Error('EXAM_NOT_FOUND');
+          }
+          const racedDuplicate = await tx.script.findFirst({
+            where: { examId, contentHash },
+            select: { id: true },
+          });
+          if (racedDuplicate) {
+            throw Object.assign(new Error('DUPLICATE_CONTENT'), {
+              scriptId: racedDuplicate.id,
+            });
+          }
           const claimed = await tx.uploadIntent.updateMany({
             where: { id: intent.id, consumedAt: null },
             data: { consumedAt: new Date(), contentHash },
@@ -170,6 +216,26 @@ export async function POST(request: NextRequest) {
         // Only ever delete the exact path this request issued.
         await deleteFileFromSupabase(uploadsBucket(), storagePath).catch(() => {});
         await prisma.uploadIntent.delete({ where: { id: intent.id } }).catch(() => {});
+        const isDuplicate =
+          (error instanceof Error && error.message === 'DUPLICATE_CONTENT') ||
+          (error as { code?: unknown })?.code === 'P2002';
+        if (isDuplicate) {
+          const existing = await prisma.script
+            .findFirst({
+              where: { examId, contentHash },
+              select: { id: true },
+            })
+            .catch(() => null);
+          return NextResponse.json(
+            {
+              error: 'This exact file has already been uploaded to this exam.',
+              code: 'DUPLICATE_CONTENT',
+              scriptId: existing?.id,
+              uploaded: uploadedScripts.length,
+            },
+            { status: 409 },
+          );
+        }
         console.warn('[upload] direct upload failed', {
           error: error instanceof Error ? error.name : 'unknown',
         });

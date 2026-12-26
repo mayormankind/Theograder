@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 import { finalisationBlock } from '@/lib/finalisation';
+import { duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
 
 // GET /api/results/[id] - Get individual result details
 export async function GET(
@@ -96,6 +97,7 @@ export async function GET(
                 answerFound: true,
                 needsReview: true,
                 reviewReason: true,
+                documentOrder: true,
               },
               include: {
                 rubricQuestion: {
@@ -121,6 +123,7 @@ export async function GET(
             answerFound: false,
             needsReview: false,
             reviewReason: null,
+            documentOrder: null,
           })),
         };
       },
@@ -279,6 +282,20 @@ export async function PUT(
 
     const expectedVersion = body.expectedVersion as number;
     const result = await prisma.$transaction(async (tx) => {
+      // Round 5: exam lock first, then script lock, then a fresh
+      // duplicate-matric check inside the transaction. The
+      // pre-check above only fails fast; this re-check is the
+      // one that serialises against a concurrent matric
+      // correction or approval in the same exam.
+      if (
+        !(await lockExamRow(
+          tx,
+          existingResult.script.examId,
+          session.userId!,
+        ))
+      ) {
+        throw new Error('RESULT_NOT_FOUND');
+      }
       const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT "status" FROM "scripts"
         WHERE "id" = ${existingResult.scriptId}
@@ -286,6 +303,33 @@ export async function PUT(
       if (lockedScript.length !== 1) throw new Error('RESULT_NOT_FOUND');
       if (lockedScript[0].status === 'PROCESSING') {
         throw new Error('SCRIPT_PROCESSING');
+      }
+      if (status === 'APPROVED') {
+        const freshScript = await tx.script.findFirst({
+          where: { id: existingResult.scriptId },
+          select: { studentId: true, examId: true },
+        });
+        if (!freshScript || freshScript.examId !== existingResult.script.examId) {
+          throw new Error('RESULT_NOT_FOUND');
+        }
+        const duplicate = freshScript.studentId
+          ? await duplicateMatricExists(tx, {
+              examId: freshScript.examId,
+              studentId: freshScript.studentId,
+              excludeScriptId: existingResult.scriptId,
+            })
+          : false;
+        const block = finalisationBlock({
+          studentId: freshScript.studentId,
+          duplicateMatric: duplicate,
+          totalScore: existingResult.totalScore,
+          maxScore: existingResult.maxScore,
+          questions: existingResult.questions,
+          acknowledgeReview: body.acknowledgeReview === true,
+        });
+        if (block) {
+          throw Object.assign(new Error(block.message), { code: block.code });
+        }
       }
       const cas = await tx.result.updateMany({
         where: {
@@ -325,6 +369,17 @@ export async function PUT(
       result,
     });
   } catch (error) {
+    const blockCode = (error as { code?: unknown })?.code;
+    if (
+      error instanceof Error &&
+      typeof blockCode === 'string' &&
+      blockCode.startsWith('MATRIC_')
+    ) {
+      return NextResponse.json(
+        { error: error.message, code: blockCode },
+        { status: 409 },
+      );
+    }
     if (
       error instanceof Error &&
       (error.message === 'RESULT_VERSION_CONFLICT' ||

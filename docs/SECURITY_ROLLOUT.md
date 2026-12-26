@@ -4,8 +4,9 @@ This branch is a **preview** change. Do not merge or deploy it to
 production until every gate below is done and the branch has been
 re-audited. The migrations in
 `prisma/migrations/20261226173800_add_push_and_auth_sessions/`,
-`prisma/migrations/20261226210000_security_round3/` and
-`prisma/migrations/20261226230000_security_round4/` are **unapplied**;
+`prisma/migrations/20261226210000_security_round3/`,
+`prisma/migrations/20261226230000_security_round4/` and
+`prisma/migrations/20261227000000_security_round5/` are **unapplied**;
 several features fail closed (503/500) until they run.
 
 ## 1. Environment isolation (platform gate)
@@ -94,6 +95,13 @@ SELECT script_id, COUNT(*) FROM (
 -- Round 3: pending-email duplicates / stale claims:
 SELECT "pendingEmail", COUNT(*) FROM users
  WHERE "pendingEmail" IS NOT NULL GROUP BY 1 HAVING COUNT(*) > 1;
+-- Round 5: duplicate exact files per exam block the unique index:
+SELECT "examId", "contentHash", COUNT(*) FROM scripts
+ WHERE "contentHash" IS NOT NULL GROUP BY 1, 2 HAVING COUNT(*) > 1;
+-- Round 5: RLS policies naming closed roles (dropped by migration):
+SELECT schemaname, tablename, policyname, roles FROM pg_policies
+ WHERE schemaname = 'public'
+   AND roles && ARRAY['public', 'anon', 'authenticated']::name[];
 ```
 
 - [ ] Take a backup / confirm PITR restore point.
@@ -116,10 +124,19 @@ SELECT "pendingEmail", COUNT(*) FROM users
       Round 4 revokes PUBLIC as well as `anon`/`authenticated` on
       tables, views/materialised views, sequences and
       non-extension functions, and sets default privileges so
-      future objects start closed. Verify on the isolated Preview
-      database first that no extension/platform function the app
-      needs was revoked, and check default privileges for objects
-      created by roles other than the migration role.
+      future objects start closed. Round 5 also revokes schema
+      usage from PUBLIC/`anon`/`authenticated`, drops RLS policies
+      naming them, grants `service_role` schema usage plus table
+      DML / sequence usage / function execute (no TRUNCATE), and
+      mirrors that split in default privileges. Verify on the
+      isolated Preview database first that no extension/platform
+      function the app needs was revoked, that no Supabase platform
+      feature in use needs `anon`/`authenticated` usage of the
+      `public` schema (grant USAGE only if one does; table access
+      stays revoked), and check default privileges for objects
+      created by roles other than the migration role (the
+      migration RAISEs a NOTICE for any creator role it cannot
+      alter).
 - [ ] Never edit an applied migration: Prisma checksum verification
       will fail. Ship corrections as a new migration.
 - [ ] Round-3 backfills: pending-email expiry from the live
@@ -163,16 +180,36 @@ SELECT "pendingEmail", COUNT(*) FROM users
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 / round-3 / round-4 notes
+## 8. Round-2 / round-3 / round-4 / round-5 notes
 
+- Round 5: logout failure preserves the session cookie and the
+  browser push subscription so retry can finish cleanup (cookie
+  cleared only on confirmed success); duplicate-matric checks in
+  approval (single + bulk), override and matric correction run
+  inside the transaction under the exam row lock; any counted
+  answer below the confidence threshold needs review (the average
+  cannot mask it; excluded answers do not gate, and the lecturer's
+  auto-flag setting still controls confidence flagging); legacy
+  scripts without a `contentHash` backfill it in place on a
+  verified download (canonical path, exact size, magic-byte MIME)
+  and process normally, while a mismatched hash still fails and a
+  duplicate exact file is refused; override re-selection always
+  re-runs (BEST reselects when a counted score is lowered, FIRST
+  follows the persisted `documentOrder`, legacy rows fall back to
+  the counted set); direct upload consumes its hourly cap before
+  multipart parsing and daily file/byte caps atomically before
+  reading bytes, duplicate content is checked under the exam lock
+  in direct + confirm (unique partial index as backstop), and
+  results export is rate-limited (30/hour, PDF 10/hour, 100/day).
 - Round 4: flagged (merged/needs-review) answers and invalid or
   duplicate matrics are never auto-APPROVED; rubric/instruction
   are pinned at grading claim and CAS-checked at save; rubric and
   result mutations require the version the client read; batch
   close locks the batch row and re-reads attempts; grading
   verifies the stored `contentHash` against downloaded bytes and
-  fails closed on a missing/mismatched hash, so scripts uploaded
-  before content hashing must be re-uploaded before re-grading.
+  fails closed on a mismatched hash. (Round 5 supersedes the
+  round-4 missing-hash behaviour: legacy scripts backfill instead
+  of needing re-upload.)
 - Feasible pre-migration dedupe now runs inside the unapplied
   migrations (latest result per script, newest overlapping open
   batch, duplicate pending-email claims, expired buckets/

@@ -10,7 +10,8 @@ import { requiredDenominator, selectionInstructionError } from '@/lib/utils/answ
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
 import { finalisationBlock } from '@/lib/finalisation';
 import { withMissingColumnFallback } from '@/lib/db-compat';
-import { selectAnswers } from '@/lib/utils/answer-selector';
+import { reselectionAfterOverride } from '@/lib/utils/answer-selector';
+import { duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
 import type { ParsedInstruction } from '@/lib/utils/instruction-parser';
 import {
   round2,
@@ -129,6 +130,7 @@ export async function GET(
                       answerFound: true,
                       needsReview: true,
                       reviewReason: true,
+                      documentOrder: true,
                     },
                     include: {
                       rubricQuestion: {
@@ -152,6 +154,7 @@ export async function GET(
             answerFound: false,
             needsReview: false,
             reviewReason: null,
+            documentOrder: null,
           })),
         };
       },
@@ -226,6 +229,7 @@ export async function PUT(
                       answerFound: true,
                       needsReview: true,
                       reviewReason: true,
+                      documentOrder: true,
                     },
                     orderBy: { questionId: 'asc' },
                   },
@@ -247,6 +251,7 @@ export async function PUT(
             answerFound: false,
             needsReview: false,
             reviewReason: null,
+            documentOrder: null,
           })),
         };
       },
@@ -340,14 +345,16 @@ export async function PUT(
       }
     }
 
-    // If the lecturer corrects a question that is not counted in the
-    // total, the correction must never be silently ignored or added to
-    // the total while the question stays hidden. Re-run the same answer
-    // selection used at grading time (exam instruction + strategy) with
-    // the corrected scores: the corrected question counts if it now
-    // earns a place, and the lowest counted answer drops out. If it
-    // still does not earn a place, its new score is saved, it stays
-    // visible as not counted, and selectionNote says so plainly.
+    // Re-run the same answer selection used at grading time (exam
+    // instruction + strategy) with the corrected scores on EVERY
+    // override (round 5), not only when the corrected question was
+    // excluded: under BEST_SCORE, lowering a counted score below
+    // an excluded answer reselects that answer in and drops the
+    // lowered one; under FIRST_N, selection follows the persisted
+    // document order and score changes never move an answer in or
+    // out. A corrected question that still does not earn a place
+    // keeps its new score, stays visible as not counted, and
+    // selectionNote says so plainly.
     const rawInstruction = existingResult.exam?.parsedInstruction;
     const instruction: ParsedInstruction | null = rawInstruction
       ? validateParsedInstruction(rawInstruction)
@@ -367,7 +374,7 @@ export async function PUT(
         existingResult.questions.map((q, index) => ({
           id: q.id, questionId: q.questionId,
           score: newScores.get(q.id) ?? q.score,
-          maxScore: q.maxScore, documentOrder: index,
+          maxScore: q.maxScore, documentOrder: q.documentOrder ?? index,
         })),
         instruction,
       );
@@ -399,16 +406,21 @@ export async function PUT(
     let countedIds: Set<string> | null = null;
     let selectionNote: string | null = null;
 
-    if (overridesNotCounted && instruction) {
-      const graded = existingResult.questions.map((q, index) => ({
-        id: q.id,
-        questionId: q.questionId,
-        score: newScores.get(q.id) ?? q.score,
-        maxScore: q.maxScore,
-        documentOrder: index,
-      }));
-      const selection = selectAnswers(graded, instruction, strategy);
-      countedIds = new Set(selection.selected.map((q) => q.id));
+    if (overrideDetails.length > 0 && instruction) {
+      const selection = reselectionAfterOverride(
+        existingResult.questions.map((q) => ({
+          id: q.id,
+          questionId: q.questionId,
+          score: newScores.get(q.id) ?? q.score,
+          maxScore: q.maxScore,
+          countedInTotal: q.countedInTotal,
+          documentOrder: q.documentOrder,
+          attempted: q.attempted,
+        })),
+        instruction,
+        strategy,
+      );
+      countedIds = selection.countedIds;
 
       const label = (questionResultId: string) =>
         existingResult.questions.find((q) => q.id === questionResultId)
@@ -536,10 +548,19 @@ export async function PUT(
     // safe (PR #5 db-compat). Per-question updates select only id.
     const runUpdate = (tolerant: boolean) =>
       prisma.$transaction(async (tx) => {
-      // Lock the script row and re-fence PROCESSING, then CAS the
-      // result version BEFORE touching question rows: a concurrent
-      // override, approval or re-grade claim makes this whole
-      // transaction roll back instead of half-applying.
+      // Round 5: exam lock first, then the script row lock, then
+      // a fresh duplicate-matric re-check, so an override that
+      // stays/ becomes APPROVED serialises against a concurrent
+      // matric correction or approval in the same exam. Then CAS
+      // the result version BEFORE touching question rows: a
+      // concurrent override, approval or re-grade claim makes
+      // this whole transaction roll back instead of half-applying.
+      if (
+        existingResult.script?.examId &&
+        !(await lockExamRow(tx, existingResult.script.examId, session.userId!))
+      ) {
+        throw new Error('RESULT_NOT_FOUND');
+      }
       const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT "status" FROM "scripts"
         WHERE "id" = ${existingResult.scriptId}
@@ -547,6 +568,36 @@ export async function PUT(
       if (lockedScript.length !== 1) throw new Error('RESULT_NOT_FOUND');
       if (lockedScript[0].status === 'PROCESSING') {
         throw new Error('SCRIPT_PROCESSING');
+      }
+      if (effectiveStatus === 'APPROVED') {
+        const freshScript = await tx.script.findFirst({
+          where: { id: existingResult.scriptId },
+          select: { studentId: true, examId: true },
+        });
+        if (!freshScript) throw new Error('RESULT_NOT_FOUND');
+        const duplicate = freshScript.studentId
+          ? await duplicateMatricExists(tx, {
+              examId: freshScript.examId,
+              studentId: freshScript.studentId,
+              excludeScriptId: existingResult.scriptId,
+            })
+          : false;
+        const block = finalisationBlock({
+          studentId: freshScript.studentId,
+          duplicateMatric: duplicate,
+          totalScore: prospectiveTotal,
+          maxScore: prospectiveMax,
+          questions: existingResult.questions.map((q) => ({
+            score: newScores.get(q.id) ?? q.score,
+            maxScore: q.maxScore,
+            countedInTotal: countedIds ? countedIds.has(q.id) : q.countedInTotal,
+            needsReview: q.needsReview,
+          })),
+          acknowledgeReview: validatedData.acknowledgeReview === true,
+        });
+        if (block) {
+          throw Object.assign(new Error(block.message), { code: block.code });
+        }
       }
       const casMaxScore =
         overrideDetails.length > 0 && instruction
@@ -693,6 +744,7 @@ export async function PUT(
               answerFound: true,
               needsReview: true,
               reviewReason: true,
+              documentOrder: true,
             },
             include: {
               rubricQuestion: {
@@ -732,6 +784,7 @@ export async function PUT(
           answerFound: false,
           needsReview: false,
           reviewReason: null,
+          documentOrder: null,
         })),
       };
       });
@@ -747,6 +800,17 @@ export async function PUT(
   } catch (error) {
     console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     
+    const blockCode = (error as { code?: unknown })?.code;
+    if (
+      error instanceof Error &&
+      typeof blockCode === 'string' &&
+      (blockCode.startsWith('MATRIC_') || blockCode === 'REVIEW_NOT_ACKNOWLEDGED')
+    ) {
+      return NextResponse.json(
+        { error: error.message, code: blockCode },
+        { status: 409 },
+      );
+    }
     if (
       error instanceof Error &&
       (error.message === 'RESULT_VERSION_CONFLICT' ||

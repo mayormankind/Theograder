@@ -1,0 +1,42 @@
+import type { Prisma } from "@prisma/client";
+
+/**
+ * Exam-level serialisation for duplicate-matric safety (round 5).
+ *
+ * Every transaction that checks for a duplicate matric and then
+ * writes based on that check — approval (single + bulk), score
+ * override, matric correction, grading save, identity fill and
+ * duplicate-content upload — must take the exam row lock FIRST,
+ * before any script/result row lock, so the check and the write
+ * are atomic against each other and lock ordering can never
+ * deadlock. Two concurrent approvals of scripts carrying the same
+ * matric then serialise: the second re-checks under the lock and
+ * sees the duplicate instead of both passing a stale pre-check.
+ */
+export async function lockExamRow(
+  tx: Prisma.TransactionClient,
+  examId: string,
+  userId: string,
+): Promise<boolean> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "exams"
+    WHERE "id" = ${examId} AND "createdById" = ${userId}
+    FOR UPDATE`;
+  return locked.length === 1;
+}
+
+/** Duplicate-matric check; call only while holding the exam lock. */
+export async function duplicateMatricExists(
+  tx: Prisma.TransactionClient,
+  input: { examId: string; studentId: string; excludeScriptId: string },
+): Promise<boolean> {
+  const duplicate = await tx.script.findFirst({
+    where: {
+      examId: input.examId,
+      studentId: input.studentId,
+      id: { not: input.excludeScriptId },
+    },
+    select: { id: true },
+  });
+  return Boolean(duplicate);
+}

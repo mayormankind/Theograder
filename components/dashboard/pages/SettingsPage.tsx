@@ -650,8 +650,8 @@ export default function SettingsPage({}: SettingsPageProps) {
                   className="w-full accent-teal-500"
                 />
                 <p className="text-xs text-slate-400 mt-1">
-                  Scripts with AI confidence below this value will be flagged
-                  for manual review.
+                  Scripts where the AI confidence of any counted answer is below
+                  this value will be flagged for manual review.
                 </p>
               </div>
 
@@ -691,7 +691,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                     Automatic Flagging
                   </p>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Automatically flag scripts below confidence threshold.
+                    Automatically flag scripts with a counted answer below the confidence threshold.
                   </p>
                 </div>
                 <button

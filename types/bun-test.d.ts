@@ -11,6 +11,10 @@ declare module "bun:test" {
     toHaveProperty(property: string): void;
     toBeGreaterThan(expected: number): void;
     toBeLessThan(expected: number): void;
+    toMatch(expected: RegExp | string): void;
+    rejects: {
+      toThrow(expected?: string | RegExp): Promise<void>;
+    };
   }
 
   export const describe: (name: string, fn: () => void) => void;

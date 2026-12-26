@@ -15,7 +15,12 @@ import { consumeRateLimits, rateLimitedResponse } from "@/lib/rate-limit";
 import { isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
 import { notificationService } from "@/lib/services/notification-service";
 import { selectAnswers, selectionInstructionError, GradedQuestion } from '@/lib/utils/answer-selector';
-import { initialResultStatus } from '@/lib/finalisation';
+import {
+  hasLowConfidenceCountedAnswer,
+  initialResultStatus,
+  isLowConfidenceCountedAnswer,
+} from '@/lib/finalisation';
+import { lockExamRow } from '@/lib/exam-lock';
 import { makeGradingPin, gradingPinMatches, type GradingPin } from '@/lib/grading-pin';
 import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
@@ -486,21 +491,68 @@ export async function POST(
       if (
         fileBuffer.length === 0 ||
         fileBuffer.length > 20 * 1024 * 1024 ||
+        (script.fileSize > 0 && fileBuffer.length !== script.fileSize) ||
         sniffMime(new Uint8Array(fileBuffer)) !==
           (script.mimeType === "image/jpg" ? "image/jpeg" : script.mimeType)
       ) {
         throw new Error("Script file failed verification");
       }
       // Verify the downloaded bytes are the uploaded bytes. A
-      // missing or mismatched stored hash fails closed: grading
-      // substituted storage content would attribute marks to the
-      // wrong script.
+      // mismatched stored hash fails closed: grading substituted
+      // storage content would attribute marks to the wrong script.
       const downloadedHash = crypto
         .createHash("sha256")
         .update(fileBuffer)
         .digest("hex");
-      if (!script.contentHash || script.contentHash !== downloadedHash) {
+      if (script.contentHash && script.contentHash !== downloadedHash) {
         throw new Error("Script content hash mismatch");
+      }
+      if (!script.contentHash) {
+        // Legacy script uploaded before content hashing (round 5):
+        // the download above is verified (canonical owner path,
+        // exact recorded size, magic-byte MIME), so backfill the
+        // hash in place under the exam lock and process normally
+        // instead of forcing a re-upload. The backfill is fenced
+        // by the processing claim and by contentHash still being
+        // null, and refuses if another script in the exam already
+        // carries these exact bytes (duplicate content).
+        const legacyExamId = script.examId;
+        const legacyScriptId = script.id;
+        const backfilled = await prisma.$transaction(async (tx) => {
+          if (!(await lockExamRow(tx, legacyExamId, session.userId!))) {
+            return false;
+          }
+          const duplicate = await tx.script.findFirst({
+            where: {
+              examId: legacyExamId,
+              contentHash: downloadedHash,
+              id: { not: legacyScriptId },
+            },
+            select: { id: true },
+          });
+          if (duplicate) throw new Error("Script content duplicate");
+          const updated = await tx.script.updateMany({
+            where: {
+              id: scriptId,
+              exam: { createdById: session.userId },
+              status: "PROCESSING",
+              processClaimToken,
+              contentHash: null,
+            },
+            data: { contentHash: downloadedHash },
+          });
+          return updated.count === 1;
+        });
+        if (!backfilled) {
+          const current = await prisma.script.findFirst({
+            where: { id: scriptId, exam: { createdById: session.userId } },
+            select: { contentHash: true },
+          });
+          if (current?.contentHash !== downloadedHash) {
+            throw new Error("Script content hash mismatch");
+          }
+        }
+        script = { ...script, contentHash: downloadedHash };
       }
     } catch (downloadError) {
       console.warn("[process] script download failed", {
@@ -512,6 +564,14 @@ export async function POST(
       ) {
         throw new Error(
           "Script file could not be verified against its upload record. Please re-upload the script.",
+        );
+      }
+      if (
+        downloadError instanceof Error &&
+        downloadError.message === "Script content duplicate"
+      ) {
+        throw new Error(
+          "This exact file has already been uploaded to this exam as another script. Delete the duplicate before grading this one.",
         );
       }
       throw new Error("Failed to download script file from storage");
@@ -666,17 +726,24 @@ export async function POST(
       }
     }
 
-    // Save extracted text and potentially fallback identity
-    const identityUpdate = await prisma.script.updateMany({
-      where: {
-        id: scriptId,
-        exam: { createdById: session.userId },
-        status: "PROCESSING",
-        processClaimToken,
-      },
-      data: dataToUpdate,
+    // Save extracted text and potentially fallback identity under
+    // the exam lock (round 5): a matric written here serialises
+    // against approval/override/matric-correction duplicate
+    // checks in the same exam.
+    const identityUpdateCount = await prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, script.examId, session.userId!))) return 0;
+      const updated = await tx.script.updateMany({
+        where: {
+          id: scriptId,
+          exam: { createdById: session.userId },
+          status: "PROCESSING",
+          processClaimToken,
+        },
+        data: dataToUpdate,
+      });
+      return updated.count;
     });
-    if (identityUpdate.count !== 1) {
+    if (identityUpdateCount !== 1) {
       throw new Error("Processing claim was lost; please retry.");
     }
 
@@ -909,7 +976,21 @@ export async function POST(
         return sum + (ai?.question.confidence ?? 0);
       }, 0) / Math.max(selectionResult.selected.length, 1);
     const avgConfidencePct = Math.round(avgConfidence * 100);
-    const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;
+    // Round 5: any counted answer below the threshold flags the
+    // script for review; the average can no longer mask one
+    // low-confidence counted answer. Excluded answers do not gate.
+    const countedConfidences = rubric.questions.map((rubricQuestion) => ({
+      confidence:
+        aiByLabel.get(normalizeQuestionLabel(rubricQuestion.questionId))
+          ?.question.confidence ?? 0,
+      countedInTotal: selectedQuestionIds.has(rubricQuestion.questionId),
+    }));
+    const lowConfidenceCounted = hasLowConfidenceCountedAnswer(
+      countedConfidences,
+      threshold,
+    );
+    const isFlagged =
+      shouldAutoFlag && (avgConfidencePct < threshold || lowConfidenceCounted);
 
     // Last check before the delete-and-replace transaction: answer
     // coverage, all-zero-on-substantial-text, score ranges and the
@@ -977,8 +1058,21 @@ export async function POST(
             ?.question.score ?? 0,
         maxScore: rubricQuestion.maxScore,
         countedInTotal: selectedQuestionIds.has(rubricQuestion.questionId),
-        needsReview: reviewFlagFor(reviewFlags, rubricQuestion.questionId)
-          .needsReview,
+        needsReview:
+          reviewFlagFor(reviewFlags, rubricQuestion.questionId).needsReview ||
+          (shouldAutoFlag &&
+            isLowConfidenceCountedAnswer(
+              {
+                confidence:
+                  aiByLabel.get(
+                    normalizeQuestionLabel(rubricQuestion.questionId),
+                  )?.question.confidence ?? 0,
+                countedInTotal: selectedQuestionIds.has(
+                  rubricQuestion.questionId,
+                ),
+              },
+              threshold,
+            )),
       })),
     });
 
@@ -1099,10 +1193,26 @@ export async function POST(
         });
         // One row per rubric question, including explicit zeros for
         // questions missing from the AI/segmentation response.
-        for (const rubricQuestion of rubric.questions) {
+        for (const [rubricIndex, rubricQuestion] of rubric.questions.entries()) {
           const label = normalizeQuestionLabel(rubricQuestion.questionId);
-          const ai = aiByLabel.get(label)?.question;
+          const aiEntry = aiByLabel.get(label);
+          const ai = aiEntry?.question;
           const answerFromSegments = segmentByLabel.get(label) ?? "";
+          const segmentationFlag = reviewFlagFor(
+            reviewFlags,
+            rubricQuestion.questionId,
+          );
+          const lowConfidence =
+            shouldAutoFlag &&
+            isLowConfidenceCountedAnswer(
+              {
+                confidence: ai?.confidence ?? 0,
+                countedInTotal: selectedQuestionIds.has(
+                  rubricQuestion.questionId,
+                ),
+              },
+              threshold,
+            );
           await tx.questionResult.create({
             data: {
               resultId: newResult.id,
@@ -1128,7 +1238,21 @@ export async function POST(
               answerFound:
                 ai?.answer_found ?? Boolean(answerFromSegments.trim()),
               ...(includeReviewFields
-                ? reviewFlagFor(reviewFlags, rubricQuestion.questionId)
+                ? {
+                    // Persist the document order selection used, so
+                    // override re-selection (FIRST_N) follows the
+                    // script order, not the question-label order.
+                    documentOrder: aiEntry
+                      ? aiEntry.index
+                      : 1000 + rubricIndex,
+                    needsReview:
+                      segmentationFlag.needsReview || lowConfidence,
+                    reviewReason:
+                      segmentationFlag.reviewReason ??
+                      (lowConfidence
+                        ? "Low AI confidence on a counted answer. Please check it against the original script."
+                        : null),
+                  }
                 : {}),
             },
           });

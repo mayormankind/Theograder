@@ -12,6 +12,7 @@ import {
 import { extractAndSaveIdentity } from '@/lib/upload-utils';
 import { logActivity } from '@/lib/services/activity-log';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { lockExamRow } from '@/lib/exam-lock';
 import {
   SCRIPT_MAX_BYTES,
   isCanonicalScriptPath,
@@ -129,10 +130,14 @@ export async function POST(request: NextRequest) {
       .createHash('sha256')
       .update(verified.bytes)
       .digest('hex');
+    // Fast-fail duplicate pre-check; the authoritative check is
+    // repeated under the exam lock in the create transaction
+    // below. A lookup failure fails closed instead of waving a
+    // possible duplicate through.
     const duplicate = await prisma.script.findFirst({
       where: { examId: intent.examId, contentHash },
       select: { id: true },
-    }).catch(() => null);
+    });
     if (duplicate) {
       await prisma.uploadIntent.updateMany({
         where: { id: intent.id, consumedAt: null },
@@ -147,6 +152,18 @@ export async function POST(request: NextRequest) {
 
     const filename = intent.storagePath.split('/').pop()!;
     const script = await prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, intent.examId, session.userId!))) {
+        throw new Error('EXAM_NOT_FOUND');
+      }
+      const racedDuplicate = await tx.script.findFirst({
+        where: { examId: intent.examId, contentHash },
+        select: { id: true },
+      });
+      if (racedDuplicate) {
+        throw Object.assign(new Error('DUPLICATE_CONTENT'), {
+          scriptId: racedDuplicate.id,
+        });
+      }
       const claimed = await tx.uploadIntent.updateMany({
         where: { id: intent.id, userId: session.userId, consumedAt: null },
         data: { consumedAt: new Date(), contentHash },
@@ -174,12 +191,52 @@ export async function POST(request: NextRequest) {
         select: { id: true },
       });
       return created;
-    }).catch((error) => {
+    }).catch(async (error) => {
       if (error instanceof Error && error.message === 'INTENT_CONSUMED') return null;
+      const isDuplicate =
+        (error instanceof Error && error.message === 'DUPLICATE_CONTENT') ||
+        (error as { code?: unknown })?.code === 'P2002';
+      if (isDuplicate) {
+        // Concurrent identical upload won the exam lock: burn
+        // this intent and remove its object, exactly like the
+        // pre-check duplicate path.
+        await prisma.uploadIntent.updateMany({
+          where: { id: intent.id, consumedAt: null },
+          data: { consumedAt: new Date(), contentHash },
+        }).catch(() => {});
+        await deleteFileFromSupabase(uploadsBucket(), intent.storagePath).catch(() => {});
+        const existing = await prisma.script
+          .findFirst({
+            where: { examId: intent.examId, contentHash },
+            select: { id: true },
+          })
+          .catch(() => null);
+        throw Object.assign(new Error('DUPLICATE_CONTENT_RESPONSE'), {
+          scriptId: existing?.id,
+        });
+      }
+      throw error;
+    }).catch((error) => {
+      if (
+        error instanceof Error &&
+        error.message === 'DUPLICATE_CONTENT_RESPONSE'
+      ) {
+        return { duplicateScriptId: (error as { scriptId?: string }).scriptId };
+      }
       throw error;
     });
     if (!script) {
       return NextResponse.json({ error: 'Upload intent already used' }, { status: 409 });
+    }
+    if ('duplicateScriptId' in script) {
+      return NextResponse.json(
+        {
+          error: 'This exact file has already been uploaded to this exam.',
+          code: 'DUPLICATE_CONTENT',
+          scriptId: script.duplicateScriptId,
+        },
+        { status: 409 },
+      );
     }
 
     void extractAndSaveIdentity(script.id, {

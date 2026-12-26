@@ -287,6 +287,12 @@ model QuestionResult {
   // the AI service field names (needs_review / review_reason).
   needsReview  Boolean @default(false) @map("needs_review")
   reviewReason String? @map("review_reason")
+  // Position of the answer in the script as graded (round 5), so a
+  // lecturer override can re-run FIRST_N selection by document
+  // order instead of question-label order. Null on rows graded
+  // before this column existed; override re-selection then falls
+  // back to the counted set encoding the original order.
+  documentOrder Int?
 
   // Relations
   resultId    String

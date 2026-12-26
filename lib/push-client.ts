@@ -232,23 +232,50 @@ export async function sendTestPush(): Promise<void> {
   }
 }
 
-export async function logoutWithPushCleanup(): Promise<Response> {
-  let subscription: PushSubscription | null = null;
+export interface LogoutCleanupDeps {
+  getSubscription: () => Promise<{ endpoint: string; unsubscribe: () => Promise<boolean> } | null>;
+  fetchLogout: (pushEndpoint: string | undefined) => Promise<Response>;
+  clearStoredEndpoint: () => void;
+}
+
+/**
+ * Logout cleanup ordering (round 5): the browser subscription and
+ * the stored endpoint are removed ONLY after the server confirms
+ * logout (session revoked + server-side push row deleted). On any
+ * failure — non-OK response or a thrown fetch — both are preserved
+ * exactly as they were, so pressing logout again can retry the
+ * whole cleanup instead of finding the subscription already gone
+ * while the server still holds it.
+ */
+export async function performLogoutCleanup(
+  deps: LogoutCleanupDeps,
+): Promise<Response> {
+  let subscription: Awaited<ReturnType<LogoutCleanupDeps["getSubscription"]>> = null;
   try {
-    subscription = await getCurrentPushSubscription();
+    subscription = await deps.getSubscription();
   } catch {
     subscription = null;
   }
-  try {
-    return await fetch("/api/auth/logout", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pushEndpoint: subscription?.endpoint }),
-    });
-  } finally {
-    await subscription?.unsubscribe().catch(() => false);
-    try {
-      window.localStorage.removeItem("theograder-push-endpoint");
-    } catch {}
-  }
+  const response = await deps.fetchLogout(subscription?.endpoint);
+  if (!response.ok) return response;
+  await subscription?.unsubscribe().catch(() => false);
+  deps.clearStoredEndpoint();
+  return response;
+}
+
+export async function logoutWithPushCleanup(): Promise<Response> {
+  return performLogoutCleanup({
+    getSubscription: getCurrentPushSubscription,
+    fetchLogout: (pushEndpoint) =>
+      fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pushEndpoint }),
+      }),
+    clearStoredEndpoint: () => {
+      try {
+        window.localStorage.removeItem("theograder-push-endpoint");
+      } catch {}
+    },
+  });
 }

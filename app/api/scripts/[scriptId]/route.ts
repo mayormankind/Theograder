@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { normalizeMatric, isValidMatric } from '@/lib/utils/matric';
+import { duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
 
 // GET /api/scripts/[scriptId] - Get a single script
 export async function GET(
@@ -125,19 +126,17 @@ export async function PATCH(
       );
     }
 
-    // Duplicate matric in the same exam: warn plainly (the
-    // correction may be the true identity), but approval stays
-    // blocked until the duplicate is resolved.
-    const duplicate = await prisma.script.findFirst({
-      where: {
-        examId: script.examId,
-        studentId,
-        id: { not: scriptId },
-      },
-      select: { id: true },
-    });
-
+    // Round 5: exam lock first, then the script lock, and the
+    // duplicate check inside the same transaction as the write.
+    // A concurrent approval/override/correction in this exam
+    // serialises against this correction instead of racing a
+    // stale duplicate pre-check. Duplicate matric warns plainly
+    // (the correction may be the true identity), but approval
+    // stays blocked until the duplicate is resolved.
     const updated = await prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, script.examId, session.userId!))) {
+        throw new Error('SCRIPT_NOT_FOUND');
+      }
       const locked = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT "status" FROM "scripts"
         WHERE "id" = ${scriptId}
@@ -174,7 +173,12 @@ export async function PATCH(
           data: { status: 'PROCESSED' },
         });
       }
-      return { id: scriptId, studentId };
+      const duplicate = await duplicateMatricExists(tx, {
+        examId: script.examId,
+        studentId,
+        excludeScriptId: scriptId,
+      });
+      return { id: scriptId, studentId, duplicate };
     }).catch((error: unknown) => {
       if (
         error instanceof Error &&
@@ -227,9 +231,10 @@ export async function PATCH(
         console.warn('[scripts] notification resolve failed', { error: err instanceof Error ? err.name : 'unknown' })
       );
 
+    const { duplicate, ...updatedScript } = updated;
     return NextResponse.json({
-      ...updated,
-      duplicateMatric: Boolean(duplicate),
+      ...updatedScript,
+      duplicateMatric: duplicate,
       ...(duplicate
         ? {
             warning:

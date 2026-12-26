@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import {
   clearSessionCookie,
-  destroySession,
   getSessionData,
   isAuthUnavailableError,
   requireAuth,
@@ -22,10 +21,31 @@ export const runtime = "nodejs";
  * client gets an error so it can retry, instead of a false
  * "logged out" on a shared device.
  *
+ * Round 5 ordering: a failure NEVER clears the session cookie and
+ * never deletes the push subscription before revocation is
+ * confirmed. The cookie is cleared only on confirmed success, so a
+ * retry still carries the sealed session identity the
+ * expired-session path below needs to finish push cleanup.
+ *
  * Expired-session shared-device cleanup: when the session row is
  * expired/revoked but the sealed cookie still identifies its owner,
  * the endpoint is deleted only if it belongs to that same user.
  */
+async function confirmRevoked(sessionId: string): Promise<void> {
+  const revoked = await revokeSessionById(sessionId);
+  if (revoked) return;
+  // Lost a race with another revocation is fine only if the row is
+  // now actually revoked (or gone: a missing row can never
+  // authenticate); anything else is unconfirmed.
+  const row = await prisma.authSession.findUnique({
+    where: { sessionIdHash: sha256Hex(sessionId) },
+    select: { revokedAt: true },
+  });
+  if (row && !row.revokedAt) {
+    throw new Error("Session revocation unconfirmed");
+  }
+}
+
 export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
@@ -37,20 +57,18 @@ export async function POST(request: NextRequest) {
     const hasEndpoint = isAllowedPushEndpoint(endpoint);
     const session = await requireAuth(request);
 
-    if (!(session instanceof NextResponse) && session.userId) {
-      // Revoke the session first: if push cleanup then fails, the
-      // session is still dead and the expired-session path below
-      // can retry cleanup. Never leave a live session behind.
-      const response = NextResponse.json({
-        success: true,
-        message: "Logged out successfully",
-      });
-      await destroySession(request, response);
+    if (!(session instanceof NextResponse) && session.userId && session.sessionId) {
+      // Revocation first, cookie preserved: if push cleanup then
+      // fails, the session is dead but the sealed cookie still
+      // identifies its owner, so a retry reaches the
+      // expired-session path below and can finish cleanup. The
+      // cookie is cleared only once everything is confirmed.
+      await confirmRevoked(session.sessionId);
       if (hasEndpoint) {
         try {
           await deleteOwnedPushSubscription(session.userId, endpoint, { strict: true });
         } catch {
-          const failed = NextResponse.json(
+          return NextResponse.json(
             {
               error:
                 "You are logged out, but this device's notifications could not be removed. Please retry logout to finish cleanup.",
@@ -59,10 +77,13 @@ export async function POST(request: NextRequest) {
             },
             { status: 503 },
           );
-          clearSessionCookie(failed);
-          return failed;
         }
       }
+      const response = NextResponse.json({
+        success: true,
+        message: "Logged out successfully",
+      });
+      clearSessionCookie(response);
       return response;
     }
 
@@ -86,19 +107,9 @@ export async function POST(request: NextRequest) {
         throw new Error("Sealed session owner mismatch");
       }
       if (row && !row.revokedAt) {
-        const revoked = await revokeSessionById(sealed.sessionId);
-        if (!revoked) {
-          // Lost a race with another revocation is fine only if
-          // the row is now actually revoked; re-read to confirm.
-          const confirm = await prisma.authSession.findUnique({
-            where: { sessionIdHash: sha256Hex(sealed.sessionId) },
-            select: { revokedAt: true },
-          });
-          if (confirm && !confirm.revokedAt) {
-            throw new Error("Session revocation unconfirmed");
-          }
-        }
+        await confirmRevoked(sealed.sessionId);
       }
+      // Push deletion only after revocation is confirmed above.
       if (hasEndpoint) {
         await deleteOwnedPushSubscription(sealed.userId, endpoint, {
           strict: true,
@@ -117,7 +128,10 @@ export async function POST(request: NextRequest) {
     console.error("Logout failed", {
       error: error instanceof Error ? error.name : "unknown",
     });
-    const response = NextResponse.json(
+    // Preserve the cookie on failure: clearing it here would
+    // destroy the only identity a retry can use to confirm
+    // revocation and finish push cleanup.
+    return NextResponse.json(
       {
         error: isAuthUnavailableError(error)
           ? "Logout could not be confirmed until setup is complete. Please retry."
@@ -125,7 +139,5 @@ export async function POST(request: NextRequest) {
       },
       { status: 503 },
     );
-    clearSessionCookie(response);
-    return response;
   }
 }

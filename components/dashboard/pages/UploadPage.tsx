@@ -97,22 +97,24 @@ function putWithProgress(
 }
 
 // Run async workers with a bounded concurrency.
-async function runWithConcurrency<T>(
+async function runWithConcurrency<T, R>(
   items: T[],
   limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  const queue = [...items];
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const queue = items.map((item, index) => ({ item, index }));
+  const results: R[] = new Array(items.length);
   const runners = Array.from(
     { length: Math.min(limit, queue.length) },
     async () => {
       while (queue.length) {
         const next = queue.shift();
-        if (next !== undefined) await worker(next);
+        if (next !== undefined) results[next.index] = await worker(next.item);
       }
     },
   );
   await Promise.all(runners);
+  return results;
 }
 
 export default function UploadPage({ onNavigate }: UploadPageProps) {
@@ -226,7 +228,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
 
   // Upload (and optionally grade) a single file. Idempotent on retry: if it
   // already has a scriptId the upload phase is skipped.
-  const processOne = async (item: FileItem) => {
+  const processOne = async (item: FileItem, batchId?: string, phase: 'upload' | 'grade' | 'both' = 'both'): Promise<{ scriptId?: string; gradingAttempted: boolean }> => {
     let scriptId = item.scriptId;
 
     if (!scriptId) {
@@ -256,6 +258,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            intentId: presigned.intentId,
             examId: selectedExamId,
             originalName: presigned.originalName,
             fileSize: presigned.fileSize,
@@ -276,29 +279,36 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
           stage: 'upload',
           errorMessage: err instanceof Error ? err.message : 'Upload failed',
         });
-        return;
+        return { gradingAttempted: false };
       }
     }
 
-    if (gradeNowRef.current && !rubricMissing && scriptId) {
+    if (phase !== 'upload' && gradeNowRef.current && !rubricMissing && scriptId) {
       try {
         updateFile(item.id, { status: 'grading', errorMessage: undefined, stage: undefined });
-        const res = await fetch(`/api/scripts/${scriptId}/process`, { method: 'POST' });
+        const res = await fetch(`/api/scripts/${scriptId}/process`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(batchId ? { batchId } : {}),
+        });
         if (!res.ok) {
           const e = await res.json().catch(() => ({}));
           throw new Error(e.error || 'Grading failed');
         }
         updateFile(item.id, { status: 'graded', file: undefined });
+        return { scriptId, gradingAttempted: true };
       } catch (err) {
         updateFile(item.id, {
           status: 'error',
           stage: 'grade',
           errorMessage: err instanceof Error ? err.message : 'Grading failed',
         });
+        return { scriptId, gradingAttempted: true };
       }
     } else {
       // Upload-only path: free the in-memory blob but keep the scriptId.
       updateFile(item.id, { file: undefined });
+      return { scriptId, gradingAttempted: false };
     }
   };
 
@@ -322,7 +332,56 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
     setShowSummary(false);
     setRunning(true);
     try {
-      await runWithConcurrency(pending, UPLOAD_CONCURRENCY, processOne);
+      // Phase 1: upload everything. Phase 2: the server issues a
+      // batch for the exact uploaded script set, then grading runs.
+      const uploaded = await runWithConcurrency(
+        pending,
+        UPLOAD_CONCURRENCY,
+        (item) => processOne(item, undefined, canGradeNow ? 'upload' : 'both'),
+      );
+      let batchId: string | undefined;
+      let results = uploaded;
+      if (canGradeNow) {
+        const uploadedIds = uploaded
+          .filter((result) => result.scriptId)
+          .map((result) => result.scriptId as string);
+        if (uploadedIds.length > 0) {
+          const batchResponse = await fetch('/api/grading/batches', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ examId: selectedExamId, scriptIds: uploadedIds }),
+          });
+          const batchData = await batchResponse.json().catch(() => ({}));
+          if (!batchResponse.ok || !batchData.batchId) {
+            setError(batchData.error || 'Could not start the grading batch');
+          } else {
+            batchId = batchData.batchId as string;
+            const gradeItems = pending
+              .map((item, index) => ({ item, scriptId: uploaded[index]?.scriptId }))
+              .filter((entry) => entry.scriptId)
+              .map((entry) => ({ ...entry.item, scriptId: entry.scriptId }));
+            results = await runWithConcurrency(
+              gradeItems,
+              UPLOAD_CONCURRENCY,
+              (item) => processOne(item, batchId, 'grade'),
+            );
+          }
+        }
+      }
+      const gradedScriptIds = results
+        .filter((result) => result.gradingAttempted && result.scriptId)
+        .map((result) => result.scriptId as string);
+      if (batchId && gradedScriptIds.length > 0) {
+        fetch('/api/notifications/grading-complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            examId: selectedExamId,
+            batchId,
+            scriptIds: gradedScriptIds,
+          }),
+        }).catch((err) => console.error('Failed to send batch summary:', err));
+      }
     } finally {
       setRunning(false);
       setShowSummary(true);

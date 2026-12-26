@@ -69,9 +69,12 @@ export function matchRosterMatric(
 
   // Closest edit-distance match.
   let best: RosterMatch | null = null;
+  let tied = false;
   for (const candidate of normalisedRoster) {
     const distance = levenshtein(normalisedOcr, candidate);
+    if (best && distance === best.distance && candidate !== best.match) tied = true;
     if (!best || distance < best.distance) {
+      tied = false;
       const maxLen = Math.max(normalisedOcr.length, candidate.length);
       best = {
         match: candidate,
@@ -83,6 +86,7 @@ export function matchRosterMatric(
 
   if (
     best &&
+    !tied &&
     best.distance <= MAX_DISTANCE &&
     best.confidence >= MIN_CONFIDENCE
   ) {

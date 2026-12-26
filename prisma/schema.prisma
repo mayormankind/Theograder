@@ -22,12 +22,23 @@ model User {
   
   // Authentication fields
   emailVerified DateTime?
+  // Separate from emailVerified: deactivation must survive verification
+  // and email changes; only an explicit admin action clears it.
+  deactivatedAt DateTime?
   isActive     Boolean @default(false)
+  // Null until the mailbox owner sets a password during first
+  // verification. Signup never stores the registrant's password, so an
+  // attacker who pre-registers a victim's email gains nothing.
+  passwordSetAt DateTime?
   lastLoginAt  DateTime?
   
-  // OTP fields
+  // OTP fields (HMAC hash only, never the plain code)
   otpCode      String?
   otpExpiresAt DateTime?
+  otpAttempts  Int @default(0)
+  otpLastSentAt DateTime?
+  pendingEmail String? @unique
+  pendingEmailExpiresAt DateTime?
   
   // Password reset fields
   resetToken   String?
@@ -42,17 +53,27 @@ model User {
   results   Result[]
   verificationTokens VerificationToken[]
   notifications Notification[]
+  authSessions AuthSession[]
+  pushSubscriptions PushSubscription[]
+  pushDeliveries PushDelivery[]
+  notificationOutbox NotificationOutbox[]
+  pushChallenges PushReassignmentChallenge[]
+  gradingBatchAttempts GradingBatchAttempt[]
+  gradingBatches GradingBatch[]
+  uploadIntents UploadIntent[]
 
   // User profile and system settings (stored in DB instead of stubbed defaults)
   title               String?  @default("Dr.")
   staffId             String?
   department          String?  @default("Computer Science")
   faculty             String?  @default("Science")
+  // DB check constraint (round 6): 50-95; Prisma cannot model it.
   confidenceThreshold Int      @default(70)
   batchSize           Int      @default(20)
   autoFlag            Boolean  @default(true)
   emailNotif          Boolean  @default(true)
   systemNotif         Boolean  @default(true)
+  pushNotif           Boolean  @default(false)
   // First-time onboarding tour: true once the user skips or finishes it,
   // so it never pops up again on its own. Reset from Settings to see it again.
   onboardingDismissed Boolean  @default(false)
@@ -90,6 +111,8 @@ model Exam {
   rubrics     Rubric[]
   scripts     Script[]
   results     Result[]
+  gradingBatches GradingBatch[]
+  uploadIntents UploadIntent[]
 
   @@index([createdById])
   @@index([status])
@@ -110,6 +133,9 @@ model Rubric {
   description String?
   totalMarks  Int
   isTemplate  Boolean  @default(false)
+  // Exactly one active rubric per exam (partial unique index in migration).
+  isActive    Boolean  @default(false)
+  version     Int      @default(1)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -162,13 +188,24 @@ model Script {
   originalName String
   fileSize    Int
   mimeType    String
-  filePath    String
+  filePath    String   @unique
   studentId   String?      // Student identifier if extracted
   studentName String?      // Student name if extracted
   extractedText String?    // OCR extracted text
+  // Canonical OCR warnings for extractedText (round 7). Null means
+  // unknown (legacy cached OCR): re-OCR once before grading so a
+  // truncated/flagged extraction can never regrade as clean. An
+  // empty array is known-clean state and may be reused.
+  ocrWarnings Json?
   extractionMethod String? // "tesseract", "gpt4", "hybrid"
   confidenceFlag  String?  // "acceptable", "low_quality_fallback_used"
   status      ScriptStatus @default(UPLOADED)
+  // DB partial unique index (round 5): one non-null hash per exam;
+  // Prisma cannot model the partial index, do not drop it as drift.
+  contentHash String?
+  processClaimToken String?
+  processAttemptId String?
+  processClaimedAt DateTime?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
@@ -180,6 +217,7 @@ model Script {
   @@index([examId])
   @@index([status])
   @@index([studentId])
+  @@index([examId, contentHash])
   @@map("scripts")
 }
 
@@ -201,6 +239,8 @@ model Result {
   gradedAt    DateTime @default(now())
   feedback    String?
   status      ResultStatus @default(PENDING)
+  version     Int      @default(1)
+  reviewAcknowledgedAt DateTime?
 
   // Relations
   scriptId    String
@@ -215,6 +255,7 @@ model Result {
   @@index([scriptId])
   @@index([gradedById])
   @@index([status])
+  @@unique([scriptId])
   @@map("results")
 }
 
@@ -254,6 +295,13 @@ model QuestionResult {
   // the AI service field names (needs_review / review_reason).
   needsReview  Boolean @default(false) @map("needs_review")
   reviewReason String? @map("review_reason")
+  // Position of the answer in the script as graded (round 5), so a
+  // lecturer override can re-run FIRST_N selection by document
+  // order instead of question-label order. Null on rows graded
+  // before this column existed; override re-selection then falls
+  // back to the counted set encoding the original order.
+  // DB check constraint (round 5): NULL or >= 0.
+  documentOrder Int?
 
   // Relations
   resultId    String
@@ -302,6 +350,7 @@ model VerificationToken {
   token      String   @unique
   expires    DateTime
   userId     String?
+  purpose    String   @default("EMAIL_VERIFY")
 
   user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -322,10 +371,12 @@ model Notification {
   // /api/scripts/[scriptId], superseding the flag that was raised for it.
   resolved    Boolean          @default(false)
   link        String?          // URL route to navigate to (e.g. /dashboard/results?scriptId=...)
+  dedupeKey   String?          // exactly-once in-app delivery key (outbox)
   metadata    Json?            // Extra parameters (e.g. { examId: "...", successCount: 12 })
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
 
+  @@unique([userId, dedupeKey])
   @@index([userId])
   @@index([read])
   @@map("notifications")
@@ -353,3 +404,272 @@ model BatchJobMeta {
   @@map("batch_job_meta")
 }
 
+
+
+// Server-side sign-in sessions. The sealed cookie carries only the random
+// session id plus display/expiry fields; this row is the revocation authority.
+model AuthSession {
+  id          String    @id @default(cuid())
+  // SHA-256 of the random cookie session id. The raw id is never stored
+  // for new sessions and never returned by any API.
+  sessionIdHash String @unique
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rememberMe  Boolean   @default(false)
+  authMethod  String
+  deviceLabel String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([revokedAt])
+  @@map("auth_sessions")
+}
+
+// One Web Push subscription per browser/device. Endpoint and keys are
+// capability material: never return them to clients or write them to logs.
+model PushSubscription {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint       String    @unique
+  p256dh         String
+  auth           String
+  expirationTime DateTime?
+  userAgent      String?
+  deviceLabel    String?
+  lastSeenAt     DateTime  @default(now())
+  lastSuccessAt  DateTime?
+  failureCount   Int       @default(0)
+  lastFailureAt  DateTime?
+  quarantinedAt  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// Durable push claim/dedupe ledger. Separate from Notification so push-only
+// events do not distort the in-app unread count.
+model PushDelivery {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventType  String
+  dedupeKey  String
+  scriptId   String?
+  examId     String?
+  batchId    String?
+  status     String    @default("CLAIMED")
+  claimToken String?
+  claimedAt  DateTime?
+  // Devices already delivered: a retry after partial failure only
+  // targets the rest, never duplicates a delivered device.
+  sentSubscriptionIds String[] @default([])
+  sentCount  Int       @default(0)
+  failedCount Int      @default(0)
+  sentAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, eventType, createdAt])
+  @@index([scriptId, eventType, createdAt])
+  @@index([batchId])
+  @@map("push_deliveries")
+}
+
+// Server-recorded outcome for each script in a browser-driven batch. The
+// summary endpoint derives counts from these rows, never from client counts.
+model GradingBatchAttempt {
+  id          String   @id @default(cuid())
+  batchId     String
+  scriptId    String
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId      String
+  status      String
+  needsReview Boolean  @default(false)
+  resultId    String?
+  attemptCount Int     @default(1)
+  claimToken String?
+  claimedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, batchId, scriptId])
+  @@index([userId, batchId])
+  @@index([examId, batchId])
+  @@map("grading_batch_attempts")
+}
+
+// Server-issued, single-use upload intent. Confirm can only create the
+// exact script this row authorised (user + exam + path + size + type).
+model UploadIntent {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId       String
+  exam         Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  storagePath  String    @unique
+  originalName String
+  fileSize     Int
+  mimeType     String
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  scriptId     String?   @unique
+  contentHash String?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@index([expiresAt])
+  @@index([userId, examId, contentHash])
+  @@map("upload_intents")
+}
+
+// Server-created grading batch: the expected script set is fixed at
+// creation, so a client cannot invent a batch or add scripts to one.
+model GradingBatch {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId            String
+  exam              Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  expectedScriptIds String[]
+  state             String    @default("OPEN")
+  expiresAt         DateTime
+  closedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  batchScripts GradingBatchScript[]
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@index([expiresAt])
+  @@map("grading_batches")
+}
+
+// Durable fixed-window rate-limit buckets. keyHash is an HMAC of the
+// identifier (account / IP / device), never the identifier itself.
+model RateLimitBucket {
+  id          String   @id @default(cuid())
+  action      String
+  keyHash     String
+  windowStart DateTime
+  count       Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([action, keyHash, windowStart])
+  @@index([expiresAt])
+  @@map("rate_limit_buckets")
+}
+
+
+// Durable per-channel notification outbox. A row is created in the same
+// transaction that closes a grading batch (or before any channel fires
+// for single-script events); each channel is claimed atomically and
+// retried independently, so a crash/failure in one channel can neither
+// suppress nor duplicate the others.
+model NotificationOutbox {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dedupeKey     String
+  type          String
+  title         String
+  message       String
+  link          String?
+  metadata      Json?
+  pushPayload   Json?
+  scriptId      String?
+  examId        String?
+  batchId       String?
+  inAppStatus   String    @default("PENDING")
+  emailStatus   String    @default("PENDING")
+  pushStatus    String    @default("PENDING")
+  inAppAttempts Int       @default(0)
+  emailAttempts Int       @default(0)
+  pushAttempts  Int       @default(0)
+  claimToken    String?
+  claimedAt     DateTime?
+  nextAttemptAt DateTime?
+  lastError     String?
+  inAppClaimToken String?
+  inAppClaimedAt DateTime?
+  inAppNextAttemptAt DateTime?
+  inAppLastError String?
+  emailClaimToken String?
+  emailClaimedAt DateTime?
+  emailNextAttemptAt DateTime?
+  emailLastError String?
+  pushClaimToken String?
+  pushClaimedAt DateTime?
+  pushNextAttemptAt DateTime?
+  pushLastError String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([userId, dedupeKey])
+  @@index([nextAttemptAt])
+  @@index([batchId])
+  @@index([inAppNextAttemptAt])
+  @@index([emailNextAttemptAt])
+  @@index([pushNextAttemptAt])
+  @@map("notification_outbox")
+}
+
+// Device-possession challenge for moving a push subscription that is
+// registered to another account: a short code is pushed to the existing
+// subscription and must be entered by whoever holds the device.
+model PushReassignmentChallenge {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpointHash String
+  codeHash     String
+  attempts     Int       @default(0)
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, endpointHash])
+  @@index([expiresAt])
+  @@map("push_reassignment_challenges")
+}
+
+// Global AI concurrency leases: at most N expensive AI calls run at
+// once across every serverless instance. Expired leases are reclaimable.
+model AiLease {
+  id        String   @id @default(cuid())
+  kind      String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("ai_leases")
+}
+
+// Membership row for a grading batch. The partial unique index in the
+// round-3 migration (one active row per script) makes overlapping open
+// batches impossible even if two creation requests race.
+model GradingBatchScript {
+  id        String   @id @default(cuid())
+  batchId   String
+  batch     GradingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  scriptId  String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([batchId, scriptId])
+  @@index([scriptId, active])
+  @@map("grading_batch_scripts")
+}

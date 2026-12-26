@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // Short, obvious URLs used to 404. Redirect them to the real routes
   // instead of serving the 404 page: /login and /signup are under /auth/,
   // and /grading lives inside the dashboard.
@@ -44,10 +45,8 @@ const nextConfig: NextConfig = {
     root: __dirname,
   },
   experimental: {
-    serverActions: {
-      bodySizeLimit: '20mb',
-    },
-    middlewareClientMaxBodySize: '20mb',
+    // No server actions are used; keep the default 1MB action limit.
+    middlewareClientMaxBodySize: '21mb',
   },
 };
 

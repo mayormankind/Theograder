@@ -1,30 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getSession } from '@/lib/session';
-
-// ── In-memory rate limiter ────────────────────────────────────────────────────
-// Sliding-window counter keyed by IP + route pathname.
-// Note: resets per cold-start / per Vercel serverless instance. For robust
-// multi-region protection upgrade to Upstash Redis + @upstash/ratelimit.
-const _rlStore = new Map<string, { count: number; resetAt: number }>();
-const RL_WINDOW_MS = 60_000; // 1-minute window
-const RL_MAX_PER_WINDOW = 10; // max auth requests per IP per window
-
-function isRateLimited(ip: string, pathname: string): boolean {
-  const key = `${ip}:${pathname}`;
-  const now = Date.now();
-  const entry = _rlStore.get(key);
-
-  if (!entry || now >= entry.resetAt) {
-    _rlStore.set(key, { count: 1, resetAt: now + RL_WINDOW_MS });
-    return false;
-  }
-
-  if (entry.count >= RL_MAX_PER_WINDOW) return true;
-
-  entry.count++;
-  return false;
-}
+import { getSessionData } from '@/lib/session-cookie';
+import { isExactSameOrigin, isDeployedRuntime } from '@/lib/request-security';
 
 // ── Paths eligible for Markdown content negotiation ──────────────────────────
 // These are the public page routes that agents may request as Markdown.
@@ -159,20 +136,131 @@ Full terms: ${baseUrl}/terms
 
 export const config = {
   matcher: [
-    '/dashboard/:path*',
-    '/api/:path*',
-    // Include public pages for Markdown negotiation
-    '/',
-    '/about',
-    '/contact',
-    '/privacy',
+    '/((?!_next/static|_next/image|favicon.ico).*)',
   ],
 };
 
+
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function securityHeaders(request: NextRequest, nonce: string): Record<string, string> {
+  const { pathname } = request.nextUrl;
+  const deployed = isDeployedRuntime();
+  // Exact Supabase project host only, never a wildcard tenant host.
+  let supabaseHost = '';
+  try {
+    const raw = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (raw) {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:') supabaseHost = parsed.host;
+    }
+  } catch {}
+  const supabaseOrigin = supabaseHost ? ` https://${supabaseHost}` : '';
+  const supabaseWs = supabaseHost ? ` wss://${supabaseHost}` : '';
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob:${supabaseOrigin}`,
+    "font-src 'self' data:",
+    `connect-src 'self'${supabaseOrigin}${supabaseWs}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "media-src 'self' blob:",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    ...(deployed ? ['upgrade-insecure-requests'] : []),
+  ].join('; ');
+  const headers: Record<string, string> = {
+    'Content-Security-Policy': csp,
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  };
+  if (deployed) {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  if (
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/dashboard') ||
+    pathname.startsWith('/auth/')
+  ) {
+    headers['Cache-Control'] = 'private, no-store, max-age=0';
+    headers['Pragma'] = 'no-cache';
+  }
+  return headers;
+}
+
+function withSecurityHeaders(
+  request: NextRequest,
+  response: NextResponse,
+  nonce: string,
+): NextResponse {
+  for (const [key, value] of Object.entries(securityHeaders(request, nonce))) {
+    response.headers.set(key, value);
+  }
+  return response;
+}
+
 export default async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-nonce', nonce);
+  const nextWithNonce = () =>
+    withSecurityHeaders(
+      request,
+      NextResponse.next({ request: { headers: requestHeaders } }),
+      nonce,
+    );
   const accept = request.headers.get('accept') ?? '';
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'https://theograder.vercel.app';
+
+  // Exact same-origin Origin on every API mutation (cookie-authenticated
+  // and credential-accepting alike). Route handlers re-check as defence
+  // in depth; this gate covers any handler that forgets.
+  if (pathname.startsWith('/api/') && pathname !== '/api/internal/outbox-sweep' && MUTATION_METHODS.has(request.method)) {
+    const contentType = request.headers.get('content-type') ?? '';
+    const contentLength = Number(request.headers.get('content-length') ?? '0');
+    // Direct upload accepts 40MB total (app/api/upload); the
+    // multipart cap must cover that plus form overhead, or
+    // legitimate multi-file uploads die here at 22MB.
+    // Documented low (round 8): this is a Content-Length check
+    // only. A chunked/absent-length body bypasses it, so the real
+    // bounds are downstream: the upload route re-checks multipart
+    // length (41MB), buffers formData up to that cap, enforces the
+    // 40MB total and per-file caps, and the platform request-size
+    // limit applies before either. Raising this cap further would
+    // not raise any downstream limit.
+    const bodyCap = contentType.includes('multipart/form-data')
+      ? 42 * 1024 * 1024
+      : 1024 * 1024;
+    if (Number.isFinite(contentLength) && contentLength > bodyCap) {
+      return withSecurityHeaders(
+        request,
+        NextResponse.json({ error: 'Request body too large' }, { status: 413 }),
+        nonce,
+      );
+    }
+    const ok = isExactSameOrigin({
+      origin: request.headers.get('origin'),
+      host: request.headers.get('host'),
+      deployed: isDeployedRuntime(),
+      fetchSite: request.headers.get('sec-fetch-site'),
+    });
+    if (!ok) {
+      return withSecurityHeaders(
+        request,
+        NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 }),
+        nonce,
+      );
+    }
+  }
 
   // ── Markdown content negotiation for public pages ─────────────────────────
   // If the client explicitly requests text/markdown, return a Markdown body
@@ -181,13 +269,13 @@ export default async function middleware(request: NextRequest) {
   if (accept.includes('text/markdown') && MARKDOWN_NEGOTIABLE_PATHS.has(pathname)) {
     const body = getMarkdownBody(pathname, baseUrl);
     if (body) {
-      return new NextResponse(body, {
+      return withSecurityHeaders(request, new NextResponse(body, {
         status: 200,
         headers: {
           'Content-Type': 'text/markdown; charset=utf-8',
           'Vary': 'Accept',
         },
-      });
+      }), nonce);
     }
   }
 
@@ -223,58 +311,62 @@ The page you requested (\`${pathname}\`) does not exist on TheoGrader.
 
 If you believe this is an error, contact support@theograder.com.
 `;
-    return new NextResponse(markdownBody, {
+    return withSecurityHeaders(request, new NextResponse(markdownBody, {
       status: 404,
       headers: {
         'Content-Type': 'text/markdown; charset=utf-8',
         'Vary': 'Accept',
+        'Cache-Control': 'private, no-store, max-age=0',
       },
-    });
+    }), nonce);
   }
 
   // ── Add Vary: Accept header to all public page responses ──────────────────
   // This tells caches that the response varies by Accept header, which is required for correct Markdown negotiation behaviour (audit item 4).
   if (MARKDOWN_NEGOTIABLE_PATHS.has(pathname) && !accept.includes('text/markdown')) {
-    const response = NextResponse.next();
+    const response = nextWithNonce();
     response.headers.set('Vary', 'Accept');
     return response;
   }
 
-  // ── Skip middleware for auth routes and public API routes ─────────────────
-  if (pathname.startsWith('/auth/') || pathname.startsWith('/api/auth/')) {
-    // Rate-limit auth API endpoints to prevent brute-force / OTP spam
-    if (pathname.startsWith('/api/auth/')) {
-      const ip =
-        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-        request.headers.get('x-real-ip') ??
-        '127.0.0.1';
-
-      if (isRateLimited(ip, pathname)) {
-        return NextResponse.json(
-          { error: 'Too many requests. Please try again later.' },
-          { status: 429, headers: { 'Retry-After': '60' } },
-        );
-      }
-    }
-
-    return NextResponse.next();
+  // Public VAPID configuration contains no secret and the service worker
+  // needs it to resubscribe after a browser push-subscription rotation.
+  if (pathname === '/api/push/config' && request.method === 'GET') {
+    return nextWithNonce();
   }
 
-  const session = await getSession(request);
+  // Cron sweep authenticates with CRON_SECRET in the route handler.
+  if (pathname === '/api/internal/outbox-sweep') {
+    return nextWithNonce();
+  }
 
-  if (!session.isLoggedIn || !session.userId) {
+  // ── Skip middleware for auth routes and public API routes ─────────────────
+  if (pathname.startsWith('/auth/') || pathname.startsWith('/api/auth/')) {
+    return nextWithNonce();
+  }
+
+  if (!pathname.startsWith('/api/') && !pathname.startsWith('/dashboard')) {
+    return nextWithNonce();
+  }
+
+  // Shape/expiry only here. API routes validate the AuthSession row in the
+  // database, so a revoked copied cookie cannot use the API.
+  const session = await getSessionData(request);
+
+  if (!session) {
     // For API routes, return 401 Unauthorized
     if (pathname.startsWith('/api/')) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
+      return withSecurityHeaders(
+        request,
+        NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+        nonce,
       );
     }
 
     // For dashboard routes, redirect to login
-    return NextResponse.redirect(new URL('/auth/login', request.url));
+    return withSecurityHeaders(request, NextResponse.redirect(new URL('/auth/login', request.url)), nonce);
   }
 
   // User is authenticated, allow access
-  return NextResponse.next();
+  return nextWithNonce();
 }

@@ -1,63 +1,106 @@
 import { prisma } from '@/lib/prisma';
 import { matchRosterMatric } from '@/lib/utils/roster-match';
+import { aiFetch, readAiJson } from '@/lib/ai-service';
+import { identityResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
+import { isValidMatric, normalizeMatric } from '@/lib/utils/matric';
+import { demoteApprovedDuplicateResults, lockExamRow } from '@/lib/exam-lock';
 
 /**
- * Fire-and-forget helper: calls the AI service to extract a student's
- * matric number from an uploaded script, then persists the result.
- *
- * Extracted here from both /api/upload/route.ts and /api/upload/confirm/route.ts
- * to keep the logic in one place.
- *
- * Options:
- * - roster: an optional class list of expected matric numbers. When
- *   supplied, the extracted matric is fuzzy-matched against it and the
- *   roster spelling wins when it matches exactly or within 2 edits, which
- *   corrects OCR slips against a known-good list. No roster is plumbed
- *   through the upload flow today (there is no class-list upload UI), so
- *   callers omit it and extraction behaves as before; a future class-list
- *   upload only needs to pass its list here.
+ * Fire-and-forget identity extraction. The verified file bytes are
+ * sent to the AI service as multipart form data, server-side with
+ * the shared secret; no signed URL is shared and the AI URL/secret
+ * never reach the browser. Response contract is exactly
+ * { matric, confidence }. Extracted matric values are not logged.
+ * 429/504 are retryable later (left for a later pass); 401/503 are
+ * configuration errors and are not retried.
  */
 export async function extractAndSaveIdentity(
   scriptId: string,
-  fileUrl: string,
-  aiServiceUrl: string,
+  file: { bytes: Uint8Array; mimeType: string; filename?: string },
   options?: { roster?: string[] },
 ): Promise<void> {
   try {
-    const response = await fetch(`${aiServiceUrl}/extract-identity`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: fileUrl }),
-    });
-
-    if (!response.ok) return;
-
-    const data = await response.json();
-
-    if (data.matric && data.matric !== 'UNKNOWN') {
-      let studentId: string = data.matric;
-
-      if (options?.roster && options.roster.length > 0) {
-        const rosterHit = matchRosterMatric(data.matric, options.roster);
-        if (rosterHit) {
-          console.log(
-            `[Identity] Roster match for script ${scriptId}:`,
-            `${data.matric} -> ${rosterHit.match}`,
-            `(confidence ${rosterHit.confidence.toFixed(2)})`,
-          );
-          studentId = rosterHit.match;
-        }
-      }
-
-      await prisma.script.update({
-        where: { id: scriptId },
-        data: {
-          studentId,
-        },
-      });
-      console.log(`[Identity] Extracted for script ${scriptId}:`, studentId);
+    const formData = new FormData();
+    formData.append(
+      'file',
+      new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }),
+      // Generic name always: original filenames may carry identity.
+      'script-upload',
+    );
+    const response = await aiFetch(
+      '/extract-identity',
+      { method: 'POST', body: formData },
+      45_000,
+    );
+    if (!response.ok) {
+      console.warn('[identity] extraction unavailable', { status: response.status });
+      return;
     }
-  } catch (err) {
-    console.error('[Identity] extractAndSaveIdentity error:', err);
+    const data = parseAiResponse(
+      identityResponseSchema,
+      await readAiJson<unknown>(response, 100_000),
+    );
+    // Truncated/incomplete identity OCR never becomes identity.
+    if (data?.needs_review || data?.truncated) return;
+    if (!data?.matric || data.matric === 'UNKNOWN') return;
+    // Incomplete identity is left for the lecturer, never saved as
+    // fact: a matric without a confidence, or below the confidence
+    // floor, does not become the script's identity.
+    if (data.confidence === undefined || data.confidence < 0.7) return;
+    const normalised = normalizeMatric(data.matric);
+    if (!normalised || !isValidMatric(normalised)) return;
+    let studentId: string = normalised;
+    if (options?.roster && options.roster.length > 0) {
+      const rosterHit = matchRosterMatric(normalised, options.roster);
+      if (rosterHit) studentId = rosterHit.match;
+    }
+    // Never overwrite a lecturer-confirmed matric, and never change
+    // identity once grading has started or finished: only fill an
+    // empty/placeholder value on a still-UPLOADED script. A late
+    // extraction landing after approval would otherwise rewrite
+    // who an approved result belongs to.
+    // Under the exam lock (round 5) so this identity write
+    // serialises against approval/override/matric-correction
+    // duplicate checks in the same exam.
+    const owner = await prisma.script.findFirst({
+      where: { id: scriptId },
+      select: { examId: true, exam: { select: { createdById: true } } },
+    });
+    if (!owner) return;
+    await prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, owner.examId, owner.exam.createdById))) {
+        return;
+      }
+      const filled = await tx.script.updateMany({
+        where: {
+          id: scriptId,
+          status: 'UPLOADED',
+          OR: [
+            { studentId: null },
+            { studentId: '' },
+            { studentId: 'UNKNOWN' },
+            { studentId: 'Not extracted' },
+          ],
+        },
+        data: { studentId },
+      });
+      if (filled.count === 1) {
+        // Identity changed: bump any existing result version and
+        // demote a previously approved duplicate on another script.
+        await tx.result.updateMany({
+          where: { scriptId },
+          data: { version: { increment: 1 } },
+        });
+        await demoteApprovedDuplicateResults(tx, {
+          examId: owner.examId,
+          studentId,
+          excludeScriptId: scriptId,
+        });
+      }
+    });
+  } catch (error) {
+    console.warn('[identity] extraction failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
   }
 }

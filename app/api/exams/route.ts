@@ -1,22 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 import { parseExamInstruction } from '@/lib/utils/instruction-parser';
 import { logActivity } from '@/lib/services/activity-log';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 
 // Validation schemas
 const createExamSchema = z.object({
-  title: z.string().min(1, 'Title is required'),
-  description: z.string().optional(),
-  courseCode: z.string().optional(),
-  courseName: z.string().optional(),
-  totalMarks: z.number().min(1, 'Total marks must be greater than 0'),
-  duration: z.number().optional(),
-  examDate: z.string().optional().transform(val => val ? new Date(val) : undefined),
-  examInstructions: z.string().optional(),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).nullable().optional(),
+  courseCode: z.string().max(32).nullable().optional(),
+  courseName: z.string().max(200).nullable().optional(),
+  totalMarks: z.number().int().min(1).max(10000),
+  duration: z.number().int().min(1).max(1440).nullable().optional(),
+  examDate: z.string().max(64).nullable().optional()
+    .refine((val) => !val || !Number.isNaN(Date.parse(val)), 'Invalid exam date')
+    .transform((val) => (val === undefined ? undefined : val ? new Date(val) : null)),
+  examInstructions: z.string().max(5000).nullable().optional(),
   selectionStrategy: z.enum(['BEST_SCORE', 'FIRST_N']).optional(),
 });
 
@@ -29,10 +33,10 @@ export async function GET(request: NextRequest) {
     if (session instanceof NextResponse) return session;
 
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '10');
+    const page = Math.min(Math.max(parseInt(searchParams.get('page') || '1') || 1, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '10') || 10, 1), 100);
     const status = searchParams.get('status');
-    const search = searchParams.get('search');
+    const search = searchParams.get('search')?.slice(0, 100);
 
     const skip = (page - 1) * limit;
 
@@ -42,6 +46,9 @@ export async function GET(request: NextRequest) {
     };
 
     if (status && status !== 'ALL') {
+      if (!['DRAFT', 'ACTIVE', 'COMPLETED', 'ARCHIVED'].includes(status)) {
+        return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+      }
       where.status = status as Prisma.EnumExamStatusFilter;
     }
 
@@ -135,7 +142,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error('Error fetching exams:', error);
+    console.warn('[exams] fetch failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch exams' },
       { status: 500 }
@@ -145,11 +152,15 @@ export async function GET(request: NextRequest) {
 
 // POST /api/exams - Create a new exam
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.exam);
+
+    if (bodyError) return bodyError;
     const validatedData = createExamSchema.parse(body);
 
     const { examInstructions, selectionStrategy, ...rest } = validatedData;
@@ -177,9 +188,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsedInstruction?.fellBack && parsedInstruction.warning) {
-      console.warn(
-        `[exams] Instruction fallback for exam "${validatedData.title}": ${parsedInstruction.warning}`,
-      );
+      console.warn('[exams] instruction fallback applied');
     }
     if (selectionMaxScoreWarning) {
       console.warn(`[exams] ${selectionMaxScoreWarning}`);
@@ -208,7 +217,6 @@ export async function POST(request: NextRequest) {
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
           },
@@ -230,7 +238,6 @@ export async function POST(request: NextRequest) {
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
           },
@@ -257,11 +264,11 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
-    console.error('Error creating exam:', error);
+    console.warn('[exams] create failed', { error: error instanceof Error ? error.name : 'unknown' });
     
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Validation failed', details: error.issues },
+        { error: 'Validation failed' },
         { status: 400 }
       );
     }

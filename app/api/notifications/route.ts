@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
+import { requireSameOrigin } from "@/lib/request-security";
+import { notificationService } from "@/lib/services/notification-service";
+import { after } from "next/server";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 
 export async function GET(request: NextRequest) {
   try {
@@ -9,14 +14,29 @@ export async function GET(request: NextRequest) {
     if (session instanceof NextResponse) return session;
 
     const url = new URL(request.url);
-    const limit = parseInt(url.searchParams.get("limit") || "10");
-    const page = parseInt(url.searchParams.get("page") || "1");
+    const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "10") || 10, 1), 100);
+    const page = Math.min(Math.max(parseInt(url.searchParams.get("page") || "1") || 1, 1), 1000);
     const unreadOnly = url.searchParams.get("unreadOnly") === "true";
 
     const whereClause: Prisma.NotificationWhereInput = { userId: session.userId };
     if (unreadOnly) {
       whereClause.read = false;
     }
+
+    // Opportunistic outbox recovery, rate-limited per user so a
+    // polling client cannot turn every GET into dispatch work.
+    after(async () => {
+      const limited = await consumeRateLimit({
+        action: "outbox-sweep",
+        identifiers: [`user:${session.userId}`],
+        limit: 2,
+        windowSeconds: 60,
+      }).catch(() => null);
+      if (!limited?.allowed) return;
+      await notificationService
+        .sweepDueOutbox({ userId: session.userId!, limit: 5 })
+        .catch(() => 0);
+    });
 
     const [notifications, total, unreadCount] = await Promise.all([
       prisma.notification.findMany({
@@ -40,7 +60,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("Error retrieving notifications:", error);
+    console.warn("[notifications] fetch failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch notifications" },
       { status: 500 },
@@ -50,19 +70,27 @@ export async function GET(request: NextRequest) {
 
 // Bulk mark as read
 export async function PATCH(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json();
-    const { notificationIds, markAll } = body;
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = rawBody as { markAll?: unknown; notificationIds?: unknown } | null;
+    const markAll = body?.markAll === true;
+    const notificationIds: string[] = Array.isArray(body?.notificationIds)
+      ? [...new Set<string>(body.notificationIds.filter((id: unknown): id is string =>
+          typeof id === "string" && id.length <= 64))].slice(0, 200)
+      : [];
 
     if (markAll) {
       await prisma.notification.updateMany({
         where: { userId: session.userId, read: false },
         data: { read: true },
       });
-    } else if (Array.isArray(notificationIds)) {
+    } else if (notificationIds.length > 0) {
       await prisma.notification.updateMany({
         where: {
           id: { in: notificationIds },
@@ -79,7 +107,7 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Failed updating notifications:", error);
+    console.warn("[notifications] update failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to update notifications" },
       { status: 500 },

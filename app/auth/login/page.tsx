@@ -26,10 +26,12 @@ export default function LoginPage() {
   const [useOTP, setUseOTP] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
 
   const passwordForm = useForm<LoginPasswordFormData>({
     resolver: zodResolver(loginPasswordSchema),
     mode: "onBlur",
+    defaultValues: { email: "", password: "", rememberMe: false },
   });
 
   const otpRequestForm = useForm<LoginOTPRequestFormData>({
@@ -40,6 +42,7 @@ export default function LoginPage() {
   const otpVerifyForm = useForm<LoginOTPVerifyFormData>({
     resolver: zodResolver(loginOTPVerifySchema),
     mode: "onBlur",
+    defaultValues: { email: "", otp: "", rememberMe: false },
   });
 
   useEffect(() => { document.title = "Login | TheoGrader"; }, []);
@@ -75,7 +78,7 @@ export default function LoginPage() {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: data.email, password: data.password, useOTP: false }),
+        body: JSON.stringify({ email: data.email, password: data.password, useOTP: false, rememberMe }),
       });
       const res = await response.json();
       if (!response.ok) { toast.error(res.error || "Login failed"); return; }
@@ -111,7 +114,7 @@ export default function LoginPage() {
       const response = await fetch("/api/auth/login", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: data.email, otp: data.otp }),
+        body: JSON.stringify({ email: data.email, otp: data.otp, rememberMe }),
       });
       const res = await response.json();
       if (!response.ok) { toast.error(res.error || "OTP verification failed"); return; }
@@ -135,9 +138,9 @@ export default function LoginPage() {
     setOtpSent(false);
     if (!useOTP) {
       otpRequestForm.reset({ email: currentEmail });
-      otpVerifyForm.reset({ email: currentEmail, otp: "" });
+      otpVerifyForm.reset({ email: currentEmail, otp: "", rememberMe });
     } else {
-      passwordForm.reset({ email: currentEmail, password: "" });
+      passwordForm.reset({ email: currentEmail, password: "", rememberMe });
     }
   };
 
@@ -236,6 +239,19 @@ export default function LoginPage() {
             )}
           </div>
 
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#e3ddd0] bg-white/60 px-3 py-3 text-left dark:border-[#2e4038] dark:bg-white/5">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700"
+            />
+            <span>
+              <span className="block text-sm font-medium">Keep me signed in for 30 days</span>
+              <span className="mt-0.5 block text-xs leading-relaxed opacity-75">Only use this on your own device. Leave it off on a shared computer; you will stay signed in for 12 hours.</span>
+            </span>
+          </label>
           <button type="submit" className="btn-submit" disabled={passwordForm.formState.isSubmitting}>
             <span className="btn-text">
               {passwordForm.formState.isSubmitting ? "Logging in…" : "Log in"}
@@ -265,6 +281,19 @@ export default function LoginPage() {
               </span>
             )}
           </div>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#e3ddd0] bg-white/60 px-3 py-3 text-left dark:border-[#2e4038] dark:bg-white/5">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700"
+            />
+            <span>
+              <span className="block text-sm font-medium">Keep me signed in for 30 days</span>
+              <span className="mt-0.5 block text-xs leading-relaxed opacity-75">Only use this on your own device. Leave it off on a shared computer; you will stay signed in for 12 hours.</span>
+            </span>
+          </label>
           <button type="submit" className="btn-submit" disabled={otpRequestForm.formState.isSubmitting}>
             <span className="btn-text">
               {otpRequestForm.formState.isSubmitting ? "Processing…" : "Send OTP"}
@@ -314,6 +343,19 @@ export default function LoginPage() {
               </span>
             )}
           </div>
+
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[#e3ddd0] bg-white/60 px-3 py-3 text-left dark:border-[#2e4038] dark:bg-white/5">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-teal-700"
+            />
+            <span>
+              <span className="block text-sm font-medium">Keep me signed in for 30 days</span>
+              <span className="mt-0.5 block text-xs leading-relaxed opacity-75">Only use this on your own device. Leave it off on a shared computer; you will stay signed in for 12 hours.</span>
+            </span>
+          </label>
           <button type="submit" className="btn-submit" disabled={otpVerifyForm.formState.isSubmitting}>
             <span className="btn-text">
               {otpVerifyForm.formState.isSubmitting ? "Processing…" : "Verify OTP"}

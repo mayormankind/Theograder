@@ -11,7 +11,7 @@
  *   and PWA icons, with stale-while-revalidate so updates land quickly.
  */
 
-const CACHE_VERSION = "theograder-pwa-v1";
+const CACHE_VERSION = "theograder-pwa-v2";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const OFFLINE_URL = "/offline";
 
@@ -101,4 +101,125 @@ self.addEventListener("fetch", (event) => {
       }),
     );
   }
+});
+
+
+const PUSH_ALLOWED_PATHS = new Set([
+  "/dashboard",
+  "/dashboard/scripts",
+  "/dashboard/results",
+  "/dashboard/settings",
+]);
+
+function safePushUrl(value) {
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) {
+    return "/dashboard";
+  }
+  try {
+    const url = new URL(value, self.location.origin);
+    if (url.origin !== self.location.origin || !PUSH_ALLOWED_PATHS.has(url.pathname)) {
+      return "/dashboard";
+    }
+    const clean = new URLSearchParams();
+    for (const [key, value] of url.searchParams.entries()) {
+      if (!["scriptId", "examId", "tab"].includes(key)) return url.pathname;
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) return url.pathname;
+      clean.set(key, value);
+    }
+    const query = clean.toString();
+    return query ? `${url.pathname}?${query}` : url.pathname;
+  } catch {
+    return "/dashboard";
+  }
+}
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = {};
+  }
+  const title =
+    typeof payload.title === "string" && payload.title.trim()
+      ? payload.title.slice(0, 80)
+      : "TheoGrader";
+  const body =
+    typeof payload.body === "string" && payload.body.trim()
+      ? payload.body.slice(0, 180)
+      : "Open TheoGrader to see the latest grading update.";
+  const url = safePushUrl(payload.url);
+  const tag =
+    typeof payload.tag === "string" && payload.tag.trim()
+      ? payload.tag.replace(/[^A-Za-z0-9:_-]/g, "-").slice(0, 120)
+      : "theograder-update";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/pwa-icon/192",
+      badge: "/pwa-icon/192",
+      tag,
+      renotify: false,
+      data: { url, eventType: payload.eventType || "update" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetPath = safePushUrl(event.notification.data?.url);
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then(async (clients) => {
+        for (const client of clients) {
+          if (new URL(client.url).origin !== self.location.origin) continue;
+          if ("navigate" in client) {
+            await client.navigate(targetUrl).catch(() => null);
+          }
+          return client.focus();
+        }
+        return self.clients.openWindow(targetUrl);
+      }),
+  );
+});
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const configResponse = await fetch("/api/push/config", {
+          credentials: "same-origin",
+        });
+        if (!configResponse.ok) return;
+        const config = await configResponse.json();
+        if (!config.configured || !config.publicKey) return;
+        const subscription =
+          event.newSubscription ||
+          (await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+          }));
+        await fetch("/api/push/subscriptions/rotate", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            oldEndpoint: event.oldSubscription?.endpoint,
+            subscription: subscription.toJSON(),
+          }),
+        });
+      } catch {
+        // If auth has expired, the next signed-in dashboard sync repairs it.
+      }
+    })(),
+  );
 });

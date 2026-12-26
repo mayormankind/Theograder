@@ -39,6 +39,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
   const scriptId = searchParams.get("scriptId");
   const [results, setResults] = useState<GradingResult[]>([]);
   const [resultId, setResultId] = useState<string | null>(null);
+  const [resultVersion, setResultVersion] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -132,6 +133,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       // acknowledgement if anything is still flagged.
       setWarningsAcknowledged(false);
       setResultId(data.resultId || null);
+      setResultVersion(typeof data.resultVersion === "number" ? data.resultVersion : null);
       setStudentId(data.studentId || null);
       setCourseCode(data.courseCode || null);
       setCourseName(data.courseName || null);
@@ -208,6 +210,8 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: "APPROVED",
+          expectedVersion: resultVersion,
+          acknowledgeReview: warningsAcknowledged,
         }),
       });
 
@@ -260,6 +264,7 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
             },
           ],
           reason,
+          expectedVersion: resultVersion,
         }),
       });
 
@@ -350,7 +355,9 @@ export default function ResultsPageTwo({ onNavigate }: ResultsPageTwoProps) {
       const data = await response.json();
       setStudentId(data.studentId || trimmed);
       setEditingMatric(false);
-      toast.success("Matric number updated");
+      if (data.duplicateMatric && data.warning) toast.warning(data.warning);
+      else toast.success("Matric number updated");
+      if (scriptId) await fetchResults(scriptId, true);
     } catch (err) {
       console.error("Error updating matric number:", err);
       toast.error(

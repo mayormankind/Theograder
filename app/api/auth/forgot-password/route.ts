@@ -1,155 +1,127 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { logActivity, getClientMeta } from '@/lib/services/activity-log';
+import { clientIp, requireSameOrigin } from '@/lib/request-security';
+import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
+import { consumeRateLimit, consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
+import { clearCredentialArtifacts } from '@/lib/credential-change';
 
-function hashToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
+const GENERIC_MESSAGE = 'If an account with this email exists, a password reset link has been sent.';
 
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const { email } = await request.json();
-
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
+    const email = normalizeEmail(body?.email);
     if (!email) {
-      return NextResponse.json(
-        { error: 'Email is required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
     }
+    const limited = await consumeRateLimits([
+      {
+        action: 'password-reset-request',
+        identifiers: [`ip:${clientIp(request)}`],
+        limit: 10, windowSeconds: 60 * 60,
+      },
+      {
+        action: 'password-reset-request', identifiers: [`email:${email}`],
+        limit: 3, windowSeconds: 60 * 60,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
-    // Find user
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email },
+      select: { id: true, email: true, name: true },
     });
+    if (!user) return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
 
-    if (!user) {
-      // Don't reveal that user doesn't exist
-      return NextResponse.json(
-        { message: 'If an account with this email exists, a password reset link has been sent.' },
-        { status: 200 }
-      );
-    }
-
-    // Delete any existing reset tokens
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        resetToken: null,
-        resetExpiresAt: null
-      }
-    });
-
-    // Generate reset token — only plain-text goes in the email link, hashed version is stored
     const resetToken = crypto.randomBytes(32).toString('hex');
-    const resetExpiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
+    const hashed = hashToken(resetToken);
     await prisma.user.update({
       where: { id: user.id },
-      data: {
-        resetToken: hashToken(resetToken),
-        resetExpiresAt: resetExpiresAt
+      data: { resetToken: hashed, resetExpiresAt: new Date(Date.now() + 30 * 60 * 1000) },
+      select: { id: true },
+    });
+    // SMTP runs after the generic response: awaiting it only for
+    // existing accounts would enumerate emails by timing.
+    after(async () => {
+      const emailSent = await emailService
+        .sendPasswordResetEmail(user.email, user.name, resetToken)
+        .catch(() => false);
+      if (!emailSent) {
+        await prisma.user.updateMany({
+          where: { id: user.id, resetToken: hashed },
+          data: { resetToken: null, resetExpiresAt: null },
+        }).catch(() => {});
       }
     });
-
-    // Send password reset email
-    const emailSent = await emailService.sendPasswordResetEmail(
-      user.email,
-      user.name,
-      resetToken
-    );
-
-    if (!emailSent) {
-      return NextResponse.json(
-        { error: 'Failed to send password reset email. Please try again later.' },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json(
-      { message: 'If an account with this email exists, a password reset link has been sent.' },
-      { status: 200 }
-    );
-
+    return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
   } catch (error) {
-    console.error('Forgot password error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    console.error('Forgot password failed', { error: error instanceof Error ? error.name : 'unknown' });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const { token, newPassword } = await request.json();
-
-    if (!token || !newPassword) {
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
+    const token = typeof body?.token === 'string' ? body.token : '';
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+    if (!token || token.length > 256 || newPassword.length < 8 || newPassword.length > 128) {
       return NextResponse.json(
-        { error: 'Reset token and new password are required' },
-        { status: 400 }
+        { error: 'A valid reset token and a password of 8 to 128 characters are required' },
+        { status: 400 },
       );
     }
+    const limited = await consumeRateLimit({
+      action: 'password-reset-confirm', identifiers: [`ip:${clientIp(request)}`],
+      limit: 10, windowSeconds: 15 * 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
-    // Validate password strength
-    if (newPassword.length < 8) {
-      return NextResponse.json(
-        { error: 'Password must be at least 8 characters long' },
-        { status: 400 }
-      );
-    }
-
-    // Find user by hashed token
+    const hashed = hashToken(token);
     const user = await prisma.user.findFirst({
-      where: {
-        resetToken: hashToken(token),
-        resetExpiresAt: {
-          gt: new Date()
-        }
-      }
+      where: { resetToken: hashed, resetExpiresAt: { gt: new Date() } },
+      select: { id: true },
     });
-
     if (!user) {
-      return NextResponse.json(
-        { error: 'Invalid or expired reset token' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Invalid or expired reset token' }, { status: 400 });
     }
-
-    // Hash new password
     const hashedPassword = await bcrypt.hash(newPassword, 12);
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        password: hashedPassword,
-        resetToken: null,
-        resetExpiresAt: null
-      }
+    // Atomic: token consumption (conditional update), password change,
+    // artifact clearing, session revocation and push deletion either
+    // all commit or none do. Failure is reported, never swallowed.
+    const done = await prisma.$transaction(async (tx) => {
+      const consumed = await tx.user.updateMany({
+        where: { id: user.id, resetToken: hashed, resetExpiresAt: { gt: new Date() } },
+        data: { resetToken: null, resetExpiresAt: null },
+      });
+      if (consumed.count !== 1) return false;
+      await clearCredentialArtifacts(tx, user.id, { password: hashedPassword, passwordSetAt: new Date() });
+      return true;
     });
-
+    if (!done) {
+      return NextResponse.json({ error: 'Invalid or expired reset token' }, { status: 400 });
+    }
     const { ipAddress, userAgent } = getClientMeta(request);
     await logActivity({
-      userId: user.id,
-      action: 'PASSWORD_RESET',
-      resource: 'user',
-      resourceId: user.id,
-      ipAddress,
-      userAgent,
+      userId: user.id, action: 'PASSWORD_RESET', resource: 'user', resourceId: user.id,
+      ipAddress, userAgent,
     });
-
-    return NextResponse.json(
-      { message: 'Password reset successfully' },
-      { status: 200 }
-    );
-
+    return NextResponse.json({ message: 'Password reset successfully' }, { status: 200 });
   } catch (error) {
-    console.error('Reset password error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    console.error('Reset password failed', { error: error instanceof Error ? error.name : 'unknown' });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

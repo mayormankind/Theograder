@@ -103,7 +103,7 @@ The authentication system implements a multi-layered security approach:
    - Password-based authentication
    - OTP-based authentication (email-sent one-time codes)
 4. **Password Recovery**: Token-based password reset
-5. **Session Management**: Sealed-cookie sessions via **iron-session** (`lib/session.ts`) — httpOnly, `sameSite=lax`, `secure` in production, 7-day rolling expiry. `requireAuth` guards routes; `requireAuthWithFreshRole` re-reads role/isActive from the DB for role-sensitive decisions.
+5. **Session Management**: Sealed-cookie sessions via **iron-session** (`lib/session.ts`) plus a server-side `AuthSession` record. Unchecked login lasts 12 hours with a browser-session cookie; “Keep me signed in for 30 days” lasts 30 days with a persistent cookie. Neither rolls on ordinary requests. `requireAuth` validates the database session, expiry, revocation, active user and fresh role on API requests.
 
 ### Authentication Components
 
@@ -215,7 +215,10 @@ model VerificationToken {
 ```
 
 #### Session Model
-There is **no database `Session` model**. Sessions are stateless sealed cookies managed by `iron-session` (`lib/session.ts`, cookie name `theograder-session`). The sealed payload carries `{ userId, email, name, role, avatar, isLoggedIn }`; `requireAuthWithFreshRole` re-reads `role`/`isActive` from the DB when a decision depends on them, so cookie staleness can't grant stale privileges.
+`AuthSession` is the server-side revocation record for each login. The sealed `theograder-session` cookie carries the user profile plus a random session ID, Remember me choice, authentication method and absolute issued/auth/expiry times. API guards check that the matching `AuthSession` exists, is not revoked or expired, and that the user is still active with a fresh role. Logout revokes the current session. Password change/reset, email change and “Sign out all devices” revoke all sessions and delete push subscriptions. Old-format cookies are rejected after deployment.
+
+#### Push Notification Model
+`PushSubscription` stores one browser/device endpoint per row. Endpoint and key material are sensitive and are never returned by APIs or written to logs. `PushDelivery` is the durable dedupe ledger for batch summaries, single-script review alerts and grading failures. `GradingBatchAttempt` records each batch script outcome so the summary counts are derived server-side rather than trusted from the browser. Push payloads are generic, contain only a validated relative dashboard link, and never include matric numbers, scores, student names, filenames or answer text. Batch grading remains browser-driven; push does not make grading continue after the browser/app is closed.
 
 ### Security Features
 
@@ -533,7 +536,7 @@ PUT /api/auth/forgot-password
 - **XSS**: React's built-in XSS protection
 
 ### Session Security
-- **Sealed cookies**: iron-session encrypts and signs the session payload — no server-side session store, nothing for clients to tamper with
+- **Sealed cookies plus revocation**: iron-session encrypts and signs the payload, and `AuthSession` lets the server revoke a copied cookie before its absolute expiry
 - **httpOnly + sameSite=lax**: set on the `theograder-session` cookie; `secure` enabled in production
 - **7-day rolling expiry**: `maxAge` refreshed on each write
 - **Fresh-role checks**: `requireAuthWithFreshRole` bypasses cookie-stale role data for sensitive routes
@@ -908,8 +911,8 @@ catch (error) {
    - Use Redis or in-memory storage
 
 2. **Session Management** ~~(done)~~
-   - ~~Integrate NextAuth.js~~ → implemented with `iron-session` sealed cookies instead (stateless, no session table)
-   - Add session revocation list (logout-all-devices) — would require a server-side token version
+   - ~~Integrate NextAuth.js~~ → implemented with `iron-session` sealed cookies plus server-side `AuthSession` revocation
+   - Sign out all devices revokes every `AuthSession` and deletes push subscriptions
 
 3. **Two-Factor Authentication (2FA)**
    - Add TOTP (Time-based One-Time Password)
@@ -1038,7 +1041,7 @@ This authentication system provides a secure, user-friendly foundation for the T
 1. Implement rate limiting
 2. Add comprehensive testing
 3. Set up monitoring and error tracking
-4. Harden session revocation (logout-all-devices)
+4. Verify push delivery and Remember me expiry on a real phone after migration, VAPID setup and deployment
 
 ---
 
@@ -1046,4 +1049,4 @@ This authentication system provides a secure, user-friendly foundation for the T
 **Last Updated**: October 9, 2026  
 **Maintained By**: TheoGrader Development Team
 
-> v1.1 corrections: Next.js 15 (not 16); sessions are iron-session sealed cookies, not NextAuth/JWT; removed the nonexistent `Session` model; upload flow documented as presign → direct-to-Supabase → confirm; grading pipeline and data model now live in `README.md`.
+> v1.1 corrections: Next.js 15 (not 16); sessions are iron-session sealed cookies backed by `AuthSession` revocation, not NextAuth/JWT; upload flow documented as presign → direct-to-Supabase → confirm; grading pipeline and data model now live in `README.md`.

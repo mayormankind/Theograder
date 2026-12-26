@@ -390,6 +390,21 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
       isDestructive: false,
       onConfirm: async () => {
         setBatchGrading(true);
+        const batchResponse = await fetch("/api/grading/batches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            examId: selectedExamId,
+            scriptIds: ungradedScripts.map((script) => script.id),
+          }),
+        });
+        const batchData = await batchResponse.json().catch(() => ({}));
+        if (!batchResponse.ok || !batchData.batchId) {
+          toast.error(batchData.error || "Could not start the grading batch");
+          setBatchGrading(false);
+          return;
+        }
+        const batchId = batchData.batchId as string;
         let successCount = 0;
         let failCount = 0;
 
@@ -401,6 +416,8 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
                 `/api/scripts/${script.id}/process`,
                 {
                   method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ batchId }),
                 },
               );
 
@@ -430,25 +447,15 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
           // Refresh scripts list
           fetchScripts();
 
-          // Collect flagged scripts for email
-          const flaggedScripts = scripts
-            .filter((s) => s.status === "PENDING_REVIEW")
-            .map((s) => ({
-              scriptId: s.id,
-              studentId: s.studentId || "Unknown",
-              reason: "Flagged for manual review",
-            }));
-
-          // Send notification email (fire and forget)
+          // One server-derived summary for the whole batch. The server
+          // records each attempt and dedupes this summary by batchId.
           fetch("/api/notifications/grading-complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               examId: selectedExamId,
-              total: ungradedScripts.length,
-              successful: successCount,
-              failed: failCount,
-              flagged: flaggedScripts,
+              batchId,
+              scriptIds: ungradedScripts.map((script) => script.id),
             }),
           }).catch((err) => console.error("Failed to send notification:", err));
         } catch (err) {

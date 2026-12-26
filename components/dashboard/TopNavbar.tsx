@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   LogOut,
@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { logoutWithPushCleanup } from "@/lib/push-client";
 
 const pageTitles: Record<Page, string> = {
   dashboard: "Dashboard",
@@ -85,17 +86,34 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const { user } = useUser();
   const router = useRouter();
+  // Round 8: once the session is gone (401) or logout cleanup is
+  // pending, stop polling. Polling a revoked session only produces
+  // 401s and must never interfere with the logout retry identity.
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollingStopped = useRef(false);
+  const stopPolling = () => {
+    pollingStopped.current = true;
+    if (pollTimer.current) clearInterval(pollTimer.current);
+    pollTimer.current = null;
+  };
 
   useEffect(() => {
+    pollingStopped.current = false;
     fetchNotifications();
     // Poll notifications every 30 seconds for live updates
-    const interval = setInterval(fetchNotifications, 30000);
-    return () => clearInterval(interval);
+    pollTimer.current = setInterval(fetchNotifications, 30000);
+    return () => stopPolling();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchNotifications = async () => {
+    if (pollingStopped.current) return;
     try {
       const response = await fetch("/api/notifications?limit=5");
+      if (response.status === 401) {
+        stopPolling();
+        return;
+      }
       if (response.ok) {
         const data = await response.json();
         setNotifications(data.notifications || []);
@@ -162,10 +180,17 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
 
   const handleLogout = async () => {
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const response = await logoutWithPushCleanup();
       if (response.ok) {
+        stopPolling();
         toast.success("Logged out successfully");
         router.push("/auth/login");
+      } else {
+        const data = await response.json().catch(() => ({}));
+        // Session already revoked but push cleanup pending: stay
+        // for the retry, and stop polling the dead session.
+        if (data.loggedOut) stopPolling();
+        toast.error(data.error || "Logout could not be confirmed. Please retry.");
       }
     } catch (error) {
       console.error("Logout failed:", error);

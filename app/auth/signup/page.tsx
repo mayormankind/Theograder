@@ -7,28 +7,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import AuthLayout from "@/components/auth/AuthLayout";
-import { Eye, EyeOff, GraduationCap, Lock, Mail, ShieldCheck, User } from "lucide-react";
+import { GraduationCap, Mail, ShieldCheck, User } from "lucide-react";
 import {
   signupSchema,
   type SignupFormData,
 } from "@/lib/validations/auth-schemas";
-
-// ─── Password strength helpers ────────────────────────────────────────────────
-function getPasswordIssues(password: string): string[] {
-  const issues: string[] = [];
-  if (password.length < 8) issues.push("At least 8 characters");
-  if (!/[A-Z]/.test(password)) issues.push("One uppercase letter");
-  if (!/[0-9]/.test(password)) issues.push("One number");
-  return issues;
-}
-
-function getPasswordStrength(password: string): 0 | 1 | 2 | 3 {
-  if (!password) return 0;
-  const issues = getPasswordIssues(password);
-  if (issues.length === 3) return 1; // weak
-  if (issues.length >= 1) return 2; // fair
-  return 3; // strong
-}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -36,8 +19,6 @@ export default function SignupPage() {
   const router = useRouter();
   useEffect(() => { document.title = "Sign Up | TheoGrader"; }, []);
 
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   // Terms agreement is tracked in state, not by the native `required`
   // attribute: the form uses noValidate, so native validation never runs
   // and an unchecked box previously submitted silently.
@@ -47,7 +28,6 @@ export default function SignupPage() {
   const {
     register,
     handleSubmit,
-    watch,
     formState: { errors, isSubmitting },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
@@ -66,7 +46,6 @@ export default function SignupPage() {
         body: JSON.stringify({
           name: data.name.trim(),
           email: data.email,
-          password: data.password,
         }),
       });
 
@@ -87,17 +66,6 @@ export default function SignupPage() {
       toast.error("An unexpected error occurred. Please try again.");
     }
   };
-
-  // ── Derived UI state ───────────────────────────────────────────────────────
-
-  const passwordValue = watch("password") ?? "";
-  const passwordStrength = getPasswordStrength(passwordValue);
-  const strengthMeta = {
-    0: { label: "", cls: "" },
-    1: { label: "Weak", cls: "strength-weak" },
-    2: { label: "Fair", cls: "strength-fair" },
-    3: { label: "Strong", cls: "strength-strong" },
-  }[passwordStrength];
 
   // ── Illustration ───────────────────────────────────────────────────────────
 
@@ -190,99 +158,10 @@ export default function SignupPage() {
           )}
         </div>
 
-        {/* ── Password ── */}
-        <div className="form-group">
-          <label htmlFor="password">Password</label>
-          <div
-            className={`input-wrapper ${errors.password ? "input-error" : ""}`}
-          >
-            <Lock size={14} />
-            <input
-              type={showPassword ? "text" : "password"}
-              id="password"
-              placeholder="Min. 8 chars, 1 uppercase, 1 number"
-              autoComplete="new-password"
-              disabled={isSubmitting}
-              aria-describedby="password-strength"
-              aria-invalid={!!errors.password}
-              {...register("password")}
-            />
-            <button
-              type="button"
-              className="toggle-password"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              onClick={() => setShowPassword((v) => !v)}
-              tabIndex={-1}
-            >
-              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-          </div>
-
-          {/* Strength meter — proactive feedback, shown while typing */}
-          {passwordValue && (
-            <div
-              id="password-strength"
-              className="password-strength-wrapper"
-              aria-live="polite"
-            >
-              <div className="strength-bar">
-                <span
-                  className={`strength-segment ${passwordStrength >= 1 ? strengthMeta.cls : ""}`}
-                />
-                <span
-                  className={`strength-segment ${passwordStrength >= 2 ? strengthMeta.cls : ""}`}
-                />
-                <span
-                  className={`strength-segment ${passwordStrength >= 3 ? strengthMeta.cls : ""}`}
-                />
-              </div>
-              <span className={`strength-label ${strengthMeta.cls}`}>
-                {strengthMeta.label}
-              </span>
-            </div>
-          )}
-
-          {errors.password && (
-            <span className="form-error" role="alert">
-              {errors.password.message}
-            </span>
-          )}
-        </div>
-
-        {/* ── Confirm Password ── */}
-        <div className="form-group">
-          <label htmlFor="confirmPassword">Confirm Password</label>
-          <div
-            className={`input-wrapper ${errors.confirmPassword ? "input-error" : ""}`}
-          >
-            <Lock size={14} />
-            <input
-              type={showConfirmPassword ? "text" : "password"}
-              id="confirmPassword"
-              placeholder="Confirm your password"
-              autoComplete="new-password"
-              disabled={isSubmitting}
-              aria-invalid={!!errors.confirmPassword}
-              {...register("confirmPassword")}
-            />
-            <button
-              type="button"
-              className="toggle-password"
-              aria-label={
-                showConfirmPassword ? "Hide password" : "Show password"
-              }
-              onClick={() => setShowConfirmPassword((v) => !v)}
-              tabIndex={-1}
-            >
-              {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-            </button>
-          </div>
-          {errors.confirmPassword && (
-            <span className="form-error" role="alert">
-              {errors.confirmPassword.message}
-            </span>
-          )}
-        </div>
+        <p className="form-hint">
+          You will set your password after verifying your email, so only
+          the mailbox owner can activate the account.
+        </p>
 
         {/* ── Terms ── */}
         <div className="form-group checkbox-group">

@@ -7,6 +7,7 @@ import TopNavbar from "@/components/dashboard/TopNavbar";
 import OnboardingTour from "@/components/dashboard/OnboardingTour";
 import type { Page } from "@/types";
 import { UserProvider } from "@/hooks/useUser";
+import PushSync from "@/components/pwa/PushSync";
 
 export default function DashboardLayout({
   children,
@@ -44,6 +45,7 @@ export default function DashboardLayout({
 
   return (
     <UserProvider>
+      <PushSync />
       <div className="dashboard-shell flex h-screen text-foreground overflow-hidden">
         <Sidebar 
           activePage={activePage} 

@@ -45,9 +45,12 @@ export async function GET(
     const scripts = await prisma.script.findMany({
       where: {
         examId: id,
+        exam: { createdById: session.userId },
       },
       orderBy: { createdAt: 'desc' },
-      include: {
+      take: 500,
+      select: {
+        id: true, studentId: true, originalName: true, status: true, createdAt: true,
         results: {
           orderBy: { gradedAt: 'desc' },
           take: 1,
@@ -85,7 +88,6 @@ export async function GET(
         id: s.id,
         studentId: s.studentId || 'Not extracted',
         fileName: s.originalName,
-        fileUrl: s.filePath,
         status: frontendStatus,
         score: score,
         totalMarks: totalMarks,
@@ -95,7 +97,7 @@ export async function GET(
 
     return NextResponse.json({ scripts: formattedScripts });
   } catch (error) {
-    console.error('Error fetching scripts:', error);
+    console.warn('[exams] scripts fetch failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch scripts' },
       { status: 500 }

@@ -1,11 +1,17 @@
 // src/app/api/results/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
-import { sumCountedScores } from "@/lib/utils/result-totals";
+import { scorePercentage, sumCountedScores } from "@/lib/utils/result-totals";
 import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
 import { withMissingColumnFallback } from "@/lib/db-compat";
+import { requireSameOrigin, PRIVATE_NO_STORE } from "@/lib/request-security";
+import { buildCsv } from "@/lib/security-text";
+import { finalisationBlock } from "@/lib/finalisation";
+import { duplicateMatricExists, lockExamRow } from "@/lib/exam-lock";
+import { consumeRateLimits, rateLimitedResponse } from "@/lib/rate-limit";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -35,13 +41,13 @@ export async function GET(request: NextRequest) {
     if (session instanceof NextResponse) return session;
 
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "10");
+    const page = Math.min(Math.max(parseInt(searchParams.get("page") || "1") || 1, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "10") || 10, 1), 100);
     const examId = searchParams.get("examId");
     const status = searchParams.get("status");
     const scoreMin = searchParams.get("scoreMin");
     const scoreMax = searchParams.get("scoreMax");
-    const studentId = searchParams.get("studentId");
+    const studentId = searchParams.get("studentId")?.slice(0, 64);
     const scriptId = searchParams.get("scriptId");
     const exportFormat = searchParams.get("export"); // 'csv' or 'pdf'
 
@@ -138,6 +144,7 @@ export async function GET(request: NextRequest) {
                 answerFound: true,
                 needsReview: true,
                 reviewReason: true,
+                documentOrder: true,
               },
               include: { rubricQuestion: { include: { points: true } } },
               orderBy: { questionId: "asc" },
@@ -153,6 +160,7 @@ export async function GET(request: NextRequest) {
             answerFound: false,
             needsReview: false,
             reviewReason: null,
+            documentOrder: null,
           })),
         };
       };
@@ -163,7 +171,7 @@ export async function GET(request: NextRequest) {
       } catch (error) {
         if (!isMissingReviewColumnError(error)) throw error;
         console.warn(
-          "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
+          "[results] needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
             "returning results without segmentation-warning flags",
         );
         try {
@@ -174,6 +182,7 @@ export async function GET(request: NextRequest) {
                 questions: fallback.questions.map((q) => ({
                   needsReview: false,
                   reviewReason: null,
+                  documentOrder: null,
                   ...q,
                 })),
               } as ResultWithQuestions)
@@ -283,6 +292,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json({
         resultId: result.id,
+        resultVersion: result.version,
         studentId: result.script?.studentId || "Not extracted",
         courseCode: result.exam?.courseCode || "",
         courseName: result.exam?.courseName || result.exam?.title || "",
@@ -306,13 +316,24 @@ export async function GET(request: NextRequest) {
     }
 
     if (status && status !== "ALL") {
+      if (!["PENDING", "REVIEWED", "APPROVED", "REJECTED"].includes(status)) {
+        return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+      }
       where.status = status as Prisma.EnumResultStatusFilter;
     }
 
     if (scoreMin || scoreMax) {
+      const min = scoreMin ? Number(scoreMin) : undefined;
+      const max = scoreMax ? Number(scoreMax) : undefined;
+      if (
+        (min !== undefined && !Number.isFinite(min)) ||
+        (max !== undefined && !Number.isFinite(max))
+      ) {
+        return NextResponse.json({ error: "Invalid score filter" }, { status: 400 });
+      }
       where.totalScore = {};
-      if (scoreMin) where.totalScore.gte = parseFloat(scoreMin);
-      if (scoreMax) where.totalScore.lte = parseFloat(scoreMax);
+      if (min !== undefined) where.totalScore.gte = min;
+      if (max !== undefined) where.totalScore.lte = max;
     }
 
     if (studentId) {
@@ -323,6 +344,49 @@ export async function GET(request: NextRequest) {
 
     // If export format is requested, return all results without pagination
     if (exportFormat === "csv" || exportFormat === "pdf" || exportFormat === "json") {
+      // Round 5: exports are the bulk-read path (up to 1000
+      // results with question detail), so they are rate-limited
+      // per user before any export query runs. PDF generation is
+      // the expensive format and gets the tighter hourly cap;
+      // both caps are consumed atomically.
+      const exportLimited = await consumeRateLimits([
+        {
+          action: "results-export",
+          identifiers: [`user:${session.userId}`],
+          limit: 30,
+          windowSeconds: 60 * 60,
+        },
+        ...(exportFormat === "pdf"
+          ? [
+              {
+                action: "results-export-pdf",
+                identifiers: [`user:${session.userId}`],
+                limit: 10,
+                windowSeconds: 60 * 60,
+              },
+            ]
+          : []),
+        {
+          action: "results-export-daily",
+          identifiers: [`user:${session.userId}`],
+          limit: 100,
+          windowSeconds: 24 * 60 * 60,
+        },
+      ]);
+      if (!exportLimited.allowed) return rateLimitedResponse(exportLimited);
+      // Never silently truncate an export: over the cap, refuse and
+      // tell the lecturer to narrow the filter (e.g. by exam).
+      const exportCount = await prisma.result.count({ where });
+      if (exportCount > 1000) {
+        return NextResponse.json(
+          {
+            error: `This export matches ${exportCount} results, over the 1000-result export limit. Filter by exam or status and export again.`,
+            code: "EXPORT_TOO_LARGE",
+            count: exportCount,
+          },
+          { status: 413 },
+        );
+      }
       if (exportFormat === "json") {
         // Missing-column fallback (PR #5 db-compat, extended for the
         // needs_review columns): the questions include selects every
@@ -332,16 +396,13 @@ export async function GET(request: NextRequest) {
           () =>
             prisma.result.findMany({
               where,
+              // 1001st row proves the count raced past the cap.
+              take: 1001,
               include: {
             script: {
               select: {
                 id: true,
-                filename: true,
-                originalName: true,
                 studentId: true,
-                studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -372,16 +433,12 @@ export async function GET(request: NextRequest) {
           async () => {
             const rows = await prisma.result.findMany({
               where,
+              take: 1001,
               include: {
             script: {
               select: {
                 id: true,
-                filename: true,
-                originalName: true,
                 studentId: true,
-                studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -400,6 +457,7 @@ export async function GET(request: NextRequest) {
                     answerFound: true,
                     needsReview: true,
                     reviewReason: true,
+                    documentOrder: true,
                   },
                   include: {
                     rubricQuestion: {
@@ -423,6 +481,7 @@ export async function GET(request: NextRequest) {
                 answerFound: false,
                 needsReview: false,
                 reviewReason: null,
+                documentOrder: null,
               })),
             }));
           },
@@ -430,6 +489,17 @@ export async function GET(request: NextRequest) {
             "question_results.needs_review, question_results.review_reason",
         );
 
+        if (results.length > 1000) {
+          return NextResponse.json(
+            {
+              error:
+                "This export now matches over the 1000-result export limit. Filter by exam or status and export again.",
+              code: "EXPORT_TOO_LARGE",
+              count: results.length,
+            },
+            { status: 413 },
+          );
+        }
         // Map the breakdown JSON for easier consumption in the frontend
         const mappedResults = results.map((result) => {
           const mappedQuestions = result.questions.map((q) => {
@@ -441,8 +511,18 @@ export async function GET(request: NextRequest) {
                   similarities.length
                 : 0;
 
+            // JSON export never carries full student answer text.
+            const {
+              answer: _answer,
+              breakdown: _breakdown,
+              rubricQuestion: _rubricQuestion,
+              ...questionWithoutAnswer
+            } = q as typeof q & { rubricQuestion?: unknown };
+            void _breakdown;
+            void _rubricQuestion;
             return {
-              ...q,
+              ...questionWithoutAnswer,
+              answerPresent: Boolean(_answer),
               matchedConcepts: breakdown.matchedConcepts || [],
               partialConcepts: breakdown.partialConcepts || [],
               missingConcepts: breakdown.missingConcepts || [],
@@ -456,18 +536,26 @@ export async function GET(request: NextRequest) {
           };
         });
 
-        return NextResponse.json({ results: mappedResults });
+        return NextResponse.json(
+          { results: mappedResults },
+          {
+            headers: {
+              ...PRIVATE_NO_STORE,
+              "Content-Disposition": 'attachment; filename="results-export.json"',
+            },
+          },
+        );
       }
 
       const fetchExportResults = (includeReview: boolean) =>
         prisma.result.findMany({
         where,
+        take: 1001,
         include: {
           script: {
             select: {
               studentId: true,
               studentName: true,
-              originalName: true,
             },
           },
           exam: {
@@ -510,6 +598,17 @@ export async function GET(request: NextRequest) {
         "question_results.needs_review",
       );
 
+      if (results.length > 1000) {
+        return NextResponse.json(
+          {
+            error:
+              "This export now matches over the 1000-result export limit. Filter by exam or status and export again.",
+            code: "EXPORT_TOO_LARGE",
+            count: results.length,
+          },
+          { status: 413 },
+        );
+      }
       if (exportFormat === "csv") {
         return generateCSVExport(results);
       } else if (exportFormat === "pdf") {
@@ -563,7 +662,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("Error fetching results:", error);
+    console.warn("[results] fetch failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch results" },
       { status: 500 },
@@ -581,7 +680,6 @@ interface ExportResult {
   script: {
     studentId: string | null;
     studentName: string | null;
-    originalName: string | null;
   };
   exam: {
     id: string;
@@ -603,40 +701,30 @@ interface ExportResult {
 // Helper function to generate CSV export
 function generateCSVExport(results: ExportResult[]) {
   const headers = [
-    "Matric Number",
-    "Exam Title",
-    "Course Code",
-    "Total Score",
-    "Max Score",
-    "Percentage",
-    "Confidence",
-    "Status",
-    "Graded Date",
+    "Matric Number", "Exam Title", "Course Code", "Total Score",
+    "Max Score", "Percentage", "Confidence", "Status", "Graded Date",
   ];
-
-  const csvRows = [
-    headers.join(","),
-    ...results.map((result) =>
-      [
-        `"${result.script.studentId || ""}"`,
-        `"${result.exam.title}"`,
-        `"${result.exam.courseCode || ""}"`,
-        result.totalScore,
-        result.maxScore,
-        `${((result.totalScore / result.maxScore) * 100).toFixed(2)}%`,
-        result.confidence?.toFixed(3) || "",
-        result.status,
-        `"${result.gradedAt.toISOString()}"`,
-      ].join(","),
-    ),
-  ];
-
-  const csvContent = csvRows.join("\n");
-
+  const csvContent = buildCsv(
+    headers,
+    results.map((result) => [
+      result.script.studentId || "",
+      result.exam.title,
+      result.exam.courseCode || "",
+      result.totalScore,
+      result.maxScore,
+      scorePercentage(result.totalScore, result.maxScore) !== null
+        ? `${scorePercentage(result.totalScore, result.maxScore)!.toFixed(2)}%`
+        : "",
+      result.confidence?.toFixed(3) || "",
+      result.status,
+      result.gradedAt.toISOString(),
+    ]),
+  );
   return new NextResponse(csvContent, {
     headers: {
-      "Content-Type": "text/csv",
+      "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="results-export-${new Date().toISOString().split("T")[0]}.csv"`,
+      ...PRIVATE_NO_STORE,
     },
   });
 }
@@ -692,49 +780,234 @@ async function generatePDFExport(results: ExportResult[]) {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename="theograder-results-summary-${new Date().toISOString().split("T")[0]}.pdf"`,
+      ...PRIVATE_NO_STORE,
     },
   });
 }
 
-// PUT /api/results - Bulk approve results
+// PUT /api/results - Bulk approve/reject results.
+// Every result needs its CAS version (expectedVersions[id]);
+// version-less or stale entries are blocked, never mutated.
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const { resultIds, status } = await request.json();
-
-    if (!resultIds || !Array.isArray(resultIds) || resultIds.length === 0) {
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as {
+      status?: 'APPROVED' | 'REJECTED';
+      resultIds?: unknown;
+      acknowledgeReview?: unknown;
+      expectedVersions?: unknown;
+    };
+    const resultIds: string[] = Array.isArray(body?.resultIds)
+      ? [...new Set<string>(body.resultIds.filter((id: unknown): id is string =>
+          typeof id === "string" && id.length <= 64))]
+      : [];
+    const status = body?.status;
+    if (resultIds.length === 0 || resultIds.length > 200) {
       return NextResponse.json(
         { error: "Result IDs are required" },
         { status: 400 },
       );
     }
-
     if (!status || !["APPROVED", "REJECTED"].includes(status)) {
       return NextResponse.json(
         { error: "Invalid status. Must be APPROVED or REJECTED" },
         { status: 400 },
       );
     }
+    const expectedVersions =
+      body.expectedVersions &&
+      typeof body.expectedVersions === "object" &&
+      !Array.isArray(body.expectedVersions)
+        ? (body.expectedVersions as Record<string, unknown>)
+        : {};
+    const expectedVersionFor = (id: string): number | null => {
+      const value = expectedVersions[id];
+      return typeof value === "number" && Number.isInteger(value) && value >= 1
+        ? value
+        : null;
+    };
 
-    // Update results in bulk
-    const updatedResults = await prisma.result.updateMany({
-      where: {
-        id: { in: resultIds },
-        gradedById: session.userId,
+    const candidates = await prisma.result.findMany({
+      where: { id: { in: resultIds }, gradedById: session.userId },
+      select: {
+        id: true, scriptId: true, totalScore: true, maxScore: true,
+        version: true,
+        script: { select: { studentId: true, status: true, examId: true } },
+        questions: {
+          select: {
+            score: true, maxScore: true,
+            countedInTotal: true, needsReview: true,
+          },
+        },
       },
-      data: {
-        status,
-      },
+    }).catch(async () => {
+      const rows = await prisma.result.findMany({
+        where: { id: { in: resultIds }, gradedById: session.userId },
+        select: {
+          id: true, scriptId: true, totalScore: true, maxScore: true,
+          script: { select: { studentId: true, status: true, examId: true } },
+          questions: {
+            select: { score: true, maxScore: true, countedInTotal: true },
+          },
+        },
+      });
+      return rows.map((row) => ({
+        ...row,
+        version: 1,
+        questions: row.questions.map((q) => ({ ...q, needsReview: false })),
+      }));
     });
 
+    const acknowledgeReview = body.acknowledgeReview === true;
+    const blocked: Array<{ id: string; code: string; message: string }> = [];
+    const approvable: typeof candidates = [];
+    for (const candidate of candidates) {
+      const expected = expectedVersionFor(candidate.id);
+      if (expected === null || expected !== candidate.version) {
+        blocked.push({
+          id: candidate.id,
+          code: "RESULT_VERSION_CONFLICT",
+          message: "This result changed since you opened it. Reload and try again.",
+        });
+        continue;
+      }
+      if (candidate.script.status === "PROCESSING") {
+        blocked.push({
+          id: candidate.id,
+          code: "SCRIPT_PROCESSING",
+          message: "This script is being re-graded. Wait for grading to finish, then reload.",
+        });
+        continue;
+      }
+      if (status === "APPROVED") {
+        const duplicate = candidate.script.studentId
+          ? await prisma.script.findFirst({
+              where: {
+                examId: candidate.script.examId,
+                studentId: candidate.script.studentId,
+                id: { not: candidate.scriptId },
+              },
+              select: { id: true },
+            })
+          : null;
+        const block = finalisationBlock({
+          studentId: candidate.script.studentId,
+          duplicateMatric: Boolean(duplicate),
+          totalScore: candidate.totalScore,
+          maxScore: candidate.maxScore,
+          questions: candidate.questions,
+          acknowledgeReview,
+        });
+        if (block) {
+          blocked.push({ id: candidate.id, ...block });
+          continue;
+        }
+      }
+      approvable.push(candidate);
+    }
+    const found = new Set(candidates.map((c) => c.id));
+    for (const id of resultIds) {
+      if (!found.has(id)) {
+        blocked.push({ id, code: "NOT_FOUND", message: "Result not found or access denied." });
+      }
+    }
+    // Per-result CAS under the exam lock then the script row
+    // lock (round 5), with a fresh duplicate-matric re-check
+    // inside the transaction: a concurrent matric correction or
+    // approval in the same exam serialises against this write
+    // instead of racing the pre-check above.
+    let updatedCount = 0;
+    for (const candidate of approvable) {
+      const expected = expectedVersionFor(candidate.id) as number;
+      const outcome = await prisma.$transaction(async (tx) => {
+        if (
+          !(await lockExamRow(tx, candidate.script.examId, session.userId!))
+        ) {
+          return { count: 0, block: null as null | { code: string; message: string } };
+        }
+        const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
+          SELECT "status" FROM "scripts"
+          WHERE "id" = ${candidate.scriptId}
+          FOR UPDATE`;
+        if (
+          lockedScript.length !== 1 ||
+          lockedScript[0].status === "PROCESSING"
+        ) {
+          return { count: 0, block: null };
+        }
+        if (status === "APPROVED") {
+          const freshScript = await tx.script.findFirst({
+            where: { id: candidate.scriptId },
+            select: { studentId: true, examId: true },
+          });
+          if (!freshScript || freshScript.examId !== candidate.script.examId) {
+            return { count: 0, block: null };
+          }
+          const duplicate = freshScript.studentId
+            ? await duplicateMatricExists(tx, {
+                examId: freshScript.examId,
+                studentId: freshScript.studentId,
+                excludeScriptId: candidate.scriptId,
+              })
+            : false;
+          const block = finalisationBlock({
+            studentId: freshScript.studentId,
+            duplicateMatric: duplicate,
+            totalScore: candidate.totalScore,
+            maxScore: candidate.maxScore,
+            questions: candidate.questions,
+            acknowledgeReview,
+          });
+          if (block) return { count: 0, block };
+        }
+        const cas = await tx.result.updateMany({
+          where: {
+            id: candidate.id, gradedById: session.userId,
+            version: expected,
+          },
+          data: {
+            status,
+            version: { increment: 1 },
+            ...(status === "APPROVED" && acknowledgeReview
+              ? { reviewAcknowledgedAt: new Date() }
+              : {}),
+          },
+        });
+        if (cas.count === 1 && status === "APPROVED") {
+          await tx.script.updateMany({
+            where: {
+              id: candidate.scriptId,
+              status: { not: "PROCESSING" },
+            },
+            data: { status: "GRADED" },
+          });
+        }
+        return { count: cas.count, block: null };
+      });
+      if (outcome.count === 1) updatedCount += 1;
+      else if (outcome.block) {
+        blocked.push({ id: candidate.id, ...outcome.block });
+      } else {
+        blocked.push({
+          id: candidate.id,
+          code: "RESULT_VERSION_CONFLICT",
+          message: "This result changed since you opened it. Reload and try again.",
+        });
+      }
+    }
     return NextResponse.json({
-      message: `Successfully ${status.toLowerCase()} ${updatedResults.count} results`,
-      updatedCount: updatedResults.count,
+      message: `Successfully ${status === "APPROVED" ? "approved" : "rejected"} ${updatedCount} results`,
+      updatedCount,
+      blocked,
     });
   } catch (error) {
-    console.error("Error updating results:", error);
+    console.warn("[results] update failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to update results" },
       { status: 500 },

@@ -1,24 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getSessionData } from '@/lib/session';
+import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const session = await getSessionData(request);
-    if (!session || !session.userId) {
+    const session = await requireAuth(request);
+    if (session instanceof NextResponse) return session;
+    const userId = session.userId;
+    if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { title } = await request.json();
+    const limited = await consumeRateLimit({
+      action: 'rubric-duplicate', identifiers: [`user:${userId}`],
+      limit: 60, windowSeconds: 60 * 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
+    const ownedCount = await prisma.rubric.count({ where: { createdById: userId } });
+    if (ownedCount >= 500) {
+      return NextResponse.json(
+        { error: 'Rubric limit reached for this account' },
+        { status: 409 },
+      );
+    }
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as { title?: unknown };
+    const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '';
     const { id } = await params;
 
     const originalRubric = await prisma.rubric.findFirst({
       where: {
         id: id,
-        createdById: session.userId,
+        OR: [{ createdById: userId }, { isTemplate: true }],
       },
       include: {
         questions: {
@@ -38,8 +60,11 @@ export async function POST(
         title: title || `${originalRubric.title} (Copy)`,
         description: originalRubric.description,
         totalMarks: originalRubric.totalMarks,
-        createdById: session.userId,
-        examId: originalRubric.examId,
+        createdById: userId,
+        // A copy never steals the exam's active-rubric slot.
+        examId: null,
+        isActive: false,
+        isTemplate: false,
         questions: {
           create: originalRubric.questions.map((q: { questionId: string; question: string; maxScore: number; points: { point: string; weight: number; maxScore: number }[] }) => ({
             questionId: q.questionId,
@@ -66,7 +91,7 @@ export async function POST(
 
     return NextResponse.json(duplicatedRubric, { status: 201 });
   } catch (error) {
-    console.error('Error duplicating rubric:', error);
+    console.warn('[rubrics] duplicate failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to duplicate rubric' },
       { status: 500 }

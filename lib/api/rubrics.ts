@@ -21,6 +21,7 @@ export interface Rubric {
   description: string | null;
   totalMarks: number;
   isTemplate: boolean;
+  version: number;
   createdAt: Date;
   updatedAt: Date;
   createdById: string;
@@ -46,6 +47,8 @@ export interface CreateRubricData {
 
 export interface UpdateRubricData extends Partial<CreateRubricData> {
   id: string;
+  /** Required CAS token: the rubric version the editor read. */
+  expectedVersion: number;
 }
 
 class RubricsApi {

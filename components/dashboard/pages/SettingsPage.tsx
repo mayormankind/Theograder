@@ -15,6 +15,7 @@ import {
   EyeOff,
   Camera,
   Compass,
+  BellRing,
   Moon,
   Sun,
 } from "lucide-react";
@@ -29,6 +30,18 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import {
+  disablePushOnThisDevice,
+  enablePushOnThisDevice,
+  getCurrentPushSubscription,
+  isIosDevice,
+  isPushServerConfigured,
+  isPushSupported,
+  isStandalonePwa,
+  pushPermission,
+  sendTestPush,
+  syncExistingPushSubscription,
+} from "@/lib/push-client";
 
 type Tab = "profile" | "appearance" | "ai" | "notifications" | "security";
 
@@ -61,6 +74,8 @@ interface UserSettings {
   autoFlag: boolean;
   emailNotif: boolean;
   systemNotif: boolean;
+  pushNotif: boolean;
+  pushAvailable?: boolean;
   avatar?: string | null;
   role?: string;
 }
@@ -86,6 +101,8 @@ export default function SettingsPage({}: SettingsPageProps) {
     autoFlag: true,
     emailNotif: true,
     systemNotif: true,
+    pushNotif: false,
+    pushAvailable: true,
     avatar: null,
   });
   const [passwordData, setPasswordData] = useState({
@@ -101,11 +118,123 @@ export default function SettingsPage({}: SettingsPageProps) {
     confirm: false,
   });
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [pushChecking, setPushChecking] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushServerConfigured, setPushServerConfigured] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushPermissionState, setPushPermissionState] = useState<string>("default");
+  const [sessions, setSessions] = useState<Array<{
+    id: string;
+    current: boolean;
+    rememberMe: boolean;
+    authMethod: string;
+    deviceLabel?: string | null;
+    createdAt: string;
+    lastSeenAt: string;
+    expiresAt: string;
+  }>>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [signOutAllBusy, setSignOutAllBusy] = useState(false);
+  const [confirmSignOutAll, setConfirmSignOutAll] = useState(false);
   const [tourReopening, setTourReopening] = useState(false);
   
   const searchParams = useSearchParams();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+
+  const refreshPushState = useCallback(async () => {
+    setPushChecking(true);
+    try {
+      setPushPermissionState(pushPermission());
+      const [configured, subscription] = await Promise.all([
+        isPushServerConfigured(),
+        getCurrentPushSubscription().catch(() => null),
+      ]);
+      setPushServerConfigured(configured);
+      setPushSubscribed(Boolean(subscription));
+      if (subscription && configured) {
+        await syncExistingPushSubscription();
+      }
+    } finally {
+      setPushChecking(false);
+    }
+  }, []);
+
+  const fetchSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    try {
+      const response = await fetch("/api/auth/sessions");
+      if (response.ok) {
+        const data = await response.json();
+        setSessions(data.sessions || []);
+      }
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "notifications") void refreshPushState();
+    if (activeTab === "security") void fetchSessions();
+  }, [activeTab, fetchSessions, refreshPushState]);
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    try {
+      await enablePushOnThisDevice();
+      setSettings((prev) => ({ ...prev, pushNotif: true }));
+      toast.success("Push notifications enabled on this device");
+      await refreshPushState();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not enable push notifications");
+      await refreshPushState();
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    try {
+      await disablePushOnThisDevice();
+      setSettings((prev) => ({ ...prev, pushNotif: false }));
+      toast.success("Push notifications disabled on this device");
+      await refreshPushState();
+    } catch {
+      toast.error("Could not disable push notifications");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    try {
+      await sendTestPush();
+      toast.success("Test notification sent");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Test notification failed");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSignOutAll = async () => {
+    setSignOutAllBusy(true);
+    try {
+      await disablePushOnThisDevice().catch(() => {});
+      const response = await fetch("/api/auth/sessions", { method: "DELETE" });
+      if (!response.ok) throw new Error("Failed to sign out all devices");
+      toast.success("Signed out on all devices");
+      router.push("/auth/login");
+    } catch {
+      toast.error("Could not sign out all devices");
+    } finally {
+      setSignOutAllBusy(false);
+      setConfirmSignOutAll(false);
+    }
+  };
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -265,12 +394,8 @@ export default function SettingsPage({}: SettingsPageProps) {
       
       // Informed logout procedure for UX
       setTimeout(async () => {
-        try {
-          await fetch("/api/auth/logout", { method: "POST" });
-          router.push("/auth/login?message=Password changed successfully. Please log in again.");
-        } catch {
-          router.push("/auth/login");
-        }
+        await disablePushOnThisDevice().catch(() => {});
+        router.push("/auth/login?message=Password changed successfully. Please log in again.");
       }, 2000);
 
     } catch (err) {
@@ -525,8 +650,8 @@ export default function SettingsPage({}: SettingsPageProps) {
                   className="w-full accent-teal-500"
                 />
                 <p className="text-xs text-slate-400 mt-1">
-                  Scripts with AI confidence below this value will be flagged
-                  for manual review.
+                  Scripts where the AI confidence of any counted answer is below
+                  this value will be flagged for manual review.
                 </p>
               </div>
 
@@ -566,7 +691,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                     Automatic Flagging
                   </p>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Automatically flag scripts below confidence threshold.
+                    Automatically flag scripts with a counted answer below the confidence threshold.
                   </p>
                 </div>
                 <button
@@ -671,6 +796,64 @@ export default function SettingsPage({}: SettingsPageProps) {
               </div>
             ))}
           </div>
+
+            <div className="rounded-lg border border-teal-100 bg-teal-50/60 px-4 py-4 dark:border-teal-900/50 dark:bg-teal-950/20">
+              <div className="flex items-start gap-3">
+                <BellRing size={18} className="mt-0.5 shrink-0 text-teal-600" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-700">Push Notifications</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    Get notified when a batch finishes, a script needs review, or grading fails. Clean single grades appear in your in-app notifications only, with no email or push.
+                  </p>
+                  <p className="mt-2 text-xs font-medium text-slate-600">
+                    {pushChecking
+                      ? "Checking this device..."
+                      : !isPushSupported()
+                        ? isIosDevice() && !isStandalonePwa()
+                          ? "Install TheoGrader to your Home Screen, then open it from there to enable notifications."
+                          : "Push notifications are not supported in this browser."
+                        : !pushServerConfigured || settings.pushAvailable === false
+                          ? "Push notifications are unavailable until setup and the database migration are complete."
+                          : pushPermissionState === "denied"
+                            ? "Notifications are blocked. Allow them in your browser or device settings, then return here."
+                            : pushSubscribed && settings.pushNotif
+                              ? "Enabled on this device."
+                              : pushSubscribed
+                                ? "This device is subscribed, but push is turned off for your account."
+                                : pushPermissionState === "granted"
+                                  ? "Permission is granted. Finish enabling push on this device."
+                                  : "Not enabled on this device."}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {pushSubscribed && settings.pushNotif ? (
+                      <>
+                        <Button size="sm" variant="outline" onClick={handleTestPush} disabled={pushBusy}>
+                          Send test
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={handleDisablePush} disabled={pushBusy}>
+                          Disable on this device
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={handleEnablePush}
+                        disabled={
+                          pushBusy ||
+                          pushChecking ||
+                          !isPushSupported() ||
+                          !pushServerConfigured ||
+                          settings.pushAvailable === false ||
+                          pushPermissionState === "denied"
+                        }
+                      >
+                        {pushBusy ? "Working..." : pushPermissionState === "granted" ? "Finish enabling" : "Enable on this device"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
         </div>
       )}
 
@@ -736,6 +919,41 @@ export default function SettingsPage({}: SettingsPageProps) {
               </Button>
             </div>
           </div>
+
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <p className="text-sm font-semibold text-slate-800">Signed-in devices</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Short sign-ins last 12 hours. Remembered sign-ins last 30 days. Signing out everywhere also removes push notifications from your devices.
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                {sessionsLoading ? (
+                  <p className="text-xs text-slate-500">Loading sessions...</p>
+                ) : sessions.length === 0 ? (
+                  <p className="text-xs text-slate-500">No active sessions found.</p>
+                ) : sessions.map((item) => (
+                  <div key={item.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                    <span className="font-semibold text-slate-700">{item.deviceLabel || "This device"}</span>
+                    {item.current ? " (current)" : ""} · {item.rememberMe ? "30-day sign-in" : "12-hour sign-in"} · expires {new Date(item.expiresAt).toLocaleDateString()}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {confirmSignOutAll ? (
+                  <>
+                    <Button size="sm" variant="destructive" onClick={handleSignOutAll} disabled={signOutAllBusy}>
+                      {signOutAllBusy ? "Signing out..." : "Confirm sign out everywhere"}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirmSignOutAll(false)} disabled={signOutAllBusy}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="outline" onClick={() => setConfirmSignOutAll(true)}>
+                    Sign out all devices
+                  </Button>
+                )}
+              </div>
+            </div>
         </div>
       )}
 

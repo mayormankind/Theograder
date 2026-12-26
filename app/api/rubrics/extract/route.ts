@@ -1,199 +1,176 @@
-// app/api/rubrics/extract/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/session';
+import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-security';
+import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from '@/lib/ai-service';
+import { consumeRateLimit, consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
+import { normalizeRubricMime, sniffMime } from '@/lib/file-validation';
+import { rubricExtractResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
 
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_CHARS = 100_000;
+export const maxDuration = 180;
 
-// POST /api/rubrics/extract - Extract rubric from document via AI service
+async function limited(userId: string): Promise<NextResponse | null> {
+  const result = await consumeRateLimits([
+    {
+      action: 'ai-rubric-extract', identifiers: [`user:${userId}`],
+      limit: 20, windowSeconds: 60 * 60,
+    },
+    {
+      action: 'ai-rubric-extract-daily', identifiers: [`user:${userId}`],
+      limit: 60, windowSeconds: 24 * 60 * 60,
+    },
+  ]);
+  return result.allowed ? null : rateLimitedResponse(result);
+}
+
+function genericFailure(error: unknown): NextResponse {
+  const status = error instanceof AiUnavailableError ? error.status : 503;
+  const retryable = error instanceof AiUnavailableError && error.retryable;
+  return NextResponse.json(
+    {
+      success: false,
+      retryable,
+      error: retryable
+        ? 'Rubric extraction is busy. Please retry shortly.'
+        : 'Rubric extraction is temporarily unavailable. Please try again shortly.',
+    },
+    { status: status === 422 ? 422 : retryable ? 503 : 503 },
+  );
+}
+
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
+  const session = await requireAuth(request);
+  if (session instanceof NextResponse) return session;
+  const limitResponse = await limited(session.userId!);
+  if (limitResponse) return limitResponse;
   try {
-    const session = await requireAuth(request);
-    if (session instanceof NextResponse) return session;
-
-    // Get AI service URL from environment
-    const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-    
-    // Get the form data from the request
+    const tooLarge = requireMultipartWithinLimit(request, MAX_FILE_BYTES + 64 * 1024);
+    if (tooLarge) return tooLarge;
     const formData = await request.formData();
-    const file = formData.get('file') as File;
-    
-    if (!file) {
+    const file = formData.get('file');
+    if (!(file instanceof File)) {
+      return NextResponse.json({ error: 'No file provided' }, { status: 400 });
+    }
+    if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+      return NextResponse.json({ error: 'File too large. Maximum size is 10MB' }, { status: 400 });
+    }
+    const mime = normalizeRubricMime(file.type, file.name);
+    if (!mime) {
       return NextResponse.json(
-        { error: 'No file provided' },
-        { status: 400 }
+        { error: 'Invalid file type. Only PDF, JPEG, PNG and WebP files are allowed' },
+        { status: 400 },
       );
     }
-
-    // Validate file type
-    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-    if (!allowedTypes.includes(file.type)) {
-      return NextResponse.json(
-        { error: 'Invalid file type. Only PDF and image files are allowed' },
-        { status: 400 }
-      );
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (sniffMime(bytes) !== mime) {
+      return NextResponse.json({ error: 'File content does not match its type' }, { status: 400 });
     }
-
-    // Validate file size (10MB max)
-    const maxSize = 10 * 1024 * 1024; // 10MB
-    if (file.size > maxSize) {
-      return NextResponse.json(
-        { error: 'File too large. Maximum size is 10MB' },
-        { status: 400 }
-      );
-    }
-
-    // Create a new FormData to send to AI service
     const aiFormData = new FormData();
-    aiFormData.append('file', file);
-
-    // Call AI service
-    const response = await fetch(`${aiServiceUrl}/extract/from-document`, {
-      method: 'POST',
-      body: aiFormData,
-    });
-
+    aiFormData.append('file', new Blob([bytes], { type: mime }), 'rubric-upload');
+    const response = await aiFetch(
+      '/extract/from-document',
+      { method: 'POST', body: aiFormData },
+      120_000,
+    );
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('AI service error:', errorText);
+      console.warn('[ai] rubric document extraction failed', { status: response.status });
+      return genericFailure(aiUpstreamError(response.status));
+    }
+    const result = parseAiResponse(
+      rubricExtractResponseSchema,
+      await readAiJson<unknown>(response),
+    );
+    if (!result?.success || !result.rubric) {
       return NextResponse.json(
-        { success: false, error: 'Failed to extract rubric from document', details: errorText },
-        { status: response.status }
+        { success: false, error: 'Could not extract a rubric from this document.' },
+        { status: 422 },
       );
     }
-
-    // The AI service returns { success, rubric, confidence, error }
-    const extractionResult = await response.json();
-
-    if (!extractionResult.success || !extractionResult.rubric) {
-      return NextResponse.json(
-        { success: false, error: extractionResult.error || 'Failed to extract rubric from document' },
-        { status: 422 }
-      );
-    }
-
-    // Forward the full ExtractionResult to the frontend (success, rubric, confidence)
     return NextResponse.json({
       success: true,
-      rubric: extractionResult.rubric,
-      confidence: extractionResult.confidence ?? null,
+      rubric: result.rubric,
+      confidence: result.confidence ?? null,
     });
-
   } catch (error) {
-    console.error('Error extracting rubric:', error);
-    
-    // Check if it's a network/connection error
-    if (error instanceof Error) {
-      if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch')) {
-        return NextResponse.json(
-          { success: false, error: 'AI service is unavailable. Please check your connection and try again.' },
-          { status: 503 }
-        );
-      }
-    }
-
-    return NextResponse.json(
-      { success: false, error: 'Failed to extract rubric from document' },
-      { status: 500 }
-    );
+    console.warn('[ai] rubric document extraction unavailable', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return genericFailure(error);
   }
 }
 
-// PUT /api/rubrics/extract - Extract rubric from pasted text via AI service
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
+  const session = await requireAuth(request);
+  if (session instanceof NextResponse) return session;
+  const limitResponse = await limited(session.userId!);
+  if (limitResponse) return limitResponse;
   try {
-    const session = await requireAuth(request);
-    if (session instanceof NextResponse) return session;
-
-    const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-
-    const body = await request.json();
-    const text: string = body.text;
-
-    if (!text || !text.trim()) {
-      return NextResponse.json(
-        { error: 'No text provided' },
-        { status: 400 }
-      );
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.rubric);
+    if (bodyError) return bodyError;
+    const body = rawBody as { text?: unknown } | null;
+    const text = typeof body?.text === 'string' ? body.text : '';
+    if (!text.trim()) {
+      return NextResponse.json({ error: 'No text provided' }, { status: 400 });
     }
-
-    // Build form data expected by the FastAPI endpoint
+    if (text.length > MAX_TEXT_CHARS) {
+      return NextResponse.json({ error: 'Text is too long to extract from.' }, { status: 400 });
+    }
     const aiFormData = new FormData();
     aiFormData.append('text', text);
-
-    // Call AI service
-    const response = await fetch(`${aiServiceUrl}/extract/from-text`, {
-      method: 'POST',
-      body: aiFormData,
-    });
-
+    const response = await aiFetch(
+      '/extract/from-text',
+      { method: 'POST', body: aiFormData },
+      60_000,
+    );
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('AI service error (text extraction):', errorText);
+      console.warn('[ai] rubric text extraction failed', { status: response.status });
+      return genericFailure(aiUpstreamError(response.status));
+    }
+    const result = parseAiResponse(
+      rubricExtractResponseSchema,
+      await readAiJson<unknown>(response),
+    );
+    if (!result?.success || !result.rubric) {
       return NextResponse.json(
-        { error: 'Failed to extract rubric from text', details: errorText },
-        { status: response.status }
+        { success: false, error: 'Could not extract a rubric from this text.' },
+        { status: 422 },
       );
     }
-
-    const result = await response.json();
-    return NextResponse.json(result);
-
+    return NextResponse.json({
+      success: true,
+      rubric: result.rubric,
+      confidence: result.confidence ?? null,
+    });
   } catch (error) {
-    console.error('Error extracting rubric from text:', error);
-
-    if (error instanceof Error) {
-      if (error.message.includes('ECONNREFUSED') || error.message.includes('fetch')) {
-        return NextResponse.json(
-          { error: 'AI service is unavailable. Please check your connection and try again.' },
-          { status: 503 }
-        );
-      }
-    }
-
-    return NextResponse.json(
-      { error: 'Failed to extract rubric from text' },
-      { status: 500 }
-    );
+    console.warn('[ai] rubric text extraction unavailable', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return genericFailure(error);
   }
 }
 
-// GET /api/rubrics/extract - Health check for AI service
+/** Status only. The AI URL and secret are never disclosed. */
 export async function GET(request: NextRequest) {
+  const session = await requireAuth(request);
+  if (session instanceof NextResponse) return session;
+  const healthLimit = await consumeRateLimit({
+    action: 'ai-health', identifiers: [`user:${session.userId}`, 'global'],
+    limit: 30, windowSeconds: 60,
+  });
+  if (!healthLimit.allowed) return rateLimitedResponse(healthLimit);
   try {
-    const session = await requireAuth(request);
-    if (session instanceof NextResponse) return session;
-
-    const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-    
-    const response = await fetch(`${aiServiceUrl}/`, {
-      method: 'GET',
-    });
-
-    if (!response.ok) {
-      return NextResponse.json(
-        { 
-          status: 'unhealthy',
-          error: 'AI service is not responding',
-          aiServiceUrl 
-        },
-        { status: 503 }
-      );
-    }
-
-    return NextResponse.json({
-      status: 'healthy',
-      aiServiceUrl,
-      message: 'AI service is available',
-    });
-
-  } catch (error) {
-    console.error('AI service health check error:', error);
+    const response = await aiFetch('/', { method: 'GET' }, 5_000);
     return NextResponse.json(
-      { 
-        status: 'unhealthy',
-        error: 'Cannot connect to AI service',
-        aiServiceUrl: process.env.AI_SERVICE_URL || 'http://localhost:8000'
-      },
-      { status: 503 }
+      { status: response.ok ? 'healthy' : 'unhealthy' },
+      { status: response.ok ? 200 : 503 },
     );
+  } catch {
+    return NextResponse.json({ status: 'unhealthy' }, { status: 503 });
   }
 }

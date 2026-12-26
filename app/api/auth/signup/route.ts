@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { clientIp, requireSameOrigin } from '@/lib/request-security';
 import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { isUniqueViolation } from '@/lib/auth-flow';
 
 const GENERIC_MESSAGE =
@@ -27,14 +27,17 @@ export async function POST(request: NextRequest) {
     // No password is accepted at signup. The mailbox owner sets it
     // during first verification, so pre-registering someone else's
     // email (account pre-hijacking) gives the registrant nothing.
-    const byIp = await consumeRateLimit({
-      action: 'signup', identifiers: [`ip:${clientIp(request)}`], limit: 5, windowSeconds: 60 * 60,
-    });
-    if (!byIp.allowed) return rateLimitedResponse(byIp);
-    const byEmail = await consumeRateLimit({
-      action: 'signup', identifiers: [`email:${email}`], limit: 3, windowSeconds: 24 * 60 * 60,
-    });
-    if (!byEmail.allowed) return rateLimitedResponse(byEmail);
+    const limited = await consumeRateLimits([
+      {
+        action: 'signup', identifiers: [`ip:${clientIp(request)}`],
+        limit: 5, windowSeconds: 60 * 60,
+      },
+      {
+        action: 'signup', identifiers: [`email:${email}`],
+        limit: 3, windowSeconds: 24 * 60 * 60,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
     // Unusable random password until verification sets a real one.
     // Hashed regardless of existence so timing does not reveal accounts.

@@ -153,7 +153,7 @@ export async function POST(request: NextRequest) {
         if (locked.length !== 1) throw new Error('EXAM_NOT_FOUND');
         await tx.rubric.updateMany({
           where: { examId: validatedData.examId, isActive: true },
-          data: { isActive: false },
+          data: { isActive: false, version: { increment: 1 } },
         });
       }
       return tx.rubric.create({

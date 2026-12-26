@@ -1,3 +1,5 @@
+import { normalizeQuestionLabel } from "./question-label";
+
 export type InstructionType = 
   | 'ANSWER_ALL'
   | 'OPEN_CHOICE'
@@ -68,7 +70,7 @@ export function parseExamInstruction(
         labels.add(m[1].toLowerCase());
       }
     }
-    return [...labels];
+    return [...new Set([...labels].map((l) => normalizeQuestionLabel(l)))];
   }
 
   // Pattern: "answer all questions"
@@ -203,13 +205,27 @@ export function validateParsedInstruction(
   ) {
     return null;
   }
-  if (type === "COMPULSORY_PLUS_CHOICE" && compulsory.length === 0) return null;
+  // Normalise + dedupe compulsory labels: "Q1", "1" and
+  // "Question 1" are the same requirement and must count once,
+  // otherwise the required count (and denominator) inflates and
+  // extra answers silently count.
+  const normalizedCompulsory = [
+    ...new Set(
+      (compulsory as string[]).map((entry) => normalizeQuestionLabel(entry)),
+    ),
+  ];
+  if (normalizedCompulsory.some((entry) => !/^\d+[a-z]?$/.test(entry))) {
+    return null;
+  }
+  if (type === "COMPULSORY_PLUS_CHOICE" && normalizedCompulsory.length === 0) {
+    return null;
+  }
   const strategy =
     record.selectionStrategy === "FIRST_N" ? "FIRST_N" : "BEST_SCORE";
   return {
     type,
     choiceCount,
-    compulsory: [...new Set(compulsory as string[])],
+    compulsory: normalizedCompulsory,
     selectionStrategy: strategy,
     raw: typeof record.raw === "string" ? record.raw.slice(0, 5000) : "",
     fellBack: record.fellBack === true,

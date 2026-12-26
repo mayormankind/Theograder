@@ -179,19 +179,19 @@ export async function PUT(
     const existingResult = await prisma.result.findFirst({
       where: { id: id, gradedById: session.userId },
       select: {
-        id: true, scriptId: true, totalScore: true, version: true,
-        script: { select: { studentId: true } },
+        id: true, scriptId: true, totalScore: true, maxScore: true, version: true,
+        script: { select: { studentId: true, status: true, examId: true } },
         questions: {
-          select: { score: true, countedInTotal: true, needsReview: true },
+          select: { score: true, maxScore: true, countedInTotal: true, needsReview: true },
         },
       },
     }).catch(async () => {
       const row = await prisma.result.findFirst({
         where: { id: id, gradedById: session.userId },
         select: {
-          id: true, scriptId: true, totalScore: true,
-          script: { select: { studentId: true } },
-          questions: { select: { score: true, countedInTotal: true } },
+          id: true, scriptId: true, totalScore: true, maxScore: true,
+          script: { select: { studentId: true, status: true, examId: true } },
+          questions: { select: { score: true, maxScore: true, countedInTotal: true } },
         },
       });
       return row
@@ -212,7 +212,7 @@ export async function PUT(
 
     const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
     if (bodyError) return bodyError;
-    const body = (rawBody ?? {}) as { status?: 'APPROVED' | 'REJECTED'; overrides?: unknown; resultIds?: unknown; acknowledgeReview?: unknown };
+    const body = (rawBody ?? {}) as { status?: 'APPROVED' | 'REJECTED'; overrides?: unknown; resultIds?: unknown; acknowledgeReview?: unknown; expectedVersion?: unknown };
     const status = body?.status;
     const overrides = body?.overrides;
 
@@ -233,10 +233,39 @@ export async function PUT(
       );
     }
 
+    // Required CAS token + PROCESSING fence.
+    if (
+      typeof body.expectedVersion !== 'number' ||
+      !Number.isInteger(body.expectedVersion) ||
+      body.expectedVersion !== existingResult.version
+    ) {
+      return NextResponse.json(
+        { error: 'This result changed since you opened it. Reload and try again.', code: 'RESULT_VERSION_CONFLICT' },
+        { status: 409 },
+      );
+    }
+    if (existingResult.script.status === 'PROCESSING') {
+      return NextResponse.json(
+        { error: 'This script is being re-graded. Wait for grading to finish, then reload.', code: 'SCRIPT_PROCESSING' },
+        { status: 409 },
+      );
+    }
     if (status === 'APPROVED') {
+      const duplicate = existingResult.script.studentId
+        ? await prisma.script.findFirst({
+            where: {
+              examId: existingResult.script.examId,
+              studentId: existingResult.script.studentId,
+              id: { not: existingResult.scriptId },
+            },
+            select: { id: true },
+          })
+        : null;
       const block = finalisationBlock({
         studentId: existingResult.script.studentId,
+        duplicateMatric: Boolean(duplicate),
         totalScore: existingResult.totalScore,
+        maxScore: existingResult.maxScore,
         questions: existingResult.questions,
         acknowledgeReview: body.acknowledgeReview === true,
       });
@@ -248,9 +277,20 @@ export async function PUT(
       }
     }
 
+    const expectedVersion = body.expectedVersion as number;
     const result = await prisma.$transaction(async (tx) => {
-      const updated = await tx.result.update({
-        where: { id: id, gradedById: session.userId },
+      const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "scripts"
+        WHERE "id" = ${existingResult.scriptId}
+        FOR UPDATE`;
+      if (lockedScript.length !== 1) throw new Error('RESULT_NOT_FOUND');
+      if (lockedScript[0].status === 'PROCESSING') {
+        throw new Error('SCRIPT_PROCESSING');
+      }
+      const cas = await tx.result.updateMany({
+        where: {
+          id: id, gradedById: session.userId, version: expectedVersion,
+        },
         data: {
           status,
           version: { increment: 1 },
@@ -258,17 +298,25 @@ export async function PUT(
             ? { reviewAcknowledgedAt: new Date() }
             : {}),
         },
-        select: { id: true, scriptId: true, status: true, totalScore: true, maxScore: true },
       });
-
-      // 2. Update script status to GRADED if approved
+      if (cas.count !== 1) throw new Error('RESULT_VERSION_CONFLICT');
       if (status === 'APPROVED') {
-        await tx.script.update({
-          where: { id: updated.scriptId },
-          data: { status: 'GRADED' }
+        await tx.script.updateMany({
+          where: {
+            id: existingResult.scriptId,
+            status: { not: 'PROCESSING' },
+          },
+          data: { status: 'GRADED' },
         });
       }
-
+      const updated = await tx.result.findFirst({
+        where: { id: id, gradedById: session.userId },
+        select: {
+          id: true, scriptId: true, status: true,
+          totalScore: true, maxScore: true, version: true,
+        },
+      });
+      if (!updated) throw new Error('RESULT_NOT_FOUND');
       return updated;
     });
 
@@ -277,6 +325,16 @@ export async function PUT(
       result,
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'RESULT_VERSION_CONFLICT' ||
+        error.message === 'SCRIPT_PROCESSING')
+    ) {
+      return NextResponse.json(
+        { error: 'This result changed since you opened it. Reload and try again.', code: error.message },
+        { status: 409 },
+      );
+    }
     console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to update result status' },

@@ -22,8 +22,17 @@ WHERE "pendingEmail" IS NOT NULL AND "pendingEmailExpiresAt" <= CURRENT_TIMESTAM
 ALTER TABLE "rubrics" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "results" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "results" ADD COLUMN "reviewAcknowledgedAt" TIMESTAMP(3);
--- Exactly one current result per script. Fails closed if legacy
--- duplicates exist; resolve them with the preflight in the rollout doc.
+-- Exactly one current result per script. Feasible dedupe first
+-- (this migration is still unapplied): keep the latest graded
+-- result per script, delete older duplicates (their
+-- question_results cascade). Anything the preflight in the
+-- rollout doc flags as ambiguous should be resolved manually
+-- BEFORE applying, because this delete is not reversible
+-- without the backup.
+DELETE FROM "results" r
+USING "results" keep
+WHERE keep."scriptId" = r."scriptId"
+  AND (keep."gradedAt", keep."id") > (r."gradedAt", r."id");
 CREATE UNIQUE INDEX "results_scriptId_key" ON "results"("scriptId");
 
 ALTER TABLE "scripts" ADD COLUMN "contentHash" TEXT;
@@ -94,9 +103,22 @@ CREATE UNIQUE INDEX "grading_batch_scripts_one_active_per_script"
 ALTER TABLE "grading_batch_scripts" ADD CONSTRAINT "grading_batch_scripts_batchId_fkey"
     FOREIGN KEY ("batchId") REFERENCES "grading_batches"("id")
     ON DELETE CASCADE ON UPDATE CASCADE;
--- Backfill membership for existing batches. Fails closed if two open
--- batches already overlap a script; close/expire one first (preflight
--- in docs/SECURITY_ROLLOUT.md).
+-- Overlapping open batches over one script: expire all but the
+-- newest open batch per script (feasible dedupe, unapplied
+-- migration), then backfill membership.
+UPDATE "grading_batches" b
+SET "state" = 'EXPIRED_INCOMPLETE', "closedAt" = CURRENT_TIMESTAMP
+WHERE b."state" = 'OPEN'
+  AND b."expiresAt" > CURRENT_TIMESTAMP
+  AND EXISTS (
+    SELECT 1
+    FROM "grading_batches" newer
+    WHERE newer."state" = 'OPEN'
+      AND newer."expiresAt" > CURRENT_TIMESTAMP
+      AND (newer."createdAt", newer."id") > (b."createdAt", b."id")
+      AND newer."expectedScriptIds" && b."expectedScriptIds"
+  );
+-- Backfill membership for existing batches.
 INSERT INTO "grading_batch_scripts" ("id", "batchId", "scriptId", "active")
 SELECT md5(b."id" || ':' || s.script_id), b."id", s.script_id,
        b."state" = 'OPEN' AND b."expiresAt" > CURRENT_TIMESTAMP

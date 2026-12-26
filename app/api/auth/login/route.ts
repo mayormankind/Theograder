@@ -13,7 +13,7 @@ import {
   normalizeEmail,
   timingSafeEqualHex,
 } from '@/lib/auth-tokens';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { canLogin } from '@/lib/auth-flow';
 
 const GENERIC_OTP_MESSAGE = 'If an active account exists for this email, a code has been sent.';
@@ -26,15 +26,13 @@ async function limitOrNull(
   ipLimit: number,
   windowSeconds: number,
 ): Promise<NextResponse | null> {
-  const byEmail = await consumeRateLimit({
-    action, identifiers: [`email:${email}`], limit: emailLimit, windowSeconds,
-  });
-  if (!byEmail.allowed) return rateLimitedResponse(byEmail);
-  const byIp = await consumeRateLimit({
-    action, identifiers: [`ip:${ip}`], limit: ipLimit, windowSeconds,
-  });
-  if (!byIp.allowed) return rateLimitedResponse(byIp);
-  return null;
+  // IP bucket first, both consumed atomically or neither: an
+  // IP-blocked attacker must not burn the victim's email bucket.
+  const limited = await consumeRateLimits([
+    { action, identifiers: [`ip:${ip}`], limit: ipLimit, windowSeconds },
+    { action, identifiers: [`email:${email}`], limit: emailLimit, windowSeconds },
+  ]);
+  return limited.allowed ? null : rateLimitedResponse(limited);
 }
 
 export async function POST(request: NextRequest) {

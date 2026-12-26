@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import AuthLayout from "@/components/auth/AuthLayout";
 import { Check, CheckCircle2, Link2, Loader2, Mail, MailOpen, Rocket, RotateCcw } from "lucide-react";
+import { stripSensitiveParamsFromHistory } from "@/lib/token-url";
 
 function VerifyEmailContent() {
   const router = useRouter();
@@ -24,6 +25,7 @@ function VerifyEmailContent() {
     const tokenParam = searchParams.get("token");
     const emailParam = searchParams.get("email");
     if (emailParam) setEmail(emailParam);
+    if (tokenParam || emailParam) stripSensitiveParamsFromHistory();
     if (tokenParam) {
       setToken(tokenParam);
       // Peek only: never consume on page load, so a mail scanner or

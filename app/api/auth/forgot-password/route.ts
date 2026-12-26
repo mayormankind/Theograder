@@ -7,7 +7,7 @@ import { emailService } from '@/lib/services/email-service';
 import { logActivity, getClientMeta } from '@/lib/services/activity-log';
 import { clientIp, requireSameOrigin } from '@/lib/request-security';
 import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimit, consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { clearCredentialArtifacts } from '@/lib/credential-change';
 
 const GENERIC_MESSAGE = 'If an account with this email exists, a password reset link has been sent.';
@@ -23,16 +23,18 @@ export async function POST(request: NextRequest) {
     if (!email) {
       return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
     }
-    const byEmail = await consumeRateLimit({
-      action: 'password-reset-request', identifiers: [`email:${email}`],
-      limit: 3, windowSeconds: 60 * 60,
-    });
-    if (!byEmail.allowed) return rateLimitedResponse(byEmail);
-    const byIp = await consumeRateLimit({
-      action: 'password-reset-request', identifiers: [`ip:${clientIp(request)}`],
-      limit: 10, windowSeconds: 60 * 60,
-    });
-    if (!byIp.allowed) return rateLimitedResponse(byIp);
+    const limited = await consumeRateLimits([
+      {
+        action: 'password-reset-request',
+        identifiers: [`ip:${clientIp(request)}`],
+        limit: 10, windowSeconds: 60 * 60,
+      },
+      {
+        action: 'password-reset-request', identifiers: [`email:${email}`],
+        limit: 3, windowSeconds: 60 * 60,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
     const user = await prisma.user.findUnique({
       where: { email },

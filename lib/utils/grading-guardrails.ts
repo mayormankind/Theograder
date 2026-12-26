@@ -32,7 +32,7 @@ export interface GuardrailFailure {
   code: string;
   message: string;
   /** 422 = fix the input / decide; 503 = transient AI-service failure. */
-  status: 422 | 503;
+  status: 409 | 422 | 503;
   transient: boolean;
 }
 

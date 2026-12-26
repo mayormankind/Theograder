@@ -104,7 +104,7 @@ export async function PATCH(
           createdById: session.userId,
         },
       },
-      select: { id: true, studentId: true },
+      select: { id: true, studentId: true, status: true, examId: true },
     });
 
     if (!script) {
@@ -115,12 +115,85 @@ export async function PATCH(
     }
 
     const oldStudentId = script.studentId ?? null;
+    if (script.status === 'PROCESSING') {
+      return NextResponse.json(
+        {
+          error: 'This script is being graded. Wait for grading to finish before correcting the matric number.',
+          code: 'SCRIPT_PROCESSING',
+        },
+        { status: 409 },
+      );
+    }
 
-    const updated = await prisma.script.update({
-      where: { id: scriptId, exam: { createdById: session.userId } },
-      data: { studentId },
-      select: { id: true, studentId: true },
+    // Duplicate matric in the same exam: warn plainly (the
+    // correction may be the true identity), but approval stays
+    // blocked until the duplicate is resolved.
+    const duplicate = await prisma.script.findFirst({
+      where: {
+        examId: script.examId,
+        studentId,
+        id: { not: scriptId },
+      },
+      select: { id: true },
     });
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "scripts"
+        WHERE "id" = ${scriptId}
+        FOR UPDATE`;
+      if (locked.length !== 1) throw new Error('SCRIPT_NOT_FOUND');
+      if (locked[0].status === 'PROCESSING') {
+        throw new Error('SCRIPT_PROCESSING');
+      }
+      // CAS on the identity/status the lecturer read.
+      const cas = await tx.script.updateMany({
+        where: {
+          id: scriptId,
+          exam: { createdById: session.userId },
+          studentId: oldStudentId,
+          status: { not: 'PROCESSING' },
+        },
+        data: { studentId },
+      });
+      if (cas.count !== 1) throw new Error('SCRIPT_VERSION_CONFLICT');
+      // Identity change re-gates approval: an APPROVED result for
+      // the old matric must not silently become an approved
+      // result for the new one.
+      if (oldStudentId !== studentId) {
+        await tx.result.updateMany({
+          where: { scriptId, status: 'APPROVED' },
+          data: {
+            status: 'PENDING',
+            reviewAcknowledgedAt: null,
+            version: { increment: 1 },
+          },
+        });
+        await tx.script.updateMany({
+          where: { id: scriptId, status: 'GRADED' },
+          data: { status: 'PROCESSED' },
+        });
+      }
+      return { id: scriptId, studentId };
+    }).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        (error.message === 'SCRIPT_PROCESSING' ||
+          error.message === 'SCRIPT_VERSION_CONFLICT')
+      ) {
+        return null;
+      }
+      throw error;
+    });
+    if (!updated) {
+      return NextResponse.json(
+        {
+          error: 'This script changed since you opened it. Reload and try again.',
+          code: 'SCRIPT_VERSION_CONFLICT',
+        },
+        { status: 409 },
+      );
+    }
 
     // Best-effort audit log; never block the response on it
     await prisma.activityLog.create({
@@ -135,9 +208,8 @@ export async function PATCH(
     }).catch((err) => console.warn('[scripts] matric log failed', { error: err instanceof Error ? err.name : 'unknown' }));
 
     // A corrected matric supersedes any flag raised for this script's
-    // identity: mark its SCRIPT_FLAGGED notification resolved and rewrite
-    // its message to the corrected value, so the lecturer is not still
-    // chased about a problem that has been fixed.
+    // identity. The matric value itself is not written into the
+    // notification (it is student identity data).
     await prisma.notification
       .updateMany({
         where: {
@@ -148,14 +220,23 @@ export async function PATCH(
         },
         data: {
           resolved: true,
-          message: `Matric corrected to "${studentId}" for this script.`,
+          message: 'Matric corrected for this script.',
         },
       })
       .catch((err) =>
         console.warn('[scripts] notification resolve failed', { error: err instanceof Error ? err.name : 'unknown' })
       );
 
-    return NextResponse.json(updated);
+    return NextResponse.json({
+      ...updated,
+      duplicateMatric: Boolean(duplicate),
+      ...(duplicate
+        ? {
+            warning:
+              'Another script in this exam has the same matric number. Approval is blocked until the duplicate is resolved.',
+          }
+        : {}),
+    });
   } catch (error) {
     console.warn('[scripts] update failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(

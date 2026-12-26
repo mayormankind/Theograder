@@ -13,9 +13,10 @@ const updateRubricSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   examId: z.string().max(64).nullable().optional(),
   isTemplate: z.boolean().optional(),
-  // Optimistic concurrency: clients that read a rubric send the
-  // version they saw; a stale edit is refused instead of clobbering.
-  expectedVersion: z.number().int().min(1).optional(),
+  // Optimistic concurrency is REQUIRED: clients send the version
+  // they read; a stale or version-less edit is refused instead of
+  // clobbering a concurrent change.
+  expectedVersion: z.number().int().min(1),
   questions: z.array(rubricQuestionSchema).min(1).max(100).optional(),
 }).strict();
 
@@ -114,10 +115,7 @@ export async function PUT(
         return NextResponse.json({ error: rubricError }, { status: 400 });
       }
     }
-    if (
-      validatedData.expectedVersion !== undefined &&
-      validatedData.expectedVersion !== existingRubric.version
-    ) {
+    if (validatedData.expectedVersion !== existingRubric.version) {
       return NextResponse.json(
         { error: 'This rubric changed since you opened it. Reload and try again.', code: 'RUBRIC_VERSION_CONFLICT' },
         { status: 409 },
@@ -151,17 +149,18 @@ export async function PUT(
           FOR UPDATE`;
         if (locked.length !== 1) throw new Error('EXAM_NOT_FOUND');
       }
-      // Re-read inside the transaction and fence on version so two
-      // concurrent edits cannot both apply.
+      // Lock + re-read inside the transaction and fence on version
+      // so two concurrent edits cannot both apply.
+      await tx.$queryRaw`
+        SELECT "id" FROM "rubrics"
+        WHERE "id" = ${id} AND "createdById" = ${session.userId}
+        FOR UPDATE`;
       const current = await tx.rubric.findFirst({
         where: { id, createdById: session.userId },
         select: { id: true, version: true, examId: true, isActive: true },
       });
       if (!current) throw new Error('RUBRIC_NOT_FOUND');
-      if (
-        validatedData.expectedVersion !== undefined &&
-        current.version !== validatedData.expectedVersion
-      ) {
+      if (current.version !== validatedData.expectedVersion) {
         throw new Error('RUBRIC_VERSION_CONFLICT');
       }
       // Graded rubric questions are FK-referenced by QuestionResult
@@ -183,21 +182,25 @@ export async function PUT(
         // with exactly one active rubric.
         await tx.rubric.updateMany({
           where: { examId: targetExamId, isActive: true, id: { not: id } },
-          data: { isActive: false },
+          data: { isActive: false, version: { increment: 1 } },
         });
       }
 
       if (questions && gradedCount > 0) {
-        await tx.rubric.update({
-          where: { id },
+        const detached = await tx.rubric.updateMany({
+          where: {
+            id, createdById: session.userId,
+            version: validatedData.expectedVersion,
+          },
           data: {
             examId: null,
             isActive: false,
             isTemplate: false,
+            version: { increment: 1 },
             title: `${existingRubric.title} (previous version)`.slice(0, 200),
           },
-          select: { id: true },
         });
+        if (detached.count !== 1) throw new Error('RUBRIC_VERSION_CONFLICT');
         return tx.rubric.create({
           data: {
             title: validatedData.title ?? existingRubric.title,
@@ -259,8 +262,11 @@ export async function PUT(
         }
       }
 
-      return tx.rubric.update({
-        where: { id: id },
+      const cas = await tx.rubric.updateMany({
+        where: {
+          id: id, createdById: session.userId,
+          version: validatedData.expectedVersion,
+        },
         data: {
           title: validatedData.title,
           description: validatedData.description,
@@ -270,16 +276,20 @@ export async function PUT(
           // Editing a rubric linked to an exam makes it the active
           // one; detaching deactivates it. Never zero actives.
           isActive: Boolean(targetExamId),
-          ...(validatedData.examId !== undefined && {
-            exam: validatedData.examId
-              ? { connect: { id: validatedData.examId } }
-              : { disconnect: true },
-          }),
+          ...(validatedData.examId !== undefined
+            ? { examId: validatedData.examId }
+            : {}),
         },
+      });
+      if (cas.count !== 1) throw new Error('RUBRIC_VERSION_CONFLICT');
+      const updated = await tx.rubric.findFirst({
+        where: { id, createdById: session.userId },
         include: {
           questions: { include: { points: true }, orderBy: { questionId: 'asc' } },
         },
       });
+      if (!updated) throw new Error('RUBRIC_NOT_FOUND');
+      return updated;
     });
 
     return NextResponse.json(updatedRubric);
@@ -348,7 +358,18 @@ export async function DELETE(
     // Delete rubric (cascade handles questions/points; graded
     // questions are FK-protected and refuse gracefully).
     try {
-      await prisma.rubric.delete({ where: { id: id } });
+      const deleted = await prisma.rubric.deleteMany({
+        where: {
+          id: id, createdById: session.userId, examId: null,
+          version: existingRubric.version,
+        },
+      });
+      if (deleted.count !== 1) {
+        return NextResponse.json(
+          { error: 'This rubric changed since you opened it. Reload and try again.', code: 'RUBRIC_VERSION_CONFLICT' },
+          { status: 409 },
+        );
+      }
     } catch (error) {
       if (error instanceof Error && error.message === 'RUBRIC_VERSION_CONFLICT') {
       return NextResponse.json(

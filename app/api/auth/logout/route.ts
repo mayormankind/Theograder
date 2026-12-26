@@ -68,14 +68,41 @@ export async function POST(request: NextRequest) {
 
     const sealed = await getSessionData(request, { allowExpired: true });
     let cleaned = false;
-    if (sealed?.sessionId && sealed.userId && hasEndpoint) {
+    if (sealed?.sessionId || sealed?.userId) {
+      // A sealed cookie exists: logout is only confirmed once the
+      // server session is proven dead. A missing row is proof (it
+      // can never authenticate); a lookup failure, a mismatched
+      // owner, or an incomplete sealed payload is NOT, and must
+      // surface as 503 so the client retries instead of believing
+      // a shared device is signed out.
+      if (!sealed.sessionId || !sealed.userId) {
+        throw new Error("Sealed session is incomplete");
+      }
       const row = await prisma.authSession.findUnique({
         where: { sessionIdHash: sha256Hex(sealed.sessionId) },
-        select: { userId: true },
-      }).catch(() => null);
-      if (row && row.userId === sealed.userId) {
-        await revokeSessionById(sealed.sessionId);
-        await deleteOwnedPushSubscription(sealed.userId, endpoint, { strict: true });
+        select: { userId: true, revokedAt: true },
+      });
+      if (row && row.userId !== sealed.userId) {
+        throw new Error("Sealed session owner mismatch");
+      }
+      if (row && !row.revokedAt) {
+        const revoked = await revokeSessionById(sealed.sessionId);
+        if (!revoked) {
+          // Lost a race with another revocation is fine only if
+          // the row is now actually revoked; re-read to confirm.
+          const confirm = await prisma.authSession.findUnique({
+            where: { sessionIdHash: sha256Hex(sealed.sessionId) },
+            select: { revokedAt: true },
+          });
+          if (confirm && !confirm.revokedAt) {
+            throw new Error("Session revocation unconfirmed");
+          }
+        }
+      }
+      if (hasEndpoint) {
+        await deleteOwnedPushSubscription(sealed.userId, endpoint, {
+          strict: true,
+        });
         cleaned = true;
       }
     }

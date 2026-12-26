@@ -22,13 +22,7 @@ function pepper(): string {
   return "theograder-dev-only-pepper";
 }
 
-export function normalizeEmail(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const email = value.trim().toLowerCase();
-  if (email.length < 3 || email.length > 254) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
-  return email;
-}
+export { normalizeEmail } from "@/lib/email-address";
 
 /** HMAC hash for high-entropy tokens (reset / verification). */
 export function hashToken(token: string): string {

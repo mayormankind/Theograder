@@ -28,6 +28,7 @@ export interface PushSendResult {
 
 export const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 10;
 const QUARANTINE_FAILURE_THRESHOLD = 5;
+export const PUSH_SEND_TIMEOUT_MS = 10_000;
 
 export class PushCapError extends Error {}
 export class PushOwnershipError extends Error {}
@@ -274,6 +275,7 @@ export async function sendPushToUser(input: {
               TTL: Math.min(Math.max(input.ttlSeconds ?? 24 * 60 * 60, 60), 7 * 24 * 60 * 60),
               urgency: "normal",
               topic: sanitizePushTopic(input.payload.tag),
+              timeout: PUSH_SEND_TIMEOUT_MS,
             },
           );
           sentIds.push(subscription.id);
@@ -309,17 +311,21 @@ export async function sendPushToUser(input: {
               where: { id: subscription.id },
             }).catch(() => {});
           } else {
-            const nextFailures = subscription.failureCount + 1;
-            await prisma.pushSubscription.update({
-              where: { id: subscription.id },
-              data: {
-                failureCount: nextFailures,
-                lastFailureAt: new Date(),
-                ...(nextFailures >= QUARANTINE_FAILURE_THRESHOLD
-                  ? { quarantinedAt: new Date() }
-                  : {}),
-              },
-            }).catch(() => {});
+            // Atomic increment + quarantine in one statement: the
+            // count read before sending is stale under concurrency
+            // and a read-modify-write would lose failures (and
+            // delay quarantine) when sends race.
+            await prisma.$executeRaw`
+              UPDATE "push_subscriptions"
+              SET "failureCount" = "failureCount" + 1,
+                  "lastFailureAt" = CURRENT_TIMESTAMP,
+                  "quarantinedAt" = CASE
+                    WHEN "failureCount" + 1 >= ${QUARANTINE_FAILURE_THRESHOLD}
+                    THEN CURRENT_TIMESTAMP
+                    ELSE "quarantinedAt"
+                  END,
+                  "updatedAt" = CURRENT_TIMESTAMP
+              WHERE "id" = ${subscription.id}`.catch(() => {});
           }
         }
       }),
@@ -631,7 +637,7 @@ export async function startPushReassignmentChallenge(input: {
         tag: "push-challenge",
         eventType: "test",
       }),
-      { TTL: 600, urgency: "high", topic: "push-challenge" },
+      { TTL: 600, urgency: "high", topic: "push-challenge", timeout: PUSH_SEND_TIMEOUT_MS },
     );
   } catch {
     await prisma.pushReassignmentChallenge.delete({

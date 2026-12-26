@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/session';
 import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-security';
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from '@/lib/ai-service';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimit, consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { normalizeRubricMime, sniffMime } from '@/lib/file-validation';
 import { rubricExtractResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
 import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
@@ -12,16 +12,17 @@ const MAX_TEXT_CHARS = 100_000;
 export const maxDuration = 180;
 
 async function limited(userId: string): Promise<NextResponse | null> {
-  const result = await consumeRateLimit({
-    action: 'ai-rubric-extract', identifiers: [`user:${userId}`],
-    limit: 20, windowSeconds: 60 * 60,
-  });
-  if (!result.allowed) return rateLimitedResponse(result);
-  const daily = await consumeRateLimit({
-    action: 'ai-rubric-extract-daily', identifiers: [`user:${userId}`],
-    limit: 60, windowSeconds: 24 * 60 * 60,
-  });
-  return daily.allowed ? null : rateLimitedResponse(daily);
+  const result = await consumeRateLimits([
+    {
+      action: 'ai-rubric-extract', identifiers: [`user:${userId}`],
+      limit: 20, windowSeconds: 60 * 60,
+    },
+    {
+      action: 'ai-rubric-extract-daily', identifiers: [`user:${userId}`],
+      limit: 60, windowSeconds: 24 * 60 * 60,
+    },
+  ]);
+  return result.allowed ? null : rateLimitedResponse(result);
 }
 
 function genericFailure(error: unknown): NextResponse {

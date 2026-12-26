@@ -51,17 +51,32 @@ export async function DELETE(
     const { scriptId } = await params;
     const script = await prisma.script.findFirst({
       where: { id: scriptId, exam: { createdById: session.userId } },
-      select: { id: true, filePath: true, examId: true },
+      select: { id: true, filePath: true, examId: true, status: true },
     });
     if (!script) {
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
     }
-    await prisma.$transaction(async (tx) => {
+    // Fence re-grading: a PROCESSING script cannot be deleted
+    // under its grading claim.
+    const deleted = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "scripts" WHERE "id" = ${scriptId} FOR UPDATE`;
+      if (locked.length !== 1 || locked[0].status === 'PROCESSING') return 0;
       await tx.result.deleteMany({ where: { scriptId } });
-      await tx.script.deleteMany({
-        where: { id: scriptId, exam: { createdById: session.userId } },
+      const removed = await tx.script.deleteMany({
+        where: {
+          id: scriptId, exam: { createdById: session.userId },
+          status: { not: 'PROCESSING' },
+        },
       });
+      return removed.count;
     });
+    if (deleted !== 1) {
+      return NextResponse.json(
+        { error: 'This script is being graded. Wait for grading to finish before deleting it.', code: 'SCRIPT_PROCESSING' },
+        { status: 409 },
+      );
+    }
     if (isCanonicalScriptPath(script.filePath, session.userId!, script.examId)) {
       await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
     }

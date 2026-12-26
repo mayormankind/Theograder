@@ -56,7 +56,7 @@ function requiredCounts(instruction: ParsedInstruction): {
   const choiceCount = Math.max(0, Math.floor(instruction.choiceCount) || 0);
   const compulsoryCount =
     instruction.type === "COMPULSORY_PLUS_CHOICE"
-      ? instruction.compulsory.length
+      ? new Set(instruction.compulsory.map(normalizeQuestionLabel)).size
       : 0;
   return {
     compulsoryCount,
@@ -96,15 +96,67 @@ export function requiredDenominator(
   return compulsory.reduce((sum, q) => sum + q.maxScore, 0) + topChoiceMax;
 }
 
+/**
+ * A selection rule is only safe against a rubric when every
+ * compulsory label matches at least one rubric question and the
+ * choice count fits the remaining pool. An absent compulsory
+ * question must fail closed: silently dropping it shrinks the
+ * denominator and lets other answers substitute for a required
+ * one. Duplicate rubric labels are likewise unsafe.
+ */
+export function selectionInstructionError(
+  questions: GradedQuestion[],
+  instruction: ParsedInstruction | null,
+): string | null {
+  const labels = questions.map((q) => normalizeQuestionLabel(q.questionId));
+  if (new Set(labels).size !== labels.length) {
+    return "The rubric has duplicate question labels, so answer selection cannot be applied safely.";
+  }
+  if (!instruction || instruction.type === "ANSWER_ALL") return null;
+  if (instruction.type === "COMPULSORY_PLUS_CHOICE") {
+    const compulsory = [
+      ...new Set(instruction.compulsory.map(normalizeQuestionLabel)),
+    ];
+    for (const label of compulsory) {
+      if (!questions.some((q) => isCompulsoryQuestion(q.questionId, [label]))) {
+        return "A compulsory question in the exam instruction is not in the rubric, so the script cannot be graded safely. Fix the instruction or the rubric and retry.";
+      }
+    }
+    const matched = questions.filter((q) =>
+      isCompulsoryQuestion(q.questionId, compulsory),
+    ).length;
+    if (instruction.choiceCount > questions.length - matched) {
+      return "The exam instruction asks for more optional answers than the rubric has questions, so the script cannot be graded safely.";
+    }
+  }
+  if (
+    instruction.type === "OPEN_CHOICE" &&
+    instruction.choiceCount > questions.length
+  ) {
+    return "The exam instruction asks for more answers than the rubric has questions, so the script cannot be graded safely.";
+  }
+  return null;
+}
+
 export function selectAnswers(
   questions: GradedQuestion[],
   instruction: ParsedInstruction,
   strategy: "BEST_SCORE" | "FIRST_N" = "BEST_SCORE",
 ): SelectionResult {
   const totalMaxScore = requiredDenominator(questions, instruction);
-  const { choiceCount, totalRequired } = requiredCounts(instruction);
+  const { choiceCount } = requiredCounts(instruction);
 
-  if (instruction.type === "ANSWER_ALL" || questions.length <= totalRequired) {
+  const matchedCompulsory =
+    instruction.type === "COMPULSORY_PLUS_CHOICE"
+      ? questions.filter((q) =>
+          isCompulsoryQuestion(q.questionId, instruction.compulsory),
+        ).length
+      : 0;
+  const effectiveRequired =
+    instruction.type === "ANSWER_ALL"
+      ? Number.POSITIVE_INFINITY
+      : matchedCompulsory + choiceCount;
+  if (instruction.type === "ANSWER_ALL" || questions.length <= effectiveRequired) {
     return {
       selected: questions,
       excluded: [],

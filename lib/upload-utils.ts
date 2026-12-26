@@ -40,9 +40,10 @@ export async function extractAndSaveIdentity(
       await readAiJson<unknown>(response, 100_000),
     );
     if (!data?.matric || data.matric === 'UNKNOWN') return;
-    // Low-confidence identity is left for the lecturer, never saved
-    // as fact. Without a confidence, only a canonical matric saves.
-    if (data.confidence !== undefined && data.confidence < 0.7) return;
+    // Incomplete identity is left for the lecturer, never saved as
+    // fact: a matric without a confidence, or below the confidence
+    // floor, does not become the script's identity.
+    if (data.confidence === undefined || data.confidence < 0.7) return;
     const normalised = normalizeMatric(data.matric);
     if (!normalised || !isValidMatric(normalised)) return;
     let studentId: string = normalised;
@@ -50,11 +51,15 @@ export async function extractAndSaveIdentity(
       const rosterHit = matchRosterMatric(normalised, options.roster);
       if (rosterHit) studentId = rosterHit.match;
     }
-    // Never overwrite a lecturer-confirmed matric: only fill an
-    // empty/placeholder value.
+    // Never overwrite a lecturer-confirmed matric, and never change
+    // identity once grading has started or finished: only fill an
+    // empty/placeholder value on a still-UPLOADED script. A late
+    // extraction landing after approval would otherwise rewrite
+    // who an approved result belongs to.
     await prisma.script.updateMany({
       where: {
         id: scriptId,
+        status: 'UPLOADED',
         OR: [
           { studentId: null },
           { studentId: '' },

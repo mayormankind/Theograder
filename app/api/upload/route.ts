@@ -305,20 +305,35 @@ export async function DELETE(request: NextRequest) {
     }
     const scripts = await prisma.script.findMany({
       where: { id: { in: scriptIds }, exam: { createdById: session.userId } },
-      select: { id: true, filePath: true, examId: true },
+      select: { id: true, filePath: true, examId: true, status: true },
     });
     if (scripts.length === 0) {
       return NextResponse.json({ error: 'No scripts found or access denied' }, { status: 404 });
     }
-    const foundIds = scripts.map((s) => s.id);
-    await prisma.$transaction(async (tx) => {
-      await tx.result.deleteMany({ where: { scriptId: { in: foundIds } } });
-      await tx.script.deleteMany({
-        where: { id: { in: foundIds }, exam: { createdById: session.userId } },
+    // Fence re-grading: PROCESSING scripts are skipped and
+    // reported, never deleted under their grading claim.
+    const deletable = scripts.filter((s) => s.status !== 'PROCESSING');
+    const blockedIds = scripts
+      .filter((s) => s.status === 'PROCESSING')
+      .map((s) => s.id);
+    const foundIds = deletable.map((s) => s.id);
+    if (foundIds.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT "id" FROM "scripts"
+          WHERE "id" = ANY(${foundIds}) ORDER BY "id" FOR UPDATE`;
+        await tx.result.deleteMany({ where: { scriptId: { in: foundIds } } });
+        await tx.script.deleteMany({
+          where: {
+            id: { in: foundIds },
+            exam: { createdById: session.userId },
+            status: { not: 'PROCESSING' },
+          },
+        });
       });
-    });
+    }
     // Storage cleanup after DB commit, canonical issued paths only.
-    for (const script of scripts) {
+    for (const script of deletable) {
       if (isCanonicalScriptPath(script.filePath, session.userId!, script.examId)) {
         await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
       }
@@ -326,6 +341,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({
       message: `Successfully deleted ${foundIds.length} scripts`,
       deletedCount: foundIds.length,
+      blockedIds,
     });
   } catch (error) {
     console.warn('[upload] bulk delete failed', {

@@ -11,6 +11,8 @@ declare module "web-push" {
     urgency?: "very-low" | "low" | "normal" | "high";
     topic?: string;
     headers?: Record<string, string>;
+    /** Socket timeout in ms; a hung push service must not hang the sender. */
+    timeout?: number;
   }
   export function setVapidDetails(
     subject: string,

@@ -150,7 +150,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
       const response = await fetch(`/api/rubrics/${linkingRubric.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ examId: selectedExamId }),
+        body: JSON.stringify({ examId: selectedExamId, expectedVersion: linkingRubric.version }),
       });
 
       if (!response.ok) {
@@ -170,7 +170,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
     }
   };
 
-  const handleUnlink = async (rubricId: string) => {
+  const handleUnlink = async (rubricId: string, expectedVersion: number) => {
     setConfirmState({
       isOpen: true,
       title: 'Unlink Rubric',
@@ -182,7 +182,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
           const response = await fetch(`/api/rubrics/${rubricId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ examId: null }),
+            body: JSON.stringify({ examId: null, expectedVersion }),
           });
 
           if (!response.ok) {
@@ -318,7 +318,7 @@ export default function RubricPage({ onNavigate }: RubricPageProps) {
                     <div className="flex items-center gap-2 sm:ml-4">
                       {rubric.examId ? (
                         <button
-                          onClick={() => handleUnlink(rubric.id)}
+                          onClick={() => handleUnlink(rubric.id, rubric.version)}
                           disabled={unlinkingRubricId === rubric.id}
                           className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 border border-slate-200 hover:bg-amber-50 hover:text-amber-600 disabled:opacity-50 transition-colors"
                           title="Unlink from Exam"

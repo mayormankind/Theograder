@@ -287,6 +287,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json({
         resultId: result.id,
+        resultVersion: result.version,
         studentId: result.script?.studentId || "Not extracted",
         courseCode: result.exam?.courseCode || "",
         courseName: result.exam?.courseName || result.exam?.title || "",
@@ -724,7 +725,9 @@ async function generatePDFExport(results: ExportResult[]) {
   });
 }
 
-// PUT /api/results - Bulk approve results
+// PUT /api/results - Bulk approve/reject results.
+// Every result needs its CAS version (expectedVersions[id]);
+// version-less or stale entries are blocked, never mutated.
 export async function PUT(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
@@ -734,7 +737,12 @@ export async function PUT(request: NextRequest) {
 
     const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
     if (bodyError) return bodyError;
-    const body = (rawBody ?? {}) as { status?: 'APPROVED' | 'REJECTED'; overrides?: unknown; resultIds?: unknown; acknowledgeReview?: unknown };
+    const body = (rawBody ?? {}) as {
+      status?: 'APPROVED' | 'REJECTED';
+      resultIds?: unknown;
+      acknowledgeReview?: unknown;
+      expectedVersions?: unknown;
+    };
     const resultIds: string[] = Array.isArray(body?.resultIds)
       ? [...new Set<string>(body.resultIds.filter((id: unknown): id is string =>
           typeof id === "string" && id.length <= 64))]
@@ -746,62 +754,102 @@ export async function PUT(request: NextRequest) {
         { status: 400 },
       );
     }
-
     if (!status || !["APPROVED", "REJECTED"].includes(status)) {
       return NextResponse.json(
         { error: "Invalid status. Must be APPROVED or REJECTED" },
         { status: 400 },
       );
     }
+    const expectedVersions =
+      body.expectedVersions &&
+      typeof body.expectedVersions === "object" &&
+      !Array.isArray(body.expectedVersions)
+        ? (body.expectedVersions as Record<string, unknown>)
+        : {};
+    const expectedVersionFor = (id: string): number | null => {
+      const value = expectedVersions[id];
+      return typeof value === "number" && Number.isInteger(value) && value >= 1
+        ? value
+        : null;
+    };
 
-    if (status === "REJECTED") {
-      const updatedResults = await prisma.result.updateMany({
-        where: { id: { in: resultIds }, gradedById: session.userId },
-        data: { status, version: { increment: 1 } },
-      });
-      return NextResponse.json({
-        message: `Successfully rejected ${updatedResults.count} results`,
-        updatedCount: updatedResults.count,
-        blocked: [],
-      });
-    }
-    // APPROVED is gated per result: valid matric, reconciled total,
-    // and explicit acknowledgement of any needs-review flags.
     const candidates = await prisma.result.findMany({
       where: { id: { in: resultIds }, gradedById: session.userId },
       select: {
-        id: true, totalScore: true,
-        script: { select: { studentId: true } },
+        id: true, scriptId: true, totalScore: true, maxScore: true,
+        version: true,
+        script: { select: { studentId: true, status: true, examId: true } },
         questions: {
-          select: { score: true, countedInTotal: true, needsReview: true },
+          select: {
+            score: true, maxScore: true,
+            countedInTotal: true, needsReview: true,
+          },
         },
       },
     }).catch(async () => {
       const rows = await prisma.result.findMany({
         where: { id: { in: resultIds }, gradedById: session.userId },
         select: {
-          id: true, totalScore: true,
-          script: { select: { studentId: true } },
-          questions: { select: { score: true, countedInTotal: true } },
+          id: true, scriptId: true, totalScore: true, maxScore: true,
+          script: { select: { studentId: true, status: true, examId: true } },
+          questions: {
+            select: { score: true, maxScore: true, countedInTotal: true },
+          },
         },
       });
       return rows.map((row) => ({
         ...row,
+        version: 1,
         questions: row.questions.map((q) => ({ ...q, needsReview: false })),
       }));
     });
+
     const acknowledgeReview = body.acknowledgeReview === true;
     const blocked: Array<{ id: string; code: string; message: string }> = [];
-    const approvable: string[] = [];
+    const approvable: typeof candidates = [];
     for (const candidate of candidates) {
-      const block = finalisationBlock({
-        studentId: candidate.script.studentId,
-        totalScore: candidate.totalScore,
-        questions: candidate.questions,
-        acknowledgeReview,
-      });
-      if (block) blocked.push({ id: candidate.id, ...block });
-      else approvable.push(candidate.id);
+      const expected = expectedVersionFor(candidate.id);
+      if (expected === null || expected !== candidate.version) {
+        blocked.push({
+          id: candidate.id,
+          code: "RESULT_VERSION_CONFLICT",
+          message: "This result changed since you opened it. Reload and try again.",
+        });
+        continue;
+      }
+      if (candidate.script.status === "PROCESSING") {
+        blocked.push({
+          id: candidate.id,
+          code: "SCRIPT_PROCESSING",
+          message: "This script is being re-graded. Wait for grading to finish, then reload.",
+        });
+        continue;
+      }
+      if (status === "APPROVED") {
+        const duplicate = candidate.script.studentId
+          ? await prisma.script.findFirst({
+              where: {
+                examId: candidate.script.examId,
+                studentId: candidate.script.studentId,
+                id: { not: candidate.scriptId },
+              },
+              select: { id: true },
+            })
+          : null;
+        const block = finalisationBlock({
+          studentId: candidate.script.studentId,
+          duplicateMatric: Boolean(duplicate),
+          totalScore: candidate.totalScore,
+          maxScore: candidate.maxScore,
+          questions: candidate.questions,
+          acknowledgeReview,
+        });
+        if (block) {
+          blocked.push({ id: candidate.id, ...block });
+          continue;
+        }
+      }
+      approvable.push(candidate);
     }
     const found = new Set(candidates.map((c) => c.id));
     for (const id of resultIds) {
@@ -809,20 +857,58 @@ export async function PUT(request: NextRequest) {
         blocked.push({ id, code: "NOT_FOUND", message: "Result not found or access denied." });
       }
     }
+    // Per-result CAS under the script row lock, so a concurrent
+    // override/re-grade between the read above and the write is
+    // blocked and reported, never overwritten.
     let updatedCount = 0;
-    if (approvable.length > 0) {
-      const updated = await prisma.result.updateMany({
-        where: { id: { in: approvable }, gradedById: session.userId },
-        data: {
-          status,
-          version: { increment: 1 },
-          ...(acknowledgeReview ? { reviewAcknowledgedAt: new Date() } : {}),
-        },
+    for (const candidate of approvable) {
+      const expected = expectedVersionFor(candidate.id) as number;
+      const updated = await prisma.$transaction(async (tx) => {
+        const lockedScript = await tx.$queryRaw<Array<{ status: string }>>`
+          SELECT "status" FROM "scripts"
+          WHERE "id" = ${candidate.scriptId}
+          FOR UPDATE`;
+        if (
+          lockedScript.length !== 1 ||
+          lockedScript[0].status === "PROCESSING"
+        ) {
+          return 0;
+        }
+        const cas = await tx.result.updateMany({
+          where: {
+            id: candidate.id, gradedById: session.userId,
+            version: expected,
+          },
+          data: {
+            status,
+            version: { increment: 1 },
+            ...(status === "APPROVED" && acknowledgeReview
+              ? { reviewAcknowledgedAt: new Date() }
+              : {}),
+          },
+        });
+        if (cas.count === 1 && status === "APPROVED") {
+          await tx.script.updateMany({
+            where: {
+              id: candidate.scriptId,
+              status: { not: "PROCESSING" },
+            },
+            data: { status: "GRADED" },
+          });
+        }
+        return cas.count;
       });
-      updatedCount = updated.count;
+      if (updated === 1) updatedCount += 1;
+      else {
+        blocked.push({
+          id: candidate.id,
+          code: "RESULT_VERSION_CONFLICT",
+          message: "This result changed since you opened it. Reload and try again.",
+        });
+      }
     }
     return NextResponse.json({
-      message: `Successfully approved ${updatedCount} results`,
+      message: `Successfully ${status === "APPROVED" ? "approved" : "rejected"} ${updatedCount} results`,
       updatedCount,
       blocked,
     });

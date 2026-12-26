@@ -8,7 +8,7 @@ import { ACTIVE_RUBRIC_ORDER } from '@/lib/rubric-ownership';
 import { deleteFileFromSupabase } from '@/lib/supabase';
 import { isCanonicalScriptPath, uploadsBucket } from '@/lib/file-validation';
 import { parseExamInstruction, validateParsedInstruction } from '@/lib/utils/instruction-parser';
-import { requiredDenominator } from '@/lib/utils/answer-selector';
+import { requiredDenominator, selectionInstructionError } from '@/lib/utils/answer-selector';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 
 const updateExamSchema = z.object({
@@ -226,6 +226,18 @@ export async function PATCH(
           where: { examId: id, isActive: true },
           select: { questions: { select: { id: true, questionId: true, maxScore: true } } },
         }).catch(() => null);
+        if (activeRubric && instructionProvided) {
+          const selectionError = selectionInstructionError(
+            activeRubric.questions.map((q) => ({
+              id: q.id, questionId: q.questionId, score: 0,
+              maxScore: q.maxScore, documentOrder: 0,
+            })),
+            effectiveInstruction,
+          );
+          if (selectionError) {
+            return NextResponse.json({ error: selectionError }, { status: 400 });
+          }
+        }
         selectionMaxScore = activeRubric
           ? requiredDenominator(
               activeRubric.questions.map((q) => ({
@@ -246,47 +258,42 @@ export async function PATCH(
         }
       : {};
 
-    // The update reads the updated row back, so it also fails on the
-    // unmigrated live DB. Retry without the missing column.
+    // CAS on updatedAt: a concurrent exam edit (especially an
+    // instruction change) between the read above and this write
+    // is refused instead of clobbered. The selectionMaxScore
+    // column may not exist pre-migration; retry without it.
+    const casUpdate = async (includeSelectionMax: boolean) => {
+      const cas = await prisma.exam.updateMany({
+        where: {
+          id: id, createdById: session.userId,
+          updatedAt: existingExam.updatedAt,
+        },
+        data: {
+          ...rest,
+          ...instructionData,
+          ...(includeSelectionMax && selectionMaxScore !== undefined
+            ? { selectionMaxScore }
+            : {}),
+          ...(selectionStrategy !== undefined && { selectionStrategy }),
+        },
+      });
+      if (cas.count !== 1) throw new Error('EXAM_VERSION_CONFLICT');
+      const row = includeSelectionMax
+        ? await prisma.exam.findFirst({
+            where: { id: id, createdById: session.userId },
+            include: { createdBy: { select: { id: true, name: true } } },
+          })
+        : await prisma.exam.findFirst({
+            where: { id: id, createdById: session.userId },
+            omit: { selectionMaxScore: true },
+            include: { createdBy: { select: { id: true, name: true } } },
+          }).then((r) => (r ? { ...r, selectionMaxScore: null } : r));
+      if (!row) throw new Error('EXAM_NOT_FOUND');
+      return row;
+    };
     const updatedExam = await withMissingColumnFallback(
-      () =>
-        prisma.exam.update({
-          where: { id: id, createdById: session.userId },
-          data: {
-            ...rest,
-            ...instructionData,
-            ...(selectionMaxScore !== undefined ? { selectionMaxScore } : {}),
-            ...(selectionStrategy !== undefined && { selectionStrategy }),
-          },
-          include: {
-            createdBy: {
-              select: {
-                id: true,
-                name: true,
-              },
-            },
-          },
-        }),
-      async () => {
-        const row = await prisma.exam.update({
-          where: { id: id, createdById: session.userId },
-          data: {
-            ...rest,
-            ...instructionData,
-            ...(selectionStrategy !== undefined && { selectionStrategy }),
-          },
-          omit: { selectionMaxScore: true },
-          include: {
-            createdBy: {
-              select: {
-                id: true,
-                name: true,
-              },
-            },
-          },
-        });
-        return { ...row, selectionMaxScore: null };
-      },
+      () => casUpdate(true),
+      () => casUpdate(false),
       "exams.selectionMaxScore",
     );
 
@@ -301,6 +308,12 @@ export async function PATCH(
       return NextResponse.json(
         { error: 'Validation failed' },
         { status: 400 }
+      );
+    }
+    if (error instanceof Error && error.message === 'EXAM_VERSION_CONFLICT') {
+      return NextResponse.json(
+        { error: 'This exam changed since you opened it. Reload and try again.', code: 'EXAM_VERSION_CONFLICT' },
+        { status: 409 },
       );
     }
 
@@ -369,7 +382,7 @@ export async function DELETE(
       // blocking the exam delete on a foreign key.
       await tx.rubric.updateMany({
         where: { examId: id, createdById: { not: session.userId } },
-        data: { examId: null, isActive: false },
+        data: { examId: null, isActive: false, version: { increment: 1 } },
       });
       await tx.rubric.deleteMany({ where: { examId: id, createdById: session.userId } });
       await tx.exam.deleteMany({ where: { id, createdById: session.userId } });

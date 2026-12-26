@@ -55,11 +55,48 @@ export function requireSameOrigin(request: NextRequest): NextResponse | null {
     : NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
 }
 
-/** Best-effort client IP from platform headers; bounded and shape-checked. */
+function isIpLiteral(value: string): boolean {
+  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) {
+    return value.split(".").every((part) => Number(part) <= 255);
+  }
+  // IPv6 literal (no zone id, no brackets): hex groups and colons,
+  // at least one colon, no triple colon.
+  return (
+    value.length <= 45 &&
+    value.includes(":") &&
+    !value.includes(":::") &&
+    /^[0-9a-fA-F:]+$/.test(value)
+  );
+}
+
+/**
+ * Client IP for rate limiting, with minimal header trust. The
+ * first X-Forwarded-For entry is client-supplied on many setups
+ * (an attacker prepends a fresh one per request and rotates
+ * buckets), so it is never used. The platform-set x-real-ip wins;
+ * otherwise the LAST forwarded hop (appended by the nearest
+ * trusted proxy) is used. Anything unparseable buckets together
+ * as "unknown" rather than minting a fresh bucket per request.
+ */
+export function clientIpFromHeaders(headers: {
+  realIp: string | null;
+  forwardedFor: string | null;
+}): string {
+  const realIp = headers.realIp?.trim() ?? "";
+  if (isIpLiteral(realIp)) return realIp.toLowerCase();
+  const hops = (headers.forwardedFor ?? "")
+    .split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  const last = hops[hops.length - 1] ?? "";
+  return isIpLiteral(last) ? last.toLowerCase() : "unknown";
+}
+
 export function clientIp(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const candidate = forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
-  return /^[0-9a-fA-F:.]{1,64}$/.test(candidate) ? candidate : "unknown";
+  return clientIpFromHeaders({
+    realIp: request.headers.get("x-real-ip"),
+    forwardedFor: request.headers.get("x-forwarded-for"),
+  });
 }
 
 export function truncatedUserAgent(request: NextRequest): string | undefined {

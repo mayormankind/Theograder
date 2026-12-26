@@ -257,8 +257,18 @@ UPDATE "users" SET "passwordSetAt" = "createdAt" WHERE "emailVerified" IS NOT NU
 -- change: isActive=false with a verified email means deactivated.
 UPDATE "users" SET "deactivatedAt" = CURRENT_TIMESTAMP
  WHERE "emailVerified" IS NOT NULL AND "isActive" = false;
--- One pending email change per address across all accounts. Fails
--- closed if duplicates exist; resolve manually before re-running.
+-- One pending email change per address across all accounts.
+-- Feasible dedupe first (unapplied migration): clear duplicate
+-- pending claims, keeping the earliest-created account's claim;
+-- the others must re-request the change.
+UPDATE "users" u
+SET "pendingEmail" = NULL
+WHERE u."pendingEmail" IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM "users" keep
+    WHERE keep."pendingEmail" = u."pendingEmail"
+      AND (keep."createdAt", keep."id") < (u."createdAt", u."id")
+  );
 CREATE UNIQUE INDEX "users_pendingEmail_key" ON "users"("pendingEmail");
 
 -- Verification token purposes are allowlisted in code

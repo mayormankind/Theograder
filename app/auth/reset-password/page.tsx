@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import AuthLayout from "@/components/auth/AuthLayout";
 import { AlertTriangle, CheckCircle2, Circle, Key, KeyRound, Lock, RotateCcw, Shield } from "lucide-react";
 import { resetPasswordSchema, type ResetPasswordFormData } from "@/lib/validations/auth-schemas";
+import { stripSensitiveParamsFromHistory } from "@/lib/token-url";
 
 function ResetPasswordContent() {
   const router = useRouter();
@@ -41,6 +42,7 @@ function ResetPasswordContent() {
     }
     
     setToken(tokenParam);
+    stripSensitiveParamsFromHistory();
     setTokenValid(true);
   }, [searchParams]);
 

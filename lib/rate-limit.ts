@@ -15,79 +15,119 @@ export function windowStartFor(now: number, windowSeconds: number): number {
   return Math.floor(now / windowMs) * windowMs;
 }
 
-/**
- * Durable fixed-window limiter. Each identifier gets its own bucket;
- * the request is allowed only if every bucket is within the limit.
- *
- * The increment is conditional (count + amount <= limit) in one
- * atomic upsert: blocked requests do NOT keep incrementing the
- * bucket, so an attacker cannot extend a victim's lockout or inflate
- * counters, and parallel instances cannot race past the limit.
- * Fails closed (unavailable) when the table is not migrated yet.
- * Expired buckets are cleaned opportunistically.
- */
-export async function consumeRateLimit(input: {
+export interface RateLimitSpec {
   action: string;
   identifiers: string[];
   limit: number;
   windowSeconds: number;
   /** Units consumed (e.g. megabytes for byte caps). Default 1. */
   amount?: number;
-}): Promise<RateLimitResult> {
-  const amount = Math.max(1, Math.floor(input.amount ?? 1));
-  if (amount > input.limit) {
-    return { allowed: false, retryAfterSeconds: input.windowSeconds };
-  }
+}
+
+/**
+ * Durable fixed-window limiter over one or more bucket specs.
+ * Every bucket in every spec is consumed atomically or none are:
+ * a request blocked by the IP bucket must not burn the victim's
+ * email bucket (and vice versa), otherwise an attacker can lock
+ * out an account with requests that were never allowed. Callers
+ * list the IP spec first; the transaction locks rows in sorted
+ * order and checks all buckets before incrementing any.
+ * Blocked requests never increment, so lockouts cannot be
+ * extended. Fails closed when the table is not migrated yet.
+ */
+export async function consumeRateLimits(
+  specs: RateLimitSpec[],
+): Promise<RateLimitResult> {
   const now = Date.now();
-  const windowStart = new Date(windowStartFor(now, input.windowSeconds));
-  const expiresAt = new Date(windowStart.getTime() + input.windowSeconds * 1000);
-  const retryAfterSeconds = Math.max(1, Math.ceil((expiresAt.getTime() - now) / 1000));
-  try {
-    // All identifiers are consumed atomically or none are: a request
-    // blocked by the IP bucket must not burn the account bucket (and
-    // vice versa), otherwise an attacker can extend a victim's
-    // lockout with requests that were never allowed. Bucket rows are
-    // locked in sorted key order to avoid deadlocks.
+  interface Bucket {
+    action: string;
+    keyHash: string;
+    windowStart: Date;
+    expiresAt: Date;
+    limit: number;
+    amount: number;
+    retryAfterSeconds: number;
+  }
+  const buckets: Bucket[] = [];
+  for (const spec of specs) {
+    const amount = Math.max(1, Math.floor(spec.amount ?? 1));
+    if (amount > spec.limit) {
+      return { allowed: false, retryAfterSeconds: spec.windowSeconds };
+    }
+    const windowStart = new Date(windowStartFor(now, spec.windowSeconds));
+    const expiresAt = new Date(
+      windowStart.getTime() + spec.windowSeconds * 1000,
+    );
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((expiresAt.getTime() - now) / 1000),
+    );
     const keyHashes = [
       ...new Set(
-        input.identifiers.map((identifier) =>
-          hashRateLimitKey(input.action, identifier),
+        spec.identifiers.map((identifier) =>
+          hashRateLimitKey(spec.action, identifier),
         ),
       ),
-    ].sort();
-    const allowed = await prisma.$transaction(async (tx) => {
-      for (const keyHash of keyHashes) {
+    ];
+    for (const keyHash of keyHashes) {
+      buckets.push({
+        action: spec.action,
+        keyHash,
+        windowStart,
+        expiresAt,
+        limit: spec.limit,
+        amount,
+        retryAfterSeconds,
+      });
+    }
+  }
+  if (buckets.length === 0) return { allowed: true, retryAfterSeconds: 0 };
+  // Deterministic lock order across specs avoids deadlocks.
+  buckets.sort((a, b) =>
+    `${a.action}:${a.keyHash}:${a.windowStart.getTime()}`.localeCompare(
+      `${b.action}:${b.keyHash}:${b.windowStart.getTime()}`,
+    ),
+  );
+  try {
+    const outcome = await prisma.$transaction(async (tx) => {
+      for (const bucket of buckets) {
         await tx.$executeRaw`
           INSERT INTO "rate_limit_buckets"
             ("id", "action", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
           VALUES
-            (${crypto.randomUUID()}, ${input.action}, ${keyHash}, ${windowStart},
-             0, ${expiresAt}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            (${crypto.randomUUID()}, ${bucket.action}, ${bucket.keyHash},
+             ${bucket.windowStart}, 0, ${bucket.expiresAt},
+             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           ON CONFLICT ("action", "keyHash", "windowStart") DO NOTHING`;
       }
-      const rows = await tx.$queryRaw<Array<{ keyHash: string; count: number }>>`
-        SELECT "keyHash", "count" FROM "rate_limit_buckets"
-        WHERE "action" = ${input.action}
-          AND "windowStart" = ${windowStart}
-          AND "keyHash" = ANY(${keyHashes})
-        ORDER BY "keyHash"
-        FOR UPDATE`;
-      if (rows.length !== keyHashes.length) return false;
-      if (rows.some((row) => row.count + amount > input.limit)) return false;
-      for (const keyHash of keyHashes) {
+      let retryAfterSeconds = 0;
+      for (const bucket of buckets) {
+        const rows = await tx.$queryRaw<Array<{ count: number }>>`
+          SELECT "count" FROM "rate_limit_buckets"
+          WHERE "action" = ${bucket.action}
+            AND "keyHash" = ${bucket.keyHash}
+            AND "windowStart" = ${bucket.windowStart}
+          FOR UPDATE`;
+        if (rows.length !== 1 || rows[0].count + bucket.amount > bucket.limit) {
+          retryAfterSeconds = Math.max(
+            retryAfterSeconds,
+            bucket.retryAfterSeconds,
+          );
+        }
+      }
+      if (retryAfterSeconds > 0) return { allowed: false, retryAfterSeconds };
+      for (const bucket of buckets) {
         await tx.$executeRaw`
           UPDATE "rate_limit_buckets"
-          SET "count" = "count" + ${amount}, "updatedAt" = CURRENT_TIMESTAMP
-          WHERE "action" = ${input.action}
-            AND "keyHash" = ${keyHash}
-            AND "windowStart" = ${windowStart}`;
+          SET "count" = "count" + ${bucket.amount},
+              "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "action" = ${bucket.action}
+            AND "keyHash" = ${bucket.keyHash}
+            AND "windowStart" = ${bucket.windowStart}`;
       }
-      return true;
+      return { allowed: true, retryAfterSeconds: 0 };
     });
-    if (!allowed) {
-      return { allowed: false, retryAfterSeconds };
-    }
-    // Opportunistic cleanup of expired buckets (sampled, indexed).
+    if (!outcome.allowed) return outcome;
     if (Math.random() < 0.02) {
       void prisma.rateLimitBucket
         .deleteMany({ where: { expiresAt: { lt: new Date(now) } } })
@@ -95,15 +135,20 @@ export async function consumeRateLimit(input: {
     }
     return { allowed: true, retryAfterSeconds: 0 };
   } catch (error) {
-    if (isMissingMigrationObjectError(error)) {
-      return { allowed: false, retryAfterSeconds: 60, unavailable: true };
+    if (!isMissingMigrationObjectError(error)) {
+      console.warn("[rate-limit] unavailable", {
+        actions: specs.map((spec) => spec.action),
+        error: error instanceof Error ? error.name : "unknown",
+      });
     }
-    console.warn("[rate-limit] unavailable", {
-      action: input.action,
-      error: error instanceof Error ? error.name : "unknown",
-    });
     return { allowed: false, retryAfterSeconds: 60, unavailable: true };
   }
+}
+
+export async function consumeRateLimit(
+  input: RateLimitSpec,
+): Promise<RateLimitResult> {
+  return consumeRateLimits([input]);
 }
 
 export function rateLimitedResponse(result: RateLimitResult): NextResponse {

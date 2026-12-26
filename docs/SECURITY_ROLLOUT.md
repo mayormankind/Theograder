@@ -3,8 +3,9 @@
 This branch is a **preview** change. Do not merge or deploy it to
 production until every gate below is done and the branch has been
 re-audited. The migrations in
-`prisma/migrations/20261226173800_add_push_and_auth_sessions/` and
-`prisma/migrations/20261226210000_security_round3/` are **unapplied**;
+`prisma/migrations/20261226173800_add_push_and_auth_sessions/`,
+`prisma/migrations/20261226210000_security_round3/` and
+`prisma/migrations/20261226230000_security_round4/` are **unapplied**;
 several features fail closed (503/500) until they run.
 
 ## 1. Environment isolation (platform gate)
@@ -112,10 +113,13 @@ SELECT "pendingEmail", COUNT(*) FROM users
 - [ ] Verify RLS: every table in `public` has RLS enabled, no
       policies for `anon`/`authenticated`, and grants revoked.
       Prisma (table owner) and the service role bypass RLS by design.
-      Round 3 also revokes public sequences/functions and sets
-      default privileges for future objects; verify on the isolated
-      Preview database first that no extension/platform function the
-      app needs was revoked.
+      Round 4 revokes PUBLIC as well as `anon`/`authenticated` on
+      tables, views/materialised views, sequences and
+      non-extension functions, and sets default privileges so
+      future objects start closed. Verify on the isolated Preview
+      database first that no extension/platform function the app
+      needs was revoked, and check default privileges for objects
+      created by roles other than the migration role.
 - [ ] Never edit an applied migration: Prisma checksum verification
       will fail. Ship corrections as a new migration.
 - [ ] Round-3 backfills: pending-email expiry from the live
@@ -159,7 +163,22 @@ SELECT "pendingEmail", COUNT(*) FROM users
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 / round-3 notes
+## 8. Round-2 / round-3 / round-4 notes
+
+- Round 4: flagged (merged/needs-review) answers and invalid or
+  duplicate matrics are never auto-APPROVED; rubric/instruction
+  are pinned at grading claim and CAS-checked at save; rubric and
+  result mutations require the version the client read; batch
+  close locks the batch row and re-reads attempts; grading
+  verifies the stored `contentHash` against downloaded bytes and
+  fails closed on a missing/mismatched hash, so scripts uploaded
+  before content hashing must be re-uploaded before re-grading.
+- Feasible pre-migration dedupe now runs inside the unapplied
+  migrations (latest result per script, newest overlapping open
+  batch, duplicate pending-email claims, expired buckets/
+  challenges, duplicate dedupe rows). It is destructive: take
+  the backup first and resolve anything ambiguous from the
+  preflight queries manually before applying.
 
 - Batch summaries use a per-channel notification outbox
   (`notification_outbox`): batch close and the outbox row commit

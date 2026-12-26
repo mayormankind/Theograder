@@ -52,6 +52,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
   const [error, setError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [selectedExamId, setSelectedExamId] = useState<string>('');
+  const [editVersion, setEditVersion] = useState<number | null>(null);
   const [exams, setExams] = useState<Exam[]>([]);
   const [examsLoading, setExamsLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -192,6 +193,7 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
       if (result.success && result.data) {
         const rubric = result.data;
         setSelectedExamId(rubric.examId || '');
+        setEditVersion(rubric.version);
 
         // Map to ExtractedRubric format
         const mappedQuestions = rubric.questions.map((q) => ({
@@ -347,8 +349,13 @@ export default function CreateRubricPage({ onNavigate }: CreateRubricPageProps) 
 
       let result;
       if (editId) {
+        if (editVersion === null) {
+          setError('This rubric changed since you opened it. Reload and try again.');
+          return;
+        }
         result = await rubricsApi.update({
           id: editId,
+          expectedVersion: editVersion,
           ...createData,
         });
       } else {

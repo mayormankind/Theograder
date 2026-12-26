@@ -11,10 +11,12 @@ import { requireAuth } from "@/lib/session";
 import { downloadFileFromSupabase } from "@/lib/supabase";
 import { requireSameOrigin } from "@/lib/request-security";
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from "@/lib/ai-service";
-import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
+import { consumeRateLimits, rateLimitedResponse } from "@/lib/rate-limit";
 import { isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
 import { notificationService } from "@/lib/services/notification-service";
-import { selectAnswers, GradedQuestion } from '@/lib/utils/answer-selector';
+import { selectAnswers, selectionInstructionError, GradedQuestion } from '@/lib/utils/answer-selector';
+import { initialResultStatus } from '@/lib/finalisation';
+import { makeGradingPin, gradingPinMatches, type GradingPin } from '@/lib/grading-pin';
 import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
 import { gradeResponseSchema, ocrResponseSchema, parseAiResponse, segmentResponseSchema } from '@/lib/ai-schemas';
@@ -69,7 +71,8 @@ export async function POST(
   let processClaimed = false;
   let batchClaimToken: string | null = null;
   const startedAt = Date.now();
-  let previousResult: { totalScore: number; maxScore: number } | null = null;
+  let previousResult: { id: string; version: number; totalScore: number; maxScore: number } | null = null;
+  let gradingPin: GradingPin | null = null;
   let authenticatedUserId: string | null = null;
   let authenticatedExamId: string | null = null;
 
@@ -79,15 +82,27 @@ export async function POST(
     resultId?: string,
   ) => {
     if (!batchId || !authenticatedUserId || !authenticatedExamId || !batchClaimToken) return;
+    const claimToken = batchClaimToken;
+    const userId = authenticatedUserId;
     try {
-      // Fenced by this attempt's claim token: a stale worker can
-      // never overwrite a newer attempt's recorded outcome.
-      await prisma.gradingBatchAttempt.updateMany({
-        where: {
-          batchId, scriptId, userId: authenticatedUserId,
-          status: "PROCESSING", claimToken: batchClaimToken,
-        },
-        data: { status, needsReview, resultId, claimToken: null },
+      // Fenced by claim token AND by the batch still being OPEN,
+      // under the batch row lock that batch-close also takes: a
+      // stale worker can never overwrite a newer attempt, and a
+      // late worker can never flip an attempt after the batch
+      // summary was already closed over it.
+      await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ state: string }>>`
+          SELECT "state" FROM "grading_batches"
+          WHERE "id" = ${batchId} AND "userId" = ${userId}
+          FOR UPDATE`;
+        if (locked.length !== 1 || locked[0].state !== "OPEN") return;
+        await tx.gradingBatchAttempt.updateMany({
+          where: {
+            batchId, scriptId, userId,
+            status: "PROCESSING", claimToken,
+          },
+          data: { status, needsReview, resultId, claimToken: null },
+        });
       });
     } catch (error) {
       if (!isMissingMigrationObjectError(error)) {
@@ -183,19 +198,20 @@ export async function POST(
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    const hourly = await consumeRateLimit({
-      action: "ai-process", identifiers: [`user:${session.userId}`],
-      limit: 300, windowSeconds: 60 * 60,
-    });
-    if (!hourly.allowed) return rateLimitedResponse(hourly);
-    const daily = await consumeRateLimit({
-      action: "ai-process-daily", identifiers: [`user:${session.userId}`],
-      limit: 500, windowSeconds: 24 * 60 * 60,
-    });
-    if (!daily.allowed) return rateLimitedResponse(daily);
+    const limited = await consumeRateLimits([
+      {
+        action: "ai-process", identifiers: [`user:${session.userId}`],
+        limit: 300, windowSeconds: 60 * 60,
+      },
+      {
+        action: "ai-process-daily", identifiers: [`user:${session.userId}`],
+        limit: 500, windowSeconds: 24 * 60 * 60,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
     // Fetch script and its exam's rubric
-    const script = await prisma.script.findFirst({
+    let script = await prisma.script.findFirst({
       where: {
         id: scriptId,
         exam: {
@@ -242,26 +258,47 @@ export async function POST(
           { status: 409 },
         );
       }
-      // Atomic attempt claim with a fencing token: one in-flight
-      // attempt per batch/script, bounded retries after FAILED, and
+      // Atomic attempt claim with a fencing token, under the
+      // batch row lock batch-close also takes: a claim can never
+      // land in a batch that is closing/closed. One in-flight
+      // attempt per batch/script, bounded retries after FAILED,
       // stale PROCESSING recovery. SUCCESS is terminal in a batch.
       const token = crypto.randomUUID();
-      try {
-        await prisma.gradingBatchAttempt.create({
-          data: {
-            batchId, scriptId, userId: session.userId!, examId: script.examId,
-            status: "PROCESSING", attemptCount: 1,
-            claimToken: token, claimedAt: new Date(),
-          },
-          select: { id: true },
-        });
-        batchClaimToken = token;
-      } catch (error) {
-        const code = (error as { code?: unknown })?.code;
-        if (code !== "P2002") throw error;
-        const existing = await prisma.gradingBatchAttempt.findFirst({
+      const batchExamId = script.examId;
+      const claimOutcome = await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<
+          Array<{ state: string; expiresAt: Date; expectedScriptIds: string[] }>
+        >`
+          SELECT "state", "expiresAt", "expectedScriptIds"
+          FROM "grading_batches"
+          WHERE "id" = ${batchId} AND "userId" = ${session.userId}
+            AND "examId" = ${batchExamId}
+          FOR UPDATE`;
+        if (
+          locked.length !== 1 ||
+          locked[0].state !== "OPEN" ||
+          new Date(locked[0].expiresAt).getTime() <= Date.now() ||
+          !locked[0].expectedScriptIds.includes(scriptId)
+        ) {
+          return "BATCH_CLOSED" as const;
+        }
+        const inserted = await tx.$executeRaw`
+          INSERT INTO "grading_batch_attempts"
+            ("id", "batchId", "scriptId", "userId", "examId", "status",
+             "needsReview", "attemptCount", "claimToken", "claimedAt",
+             "createdAt", "updatedAt")
+          VALUES
+            (${crypto.randomUUID()}, ${batchId}, ${scriptId},
+             ${session.userId}, ${batchExamId}, 'PROCESSING',
+             false, 1, ${token}, CURRENT_TIMESTAMP,
+             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          ON CONFLICT ("userId", "batchId", "scriptId") DO NOTHING`;
+        if (inserted === 1) return "CLAIMED" as const;
+        const existing = await tx.gradingBatchAttempt.findFirst({
           where: { batchId, scriptId, userId: session.userId },
-          select: { status: true, updatedAt: true, claimedAt: true, attemptCount: true },
+          select: {
+            status: true, updatedAt: true, claimedAt: true, attemptCount: true,
+          },
         });
         const claimTime = existing?.claimedAt ?? existing?.updatedAt;
         const reclaimable =
@@ -271,13 +308,8 @@ export async function POST(
             (existing.status === "PROCESSING" &&
               claimTime &&
               Date.now() - claimTime.getTime() > 6 * 60 * 1000));
-        if (!reclaimable) {
-          return NextResponse.json(
-            { error: "This script was already processed in this batch" },
-            { status: 409 },
-          );
-        }
-        const reclaimed = await prisma.gradingBatchAttempt.updateMany({
+        if (!reclaimable) return "ALREADY" as const;
+        const reclaimed = await tx.gradingBatchAttempt.updateMany({
           where: {
             batchId, scriptId, userId: session.userId,
             status: existing.status,
@@ -292,20 +324,26 @@ export async function POST(
             needsReview: false,
           },
         });
-        if (reclaimed.count !== 1) {
-          return NextResponse.json(
-            { error: "This script is already being processed" },
-            { status: 409 },
-          );
-        }
-        batchClaimToken = token;
+        return reclaimed.count === 1 ? ("CLAIMED" as const) : ("ALREADY" as const);
+      });
+      if (claimOutcome !== "CLAIMED") {
+        return NextResponse.json(
+          {
+            error:
+              claimOutcome === "BATCH_CLOSED"
+                ? "This script is not part of an open grading batch"
+                : "This script was already processed in this batch",
+          },
+          { status: 409 },
+        );
       }
+      batchClaimToken = token;
     }
 
     previousResult = await prisma.result.findFirst({
       where: { scriptId: script.id },
       orderBy: { gradedAt: "desc" },
-      select: { totalScore: true, maxScore: true },
+      select: { id: true, version: true, totalScore: true, maxScore: true },
     });
 
     // Exactly one active rubric or fail closed: never fall back to
@@ -321,7 +359,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    const rubric = script.exam.rubrics[0];
+    let rubric = script.exam.rubrics[0];
 
     if (!rubric.questions || rubric.questions.length === 0) {
       await recordBatchAttempt("FAILED");
@@ -382,6 +420,54 @@ export async function POST(
     }
     processClaimed = true;
 
+    // Pin at claim: re-read script/exam/rubric/previous result now
+    // that this attempt owns the script, and grade against exactly
+    // that snapshot. The save transaction re-checks the pin, so a
+    // rubric or instruction edit mid-grading refuses the save
+    // instead of persisting a grade against a stale rubric.
+    const pinnedScript = await prisma.script.findFirst({
+      where: { id: scriptId, exam: { createdById: session.userId } },
+      include: {
+        exam: {
+          include: {
+            rubrics: {
+              where: { createdById: session.userId, isActive: true },
+              include: { questions: { include: { points: true } } },
+            },
+          },
+        },
+      },
+    });
+    if (
+      !pinnedScript ||
+      pinnedScript.processClaimToken !== processClaimToken ||
+      pinnedScript.exam.rubrics.length !== 1
+    ) {
+      return guardrailResponse({
+        code: "ACTIVE_RUBRIC_REQUIRED",
+        message:
+          "This exam does not have exactly one active rubric. Set the active rubric before grading.",
+        status: 409,
+        transient: false,
+      });
+    }
+    script = pinnedScript;
+    rubric = pinnedScript.exam.rubrics[0];
+    const pinnedRubricFailure = validateRubric(rubric.questions);
+    if (pinnedRubricFailure) return guardrailResponse(pinnedRubricFailure);
+    gradingPin = makeGradingPin({
+      rubricId: rubric.id,
+      rubricVersion: rubric.version,
+      questions: rubric.questions,
+      parsedInstruction: script.exam.parsedInstruction,
+      selectionStrategy: script.exam.selectionStrategy,
+    });
+    previousResult = await prisma.result.findFirst({
+      where: { scriptId: script.id },
+      orderBy: { gradedAt: "desc" },
+      select: { id: true, version: true, totalScore: true, maxScore: true },
+    });
+
     // ── STAGE 1: DOWNLOAD & OCR ───────────────────────────
     let fileBuffer: Buffer;
     try {
@@ -405,10 +491,29 @@ export async function POST(
       ) {
         throw new Error("Script file failed verification");
       }
+      // Verify the downloaded bytes are the uploaded bytes. A
+      // missing or mismatched stored hash fails closed: grading
+      // substituted storage content would attribute marks to the
+      // wrong script.
+      const downloadedHash = crypto
+        .createHash("sha256")
+        .update(fileBuffer)
+        .digest("hex");
+      if (!script.contentHash || script.contentHash !== downloadedHash) {
+        throw new Error("Script content hash mismatch");
+      }
     } catch (downloadError) {
       console.warn("[process] script download failed", {
         error: downloadError instanceof Error ? downloadError.name : "unknown",
       });
+      if (
+        downloadError instanceof Error &&
+        downloadError.message === "Script content hash mismatch"
+      ) {
+        throw new Error(
+          "Script file could not be verified against its upload record. Please re-upload the script.",
+        );
+      }
       throw new Error("Failed to download script file from storage");
     }
 
@@ -752,6 +857,22 @@ export async function POST(
       },
     );
 
+    // Compulsory labels must match the rubric and the choice
+    // count must fit it; an absent compulsory question fails
+    // closed instead of shrinking the denominator.
+    const selectionError = selectionInstructionError(
+      gradedQuestions,
+      instruction,
+    );
+    if (selectionError) {
+      return guardrailResponse({
+        code: "INSTRUCTION_INVALID",
+        message: selectionError,
+        status: 422,
+        transient: false,
+      }, { notifyFailure: true });
+    }
+
     const selectionResult = instruction
       ? selectAnswers(gradedQuestions, instruction, strategy)
       : {
@@ -789,7 +910,6 @@ export async function POST(
       }, 0) / Math.max(selectionResult.selected.length, 1);
     const avgConfidencePct = Math.round(avgConfidence * 100);
     const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;
-    const resultStatus = isFlagged ? "PENDING" : "APPROVED";
 
     // Last check before the delete-and-replace transaction: answer
     // coverage, all-zero-on-substantial-text, score ranges and the
@@ -812,6 +932,55 @@ export async function POST(
     // which case nothing is flagged. Grading completes either way;
     // flagged answers need lecturer acknowledgement before finalising.
     const reviewFlags = extractReviewFlags(gradeData);
+    const segmentationNeedsReview =
+      reviewFlags.forAll.needsReview ||
+      [...reviewFlags.byLabel.values()].some((flag) => flag.needsReview);
+    const finalMatric =
+      typeof dataToUpdate.studentId === "string"
+        ? dataToUpdate.studentId
+        : script.studentId;
+    const matricNeedsReview =
+      !finalMatric ||
+      finalMatric === "Not extracted" ||
+      finalMatric === "Unknown" ||
+      !isValidMatric(finalMatric);
+    // Duplicate matric in the same exam blocks auto-approval.
+    // Re-checked inside the save transaction under the exam lock;
+    // this pre-check only feeds the initial status.
+    let duplicateMatric = false;
+    if (!matricNeedsReview && finalMatric) {
+      const duplicate = await prisma.script.findFirst({
+        where: {
+          examId: script.examId,
+          studentId: finalMatric,
+          id: { not: script.id },
+        },
+        select: { id: true },
+      });
+      duplicateMatric = Boolean(duplicate);
+    }
+    // Review flags are computed BEFORE the save: a flagged
+    // (merged/needs-review) answer or an invalid/duplicate matric
+    // is never auto-APPROVED, however high the confidence and
+    // whether or not low-confidence auto-flagging is enabled.
+    // APPROVED requires the full finalisation gate to pass.
+    let resultStatus = initialResultStatus({
+      lowConfidenceFlagged: isFlagged,
+      segmentationNeedsReview,
+      studentId: finalMatric,
+      duplicateMatric,
+      totalScore: Math.round(totalScore * 10) / 10,
+      maxScore: selectionResult.totalMaxScore,
+      questions: rubric.questions.map((rubricQuestion) => ({
+        score:
+          aiByLabel.get(normalizeQuestionLabel(rubricQuestion.questionId))
+            ?.question.score ?? 0,
+        maxScore: rubricQuestion.maxScore,
+        countedInTotal: selectedQuestionIds.has(rubricQuestion.questionId),
+        needsReview: reviewFlagFor(reviewFlags, rubricQuestion.questionId)
+          .needsReview,
+      })),
+    });
 
     // ── SAVE GRADES TO DB ─────────────────────────────────
     // includeReviewFields is false only on the pre-migration retry
@@ -820,7 +989,20 @@ export async function POST(
     // transaction is aborted and cannot accept further statements.
     const saveGrades = async (includeReviewFields: boolean): Promise<string> => {
       return prisma.$transaction(async (tx) => {
-        // Claim fence first: only the current claim owner may replace
+        // Lock the exam row first (same order as rubric edits):
+        // pin re-check, duplicate-matric re-check and the result
+        // replacement are then atomic against rubric/instruction
+        // edits and concurrent grading of a duplicate script.
+        const lockedExam = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "exams"
+          WHERE "id" = ${script.examId} AND "createdById" = ${session.userId}
+          FOR UPDATE`;
+        if (lockedExam.length !== 1) {
+          throw new Error(
+            "The rubric or exam instruction changed while grading. The previous result is unchanged; please retry.",
+          );
+        }
+        // Claim fence: only the current claim owner may replace
         // the result, in the same transaction as the replacement.
         const fenced = await tx.script.updateMany({
           where: {
@@ -838,6 +1020,70 @@ export async function POST(
           },
         });
         if (fenced.count !== 1) throw new Error("CLAIM_LOST");
+        // Pin CAS: rubric content/version/active state and the
+        // exam instruction must be exactly what was pinned at
+        // claim, otherwise this grade was computed against a
+        // rubric that no longer exists.
+        const [currentExam, currentRubric] = await Promise.all([
+          tx.exam.findFirst({
+            where: { id: script.examId, createdById: session.userId },
+            select: { parsedInstruction: true, selectionStrategy: true },
+          }),
+          tx.rubric.findFirst({
+            where: { id: rubric.id, createdById: session.userId },
+            include: { questions: { include: { points: true } } },
+          }),
+        ]);
+        if (
+          !gradingPin ||
+          !currentExam ||
+          !currentRubric ||
+          !gradingPinMatches(gradingPin, {
+            rubricId: currentRubric.id,
+            rubricVersion: currentRubric.version,
+            rubricIsActive: currentRubric.isActive,
+            rubricExamId: currentRubric.examId,
+            examId: script.examId,
+            questions: currentRubric.questions,
+            parsedInstruction: currentExam.parsedInstruction,
+            selectionStrategy: currentExam.selectionStrategy,
+          })
+        ) {
+          throw new Error(
+            "The rubric or exam instruction changed while grading. The previous result is unchanged; please retry.",
+          );
+        }
+        // Previous-result CAS: an override/approval that landed
+        // while grading ran must not be silently replaced.
+        const currentResult = await tx.result.findFirst({
+          where: { scriptId: script.id },
+          orderBy: { gradedAt: "desc" },
+          select: { id: true, version: true },
+        });
+        if (
+          (previousResult === null) !== (currentResult === null) ||
+          (previousResult &&
+            currentResult &&
+            (previousResult.id !== currentResult.id ||
+              previousResult.version !== currentResult.version))
+        ) {
+          throw new Error(
+            "This result changed while grading. The newer result is unchanged; please retry.",
+          );
+        }
+        // Duplicate-matric re-check under the exam lock.
+        if (!matricNeedsReview && finalMatric) {
+          const duplicate = await tx.script.findFirst({
+            where: {
+              examId: script.examId,
+              studentId: finalMatric,
+              id: { not: script.id },
+            },
+            select: { id: true },
+          });
+          duplicateMatric = Boolean(duplicate);
+          if (duplicateMatric) resultStatus = "PENDING";
+        }
         // Exactly one current result per script (unique index too).
         await tx.result.deleteMany({ where: { scriptId: script.id } });
         const newResult = await tx.result.create({
@@ -916,19 +1162,8 @@ export async function POST(
 
     const totalPossible = selectionResult.totalMaxScore;
 
-    const segmentationNeedsReview =
-      reviewFlags.forAll.needsReview ||
-      [...reviewFlags.byLabel.values()].some((flag) => flag.needsReview);
-    const finalMatric =
-      typeof dataToUpdate.studentId === "string"
-        ? dataToUpdate.studentId
-        : script.studentId;
-    const matricNeedsReview =
-      !finalMatric ||
-      finalMatric === "Not extracted" ||
-      finalMatric === "Unknown" ||
-      !isValidMatric(finalMatric);
-    const needsReview = segmentationNeedsReview || isFlagged || matricNeedsReview;
+    const needsReview =
+      segmentationNeedsReview || isFlagged || matricNeedsReview || duplicateMatric;
 
     await recordBatchAttempt("SUCCESS", needsReview, newResultId);
 
@@ -958,7 +1193,7 @@ export async function POST(
         batchId,
         needsReview: segmentationNeedsReview,
         lowConfidence: isFlagged,
-        matricNeedsReview,
+        matricNeedsReview: matricNeedsReview || duplicateMatric,
       })
     ) {
       const userId = session.userId!;
@@ -989,6 +1224,7 @@ export async function POST(
               threshold,
               segmentationNeedsReview,
               matricNeedsReview,
+              duplicateMatric,
             },
           })
           .catch(() => {});
@@ -1054,6 +1290,9 @@ export async function POST(
       "Extracted text is too large to grade safely",
       "Grading response is too large to save safely",
       "OCR returned no text",
+      "The rubric or exam instruction changed while grading. The previous result is unchanged; please retry.",
+      "This result changed while grading. The newer result is unchanged; please retry.",
+      "Script file could not be verified against its upload record. Please re-upload the script.",
     ];
     const errorMessage =
       error instanceof AiUnavailableError

@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { deleteFileFromSupabase, supabase } from '@/lib/supabase';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import {
   SCRIPT_MAX_BYTES,
   extensionForMime,
@@ -53,23 +53,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hourly = await consumeRateLimit({
-      action: 'upload-presign', identifiers: [`user:${session.userId}`],
-      limit: 60, windowSeconds: 60 * 60,
-    });
-    if (!hourly.allowed) return rateLimitedResponse(hourly);
-    // Daily file + byte caps (bytes counted in whole megabytes).
-    const dailyFiles = await consumeRateLimit({
-      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
-      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
-    });
-    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
     const totalMb = Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024));
-    const dailyBytes = await consumeRateLimit({
-      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
-      limit: 1024, windowSeconds: 24 * 60 * 60, amount: totalMb,
-    });
-    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
+    // Hourly + daily file/byte caps consumed atomically or not at all.
+    const limited = await consumeRateLimits([
+      {
+        action: 'upload-presign', identifiers: [`user:${session.userId}`],
+        limit: 60, windowSeconds: 60 * 60,
+      },
+      {
+        action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+        limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
+      },
+      {
+        action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
+        limit: 1024, windowSeconds: 24 * 60 * 60, amount: totalMb,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
     const expiredPaths: string[] = [];
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
     const intents = await prisma.$transaction(async (tx) => {

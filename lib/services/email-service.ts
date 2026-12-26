@@ -1,4 +1,5 @@
 import nodemailer, { type Transporter } from 'nodemailer';
+import addressParser from 'nodemailer/lib/addressparser';
 import { normalizeEmail } from '@/lib/auth-tokens';
 import { escapeHtml } from '@/lib/security-text';
 
@@ -19,6 +20,39 @@ function appBaseUrl(): string {
     return raw.replace(/\/+$/, '');
   } catch {
     return 'https://theograder.vercel.app';
+  }
+}
+
+/**
+ * Parser-differential guard: Nodemailer's own address parser must
+ * see exactly one bare recipient, byte-identical (after lowercase)
+ * to the normalised address we validated. Anything else (a list,
+ * a group, a display name, a rewritten address) refuses the send.
+ */
+export function isSingleParsedRecipient(recipient: string): boolean {
+  try {
+    const parsed = addressParser(recipient);
+    return (
+      parsed.length === 1 &&
+      !parsed[0].group &&
+      !parsed[0].name &&
+      parsed[0].address.toLowerCase() === recipient
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSingleParsedSender(from: string): boolean {
+  try {
+    const parsed = addressParser(from);
+    return (
+      parsed.length === 1 &&
+      !parsed[0].group &&
+      normalizeEmail(parsed[0].address) === parsed[0].address.toLowerCase()
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -53,10 +87,13 @@ class EmailService {
       // Single normalised recipient only: no address lists, angle
       // brackets or parser differentials between us and SMTP.
       const recipient = normalizeEmail(options.to);
-      if (!recipient) return false;
+      if (!recipient || !isSingleParsedRecipient(recipient)) return false;
+      const from =
+        process.env.SMTP_FROM || `"TheoGrader" <${process.env.SMTP_USER}>`;
+      if (!isSingleParsedSender(from)) return false;
       const transporter = this.getTransporter();
       const mailOptions = {
-        from: process.env.SMTP_FROM || `"TheoGrader" <${process.env.SMTP_USER}>`,
+        from,
         to: recipient,
         subject: options.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
         html: options.html,

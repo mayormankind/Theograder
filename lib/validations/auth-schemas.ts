@@ -1,5 +1,13 @@
 // lib/validations/auth-schemas.ts
 import * as z from 'zod';
+import { normalizeEmail } from '@/lib/email-address';
+
+// Same strict single-address rule as the server: no angle brackets,
+// lists, semicolons or quotes that parsers could disagree about.
+const strictEmail = () =>
+  z.string().min(1, 'Email is required')
+    .refine((value) => normalizeEmail(value) !== null, 'Invalid email format')
+    .transform((value) => normalizeEmail(value) as string);
 
 // Signup schema. No password here: the mailbox owner sets it during
 // first email verification (pre-hijacking defence).
@@ -8,20 +16,14 @@ export const signupSchema = z.object({
     .string()
     .min(1, 'Name is required')
     .min(2, 'Name must be at least 2 characters').trim(),
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Invalid email format'),
+  email: strictEmail(),
 });
 
 export type SignupFormData = z.infer<typeof signupSchema>;
 
 // Login schema (password mode)
 export const loginPasswordSchema = z.object({
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Invalid email format'),
+  email: strictEmail(),
   password: z
     .string()
     .min(1, 'Password is required'),
@@ -32,20 +34,14 @@ export type LoginPasswordFormData = z.input<typeof loginPasswordSchema>;
 
 // Login schema (OTP request)
 export const loginOTPRequestSchema = z.object({
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Invalid email format'),
+  email: strictEmail(),
 });
 
 export type LoginOTPRequestFormData = z.infer<typeof loginOTPRequestSchema>;
 
 // Login schema (OTP verify)
 export const loginOTPVerifySchema = z.object({
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Invalid email format'),
+  email: strictEmail(),
   otp: z
     .string()
     .min(1, 'OTP is required')
@@ -57,10 +53,7 @@ export type LoginOTPVerifyFormData = z.input<typeof loginOTPVerifySchema>;
 
 // Forgot password schema
 export const forgotPasswordSchema = z.object({
-  email: z
-    .string()
-    .min(1, 'Email is required')
-    .email('Invalid email format'),
+  email: strictEmail(),
 });
 
 export type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;

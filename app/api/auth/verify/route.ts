@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { clientIp, requireSameOrigin } from '@/lib/request-security';
 import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
-import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { consumeRateLimit, consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { clearCredentialArtifacts } from '@/lib/credential-change';
 import {
   isActiveAfterVerification,
@@ -167,14 +167,17 @@ export async function POST(request: NextRequest) {
     if (!email) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
-    const byEmail = await consumeRateLimit({
-      action: 'verify-resend', identifiers: [`email:${email}`], limit: 3, windowSeconds: 24 * 60 * 60,
-    });
-    if (!byEmail.allowed) return rateLimitedResponse(byEmail);
-    const byIp = await consumeRateLimit({
-      action: 'verify-resend', identifiers: [`ip:${clientIp(request)}`], limit: 10, windowSeconds: 60 * 60,
-    });
-    if (!byIp.allowed) return rateLimitedResponse(byIp);
+    const limited = await consumeRateLimits([
+      {
+        action: 'verify-resend', identifiers: [`ip:${clientIp(request)}`],
+        limit: 10, windowSeconds: 60 * 60,
+      },
+      {
+        action: 'verify-resend', identifiers: [`email:${email}`],
+        limit: 3, windowSeconds: 24 * 60 * 60,
+      },
+    ]);
+    if (!limited.allowed) return rateLimitedResponse(limited);
 
     const generic = NextResponse.json({
       message: 'If your email is registered and unverified, a verification link will be sent.',

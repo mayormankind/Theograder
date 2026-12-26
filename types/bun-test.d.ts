@@ -9,6 +9,8 @@ declare module "bun:test" {
     toEqual(expected: unknown): void;
     toHaveLength(expected: number): void;
     toHaveProperty(property: string): void;
+    toBeGreaterThan(expected: number): void;
+    toBeLessThan(expected: number): void;
   }
 
   export const describe: (name: string, fn: () => void) => void;

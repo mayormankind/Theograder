@@ -285,10 +285,23 @@ export async function destroySession(
   request: NextRequest,
   response: NextResponse,
 ): Promise<boolean> {
-  const session = await getSessionData(request);
-  const revoked = await revokeSessionById(session?.sessionId);
+  const session = await getSessionData(request, { allowExpired: true });
+  if (session?.sessionId) {
+    const revoked = await revokeSessionById(session.sessionId);
+    if (!revoked) {
+      const row = await prisma.authSession.findUnique({
+        where: { sessionIdHash: sha256Hex(session.sessionId) },
+        select: { revokedAt: true },
+      });
+      if (row && !row.revokedAt) {
+        throw new Error("Session revocation unconfirmed");
+      }
+    }
+    clearSessionCookie(response);
+    return true;
+  }
   clearSessionCookie(response);
-  return revoked;
+  return false;
 }
 
 export async function requireAuthWithFreshRole(

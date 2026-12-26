@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getSessionData } from '@/lib/session';
+import { getSessionData } from '@/lib/session-cookie';
 
 // ── In-memory rate limiter ────────────────────────────────────────────────────
 // Sliding-window counter keyed by IP + route pathname.

@@ -19,7 +19,7 @@ export async function POST(
     const originalRubric = await prisma.rubric.findFirst({
       where: {
         id: id,
-        createdById: session.userId,
+        createdById: session.userId!,
       },
       include: {
         questions: {
@@ -39,7 +39,7 @@ export async function POST(
         title: title || `${originalRubric.title} (Copy)`,
         description: originalRubric.description,
         totalMarks: originalRubric.totalMarks,
-        createdById: session.userId,
+        createdById: session.userId!,
         examId: originalRubric.examId,
         questions: {
           create: originalRubric.questions.map((q: { questionId: string; question: string; maxScore: number; points: { point: string; weight: number; maxScore: number }[] }) => ({

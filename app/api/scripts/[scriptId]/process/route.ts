@@ -13,10 +13,11 @@ import { requireSameOrigin } from "@/lib/request-security";
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from "@/lib/ai-service";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
-import { ACTIVE_RUBRIC_ORDER } from "@/lib/rubric-ownership";
 import { notificationService } from "@/lib/services/notification-service";
 import { selectAnswers, GradedQuestion } from '@/lib/utils/answer-selector';
-import { ParsedInstruction } from '@/lib/utils/instruction-parser';
+import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
+import { gradeResponseSchema, ocrResponseSchema, parseAiResponse, segmentResponseSchema } from '@/lib/ai-schemas';
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
 import {
   extractReviewFlags,
@@ -52,13 +53,21 @@ export async function POST(
   // `force` only overrides the catastrophic-drop guard, after the
   // lecturer has seen the old and new scores and chosen to replace.
   // It never overrides segmentation/grade sanity checks.
-  const requestBody = await request.json().catch(() => ({}));
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(
+    request,
+    JSON_BODY_CAPS.small,
+  );
+  if (bodyError) return bodyError;
+  const requestBody = (rawBody ?? {}) as { force?: unknown; batchId?: unknown };
   const forceRegrade = requestBody?.force === true;
   const batchId = isUuid(requestBody?.batchId) ? requestBody.batchId : null;
   if (requestBody?.batchId !== undefined && !batchId) {
     return NextResponse.json({ error: "Invalid batch" }, { status: 400 });
   }
   const attemptId = crypto.randomUUID();
+  const processClaimToken = crypto.randomUUID();
+  let processClaimed = false;
+  let batchClaimToken: string | null = null;
   const startedAt = Date.now();
   let previousResult: { totalScore: number; maxScore: number } | null = null;
   let authenticatedUserId: string | null = null;
@@ -69,11 +78,16 @@ export async function POST(
     needsReview = false,
     resultId?: string,
   ) => {
-    if (!batchId || !authenticatedUserId || !authenticatedExamId) return;
+    if (!batchId || !authenticatedUserId || !authenticatedExamId || !batchClaimToken) return;
     try {
+      // Fenced by this attempt's claim token: a stale worker can
+      // never overwrite a newer attempt's recorded outcome.
       await prisma.gradingBatchAttempt.updateMany({
-        where: { batchId, scriptId, userId: authenticatedUserId },
-        data: { status, needsReview, resultId },
+        where: {
+          batchId, scriptId, userId: authenticatedUserId,
+          status: "PROCESSING", claimToken: batchClaimToken,
+        },
+        data: { status, needsReview, resultId, claimToken: null },
       });
     } catch (error) {
       if (!isMissingMigrationObjectError(error)) {
@@ -86,6 +100,8 @@ export async function POST(
 
   const scheduleFailureNotification = () => {
     if (batchId || !authenticatedUserId) return;
+    // Pre-claim failures belong to whoever holds the claim, not us.
+    if (!processClaimed && !batchClaimToken) return;
     const userId = authenticatedUserId;
     const examId = authenticatedExamId ?? undefined;
     const preservedPrevious = Boolean(previousResult);
@@ -123,16 +139,34 @@ export async function POST(
     failure: GuardrailFailure,
     options: { notifyFailure?: boolean } = {},
   ) => {
+    const ownedClaim = processClaimed || Boolean(batchClaimToken);
     await recordBatchAttempt("FAILED");
-    if (authenticatedUserId) {
+    // Only the claim owner may reset the script. A pre-claim failure
+    // must never disturb another request's PROCESSING claim.
+    if (authenticatedUserId && processClaimed) {
       await prisma.script
         .updateMany({
-          where: { id: scriptId, exam: { createdById: authenticatedUserId } },
-          data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
+          where: {
+            id: scriptId,
+            exam: { createdById: authenticatedUserId },
+            status: "PROCESSING",
+            processClaimToken,
+          },
+          data: {
+            status: previousResult ? "PROCESSED" : "UPLOADED",
+            processClaimToken: null,
+            processAttemptId: null,
+            processClaimedAt: null,
+          },
         })
         .catch(() => {});
+      processClaimed = false;
     }
-    if (options.notifyFailure) scheduleFailureNotification();
+    if (options.notifyFailure && ownedClaim) {
+      processClaimed = true;
+      scheduleFailureNotification();
+      processClaimed = false;
+    }
     return NextResponse.json(
       {
         error: failure.message,
@@ -172,8 +206,7 @@ export async function POST(
         exam: {
           include: {
             rubrics: {
-              where: { createdById: session.userId },
-              orderBy: [...ACTIVE_RUBRIC_ORDER],
+              where: { createdById: session.userId, isActive: true },
               include: {
                 questions: {
                   include: {
@@ -209,26 +242,36 @@ export async function POST(
           { status: 409 },
         );
       }
-      // Atomic attempt claim: one in-flight attempt per batch/script.
+      // Atomic attempt claim with a fencing token: one in-flight
+      // attempt per batch/script, bounded retries after FAILED, and
+      // stale PROCESSING recovery. SUCCESS is terminal in a batch.
+      const token = crypto.randomUUID();
       try {
         await prisma.gradingBatchAttempt.create({
           data: {
             batchId, scriptId, userId: session.userId!, examId: script.examId,
             status: "PROCESSING", attemptCount: 1,
+            claimToken: token, claimedAt: new Date(),
           },
           select: { id: true },
         });
+        batchClaimToken = token;
       } catch (error) {
         const code = (error as { code?: unknown })?.code;
         if (code !== "P2002") throw error;
         const existing = await prisma.gradingBatchAttempt.findFirst({
           where: { batchId, scriptId, userId: session.userId },
-          select: { status: true, updatedAt: true },
+          select: { status: true, updatedAt: true, claimedAt: true, attemptCount: true },
         });
-        const stale =
-          existing?.status === "PROCESSING" &&
-          Date.now() - existing.updatedAt.getTime() > 6 * 60 * 1000;
-        if (!stale) {
+        const claimTime = existing?.claimedAt ?? existing?.updatedAt;
+        const reclaimable =
+          existing &&
+          existing.attemptCount < 3 &&
+          (existing.status === "FAILED" ||
+            (existing.status === "PROCESSING" &&
+              claimTime &&
+              Date.now() - claimTime.getTime() > 6 * 60 * 1000));
+        if (!reclaimable) {
           return NextResponse.json(
             { error: "This script was already processed in this batch" },
             { status: 409 },
@@ -237,10 +280,17 @@ export async function POST(
         const reclaimed = await prisma.gradingBatchAttempt.updateMany({
           where: {
             batchId, scriptId, userId: session.userId,
-            status: "PROCESSING",
-            updatedAt: { lt: new Date(Date.now() - 6 * 60 * 1000) },
+            status: existing.status,
+            attemptCount: existing.attemptCount,
           },
-          data: { attemptCount: { increment: 1 } },
+          data: {
+            status: "PROCESSING",
+            attemptCount: { increment: 1 },
+            claimToken: token,
+            claimedAt: new Date(),
+            resultId: null,
+            needsReview: false,
+          },
         });
         if (reclaimed.count !== 1) {
           return NextResponse.json(
@@ -248,6 +298,7 @@ export async function POST(
             { status: 409 },
           );
         }
+        batchClaimToken = token;
       }
     }
 
@@ -257,9 +308,22 @@ export async function POST(
       select: { totalScore: true, maxScore: true },
     });
 
-    const rubric = script.exam.rubrics?.[0];
+    // Exactly one active rubric or fail closed: never fall back to
+    // an inactive rubric, and never guess between two actives.
+    if (!script.exam.rubrics || script.exam.rubrics.length !== 1) {
+      await recordBatchAttempt("FAILED");
+      return NextResponse.json(
+        {
+          error:
+            "This exam does not have exactly one active rubric. Set the active rubric before grading.",
+          code: "ACTIVE_RUBRIC_REQUIRED",
+        },
+        { status: 409 },
+      );
+    }
+    const rubric = script.exam.rubrics[0];
 
-    if (!rubric || !rubric.questions || rubric.questions.length === 0) {
+    if (!rubric.questions || rubric.questions.length === 0) {
       await recordBatchAttempt("FAILED");
       return NextResponse.json(
         {
@@ -284,17 +348,30 @@ export async function POST(
     const threshold = userSettings?.confidenceThreshold ?? 70;
     const shouldAutoFlag = userSettings?.autoFlag ?? true;
 
-    // Atomic processing claim (stale PROCESSING rows can be reclaimed).
+    // Atomic processing claim with token + attempt id. Only this
+    // token may reset, update or finalise the script; stale claims
+    // (older than the function limit + buffer) can be reclaimed.
+    const staleBefore = new Date(Date.now() - 6 * 60 * 1000);
     const claim = await prisma.script.updateMany({
       where: {
         id: scriptId,
         exam: { createdById: session.userId },
         OR: [
           { status: { not: "PROCESSING" } },
-          { updatedAt: { lt: new Date(Date.now() - 6 * 60 * 1000) } },
+          { status: "PROCESSING", processClaimedAt: { lt: staleBefore } },
+          {
+            status: "PROCESSING",
+            processClaimedAt: null,
+            updatedAt: { lt: staleBefore },
+          },
         ],
       },
-      data: { status: "PROCESSING" },
+      data: {
+        status: "PROCESSING",
+        processClaimToken,
+        processAttemptId: attemptId,
+        processClaimedAt: new Date(),
+      },
     });
     if (claim.count !== 1) {
       await recordBatchAttempt("FAILED");
@@ -303,6 +380,7 @@ export async function POST(
         { status: 409 },
       );
     }
+    processClaimed = true;
 
     // ── STAGE 1: DOWNLOAD & OCR ───────────────────────────
     let fileBuffer: Buffer;
@@ -354,7 +432,8 @@ export async function POST(
 
     if (needsOcr) {
       const ocrFormData = new FormData();
-      ocrFormData.append("file", fileBlob, script.originalName);
+      // Generic filename: the original name may contain student identity.
+      ocrFormData.append("file", fileBlob, "script-upload");
 
       const ocrResponse = await aiFetch("/ocr", {
         method: "POST",
@@ -366,10 +445,12 @@ export async function POST(
         throw aiUpstreamError(ocrResponse.status);
       }
 
-      const freshOcr = await readAiJson<{
-        extracted_text?: string; extraction_method?: string; confidence_flag?: string;
-      }>(ocrResponse, 2_000_000);
-      extractedText = freshOcr.extracted_text ?? "";
+      const freshOcr = parseAiResponse(
+        ocrResponseSchema,
+        await readAiJson<unknown>(ocrResponse, 2_000_000),
+      );
+      if (!freshOcr) throw new AiUnavailableError(502);
+      extractedText = freshOcr.extracted_text;
       if (extractedText.length > 500_000) {
         throw new Error("Extracted text is too large to grade safely");
       }
@@ -446,8 +527,6 @@ export async function POST(
                   reviewNeeded: true,
                   reason:
                     "Stored matric fails the canonical DEPT/YY/NNNN check but was manually corrected by a lecturer, so it was left unchanged.",
-                  storedValue: storedMatric,
-                  fallbackValue: fallbackMatric ?? null,
                 },
               },
             })
@@ -472,8 +551,6 @@ export async function POST(
                   reviewNeeded: true,
                   reason:
                     "Stored matric fails the canonical DEPT/YY/NNNN check and no clean matric could be re-extracted from the OCR text.",
-                  storedValue: storedMatric,
-                  fallbackValue: fallbackMatric ?? null,
                 },
               },
             })
@@ -485,10 +562,18 @@ export async function POST(
     }
 
     // Save extracted text and potentially fallback identity
-    await prisma.script.updateMany({
-      where: { id: scriptId, exam: { createdById: session.userId } },
+    const identityUpdate = await prisma.script.updateMany({
+      where: {
+        id: scriptId,
+        exam: { createdById: session.userId },
+        status: "PROCESSING",
+        processClaimToken,
+      },
       data: dataToUpdate,
     });
+    if (identityUpdate.count !== 1) {
+      throw new Error("Processing claim was lost; please retry.");
+    }
 
     // ── STAGE 2: SEGMENTATION ─────────────────────────────
     // Send the rubric's canonical labels so the AI service performs
@@ -527,7 +612,11 @@ export async function POST(
       throw aiUpstreamError(segmentResponse.status);
     }
 
-    const segments = await readAiJson<Record<string, string>>(segmentResponse, 2_000_000);
+    const segments = parseAiResponse(
+      segmentResponseSchema,
+      await readAiJson<unknown>(segmentResponse, 2_000_000),
+    );
+    if (!segments) throw new AiUnavailableError(502);
 
     // An "Uncategorized" blob or zero recognised answers on a
     // substantial script grades everything 0. Fail here, before the
@@ -558,7 +647,7 @@ export async function POST(
 
     // Create form data for AI service
     const formData = new FormData();
-    formData.append("file", fileBlob, script.originalName);
+    formData.append("file", fileBlob, "script-upload");
     formData.append("rubric_str", JSON.stringify(rubricPayload));
     formData.append("extracted_text", extractedText);
 
@@ -595,24 +684,13 @@ export async function POST(
       throw aiUpstreamError(gradeResponse.status);
     }
 
-    interface AiGradeQuestion {
-      question: string;
-      score: number;
-      maxScore?: number;
-      confidence?: number;
-      feedback?: string;
-      answer?: string;
-      [key: string]: unknown;
-    }
-    const gradeData = await readAiJson<{
-      questions?: AiGradeQuestion[];
-      [key: string]: unknown;
-    }>(gradeResponse, 2_000_000);
-    if (gradeData.questions && gradeData.questions.length > 200) {
-      throw new Error("Grading response is too large to save safely");
-    }
+    const gradeData = parseAiResponse(
+      gradeResponseSchema,
+      await readAiJson<unknown>(gradeResponse, 2_000_000),
+    );
+    if (!gradeData) throw new AiUnavailableError(502);
 
-    if (!gradeData.questions || gradeData.questions.length === 0) {
+    if (gradeData.questions.length === 0) {
       return guardrailResponse({
         code: "GRADE_EMPTY",
         message:
@@ -623,73 +701,92 @@ export async function POST(
     }
 
     // ── APPLY ANSWER SELECTION ──────────────────────
-    const instruction = script.exam.parsedInstruction as 
-      ParsedInstruction | null;
-    const strategy = (script.exam.selectionStrategy || 
+    // Stored instruction JSON is validated before it drives totals;
+    // a malformed rule fails closed instead of silently changing
+    // which answers count.
+    const rawInstruction = script.exam.parsedInstruction;
+    const instruction = rawInstruction
+      ? validateParsedInstruction(rawInstruction)
+      : null;
+    if (rawInstruction && !instruction) {
+      return guardrailResponse({
+        code: "INSTRUCTION_INVALID",
+        message:
+          "This exam's answer-selection rule is not valid, so the script was NOT graded and any previous result is unchanged. Fix the exam instructions and retry.",
+        status: 422,
+        transient: false,
+      }, { notifyFailure: true });
+    }
+    const strategy = (script.exam.selectionStrategy ||
       'BEST_SCORE') as 'BEST_SCORE' | 'FIRST_N';
 
-    // Build GradedQuestion array from gradeData
-    const gradedQuestions: GradedQuestion[] =
-      (gradeData.questions || []).map(
-        (q: Record<string, unknown>, index: number) => {
-          const rubricQ = rubric.questions.find(rq =>
-            normalizeQuestionLabel(rq.questionId) === normalizeQuestionLabel(q.question as string)
-          );
-          return {
-            id: q.question as string,        // temp id for selection
-            questionId: q.question as string,
-            score: (q.score as number) || 0,
-            maxScore: rubricQ?.maxScore || 0,
-            documentOrder: index
-          };
-        }
-      );
+    // Build the graded set from the FULL rubric: questions the AI or
+    // segmentation missed enter as explicit zeros, so the required
+    // denominator can never shrink to only returned questions.
+    const aiByLabel = new Map(
+      gradeData.questions.map((q, index) => [
+        normalizeQuestionLabel(q.question),
+        { question: q, index },
+      ]),
+    );
+    const segmentByLabel = new Map(
+      Object.entries(segments).map(([label, text]) => [
+        normalizeQuestionLabel(label),
+        text,
+      ]),
+    );
+    const gradedQuestions: GradedQuestion[] = rubric.questions.map(
+      (rubricQ, rubricIndex) => {
+        const ai = aiByLabel.get(normalizeQuestionLabel(rubricQ.questionId));
+        const segment = segmentByLabel.get(
+          normalizeQuestionLabel(rubricQ.questionId),
+        );
+        return {
+          id: rubricQ.id,
+          questionId: rubricQ.questionId,
+          score: ai?.question.score ?? 0,
+          maxScore: rubricQ.maxScore,
+          documentOrder: ai ? ai.index : 1000 + rubricIndex,
+          attempted: Boolean(ai?.question.attempted ?? segment?.trim()),
+        };
+      },
+    );
 
-    // Run selection
     const selectionResult = instruction
       ? selectAnswers(gradedQuestions, instruction, strategy)
       : {
           selected: gradedQuestions,
           excluded: [],
-          totalScore: gradedQuestions.reduce(
-            (s, q) => s + q.score, 0
-          ),
+          totalScore: gradedQuestions.reduce((sum, q) => sum + q.score, 0),
           totalMaxScore: gradedQuestions.reduce(
-            (s, q) => s + q.maxScore, 0
+            (sum, q) => sum + q.maxScore,
+            0,
           ),
           selectionApplied: false,
-          strategy: 'BEST_SCORE'
+          strategy: 'BEST_SCORE',
         };
 
-    // Build a set of selected question IDs for lookup
     const selectedQuestionIds = new Set(
-      selectionResult.selected.map(q => q.questionId)
+      selectionResult.selected.map((q) => q.questionId),
     );
-
-    // Build exclusion reason map
     const exclusionReasons = new Map<string, string>();
-    selectionResult.excluded.forEach(q => {
+    selectionResult.excluded.forEach((q) => {
       exclusionReasons.set(
         q.questionId,
         strategy === 'BEST_SCORE'
-          ? `Not selected — lower score (${q.score}/${q.maxScore})` 
-          : `Not selected — answered after required limit` 
+          ? `Not selected — lower score (${q.score}/${q.maxScore})`
+          : `Not selected — answered after required limit`,
       );
     });
 
     // ── SAVE RESULT WITH CORRECT TOTALS ─────────────
     // Use selectionResult totals, NOT raw gradeData totals
     const totalScore = selectionResult.totalScore;
-    const avgConfidence = gradeData.questions?.length > 0
-      ? gradeData.questions
-          .filter((q: Record<string, unknown>) =>
-            selectedQuestionIds.has(q.question as string)
-          )
-          .reduce(
-            (sum: number, q) => sum + (q.confidence || 0),
-            0
-          ) / Math.max(selectionResult.selected.length, 1)
-      : 0.5;
+    const avgConfidence =
+      selectionResult.selected.reduce((sum, selected) => {
+        const ai = aiByLabel.get(normalizeQuestionLabel(selected.questionId));
+        return sum + (ai?.question.confidence ?? 0);
+      }, 0) / Math.max(selectionResult.selected.length, 1);
     const avgConfidencePct = Math.round(avgConfidence * 100);
     const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;
     const resultStatus = isFlagged ? "PENDING" : "APPROVED";
@@ -722,145 +819,76 @@ export async function POST(
     // insert: once an insert fails inside a Postgres transaction the
     // transaction is aborted and cannot accept further statements.
     const saveGrades = async (includeReviewFields: boolean): Promise<string> => {
-    return prisma.$transaction(async (tx) => {
-      // Idempotency: a script has exactly ONE current result. Re-grading used
-      // to append a new Result each time, leaving duplicates that the results
-      // API (findFirst) could pick between arbitrarily — so the same script
-      // appeared to score differently on refresh. Delete prior results first;
-      // QuestionResult rows cascade on the Result delete.
-      await tx.result.deleteMany({ where: { scriptId: script.id } });
-
-      // Create main result
-      const newResult = await tx.result.create({
-        data: {
-          scriptId: script.id,
-          examId: script.examId,
-          gradedById: session.userId!,
-          totalScore: Math.round(totalScore * 10) / 10,
-          maxScore: selectionResult.totalMaxScore || 
-                    script.exam.totalMarks,
-          confidence: avgConfidence,
-          status: resultStatus,
-        },
-      });
-
-      // Create question results
-      if (gradeData.questions && Array.isArray(gradeData.questions)) {
-        for (const question of gradeData.questions) {
-          // Use the shared normaliser (mirrors the AI service) so rubric
-          // matching is consistent across the whole pipeline.
-          const target = normalizeQuestionLabel(question.question);
-
-          const rubricQuestion = rubric.questions.find(
-            (rq) => normalizeQuestionLabel(rq.questionId) === target,
-          );
-
-          if (rubricQuestion) {
-            const isCounted = selectedQuestionIds.has(
-              question.question
-            );
-            const excludedReason = exclusionReasons.get(
-              question.question
-            ) || null;
-
-            // Find the student answer from segments
-            const answerFromSegments =
-              Object.entries(segments).find(
-                ([k]) => normalizeQuestionLabel(k) === target,
-              )?.[1] || "";
-
-            await tx.questionResult.create({
-              data: {
-                resultId: newResult.id,
-                questionId: question.question,
-                question: question.question,
-                answer: question.answer || (answerFromSegments as string) || "",
-                score: question.score || 0,
-                maxScore: rubricQuestion.maxScore,
-                confidence: question.confidence || 0.5,
-                breakdown: {
-                  similarities: question.breakdown || [],
-                  matchedConcepts: question.matched_concepts || [],
-                  partialConcepts: question.partial_concepts || [],
-                  missingConcepts: question.missing_concepts || [],
-                },
-                countedInTotal: isCounted,
-                excludedReason: excludedReason,
-                rubricQuestionId: rubricQuestion.id,
-                // Attempted signal from the AI service: distinguishes
-                // "did not attempt" from "attempted but the answer could
-                // not be located". Falls back to segment presence when the
-                // service predates the new fields.
-                attempted:
-                  (question.attempted as boolean | undefined) ??
-                  !!answerFromSegments,
-                answerFound:
-                  (question.answer_found as boolean | undefined) ??
-                  !!answerFromSegments,
-                ...(includeReviewFields
-                  ? reviewFlagFor(reviewFlags, question.question)
-                  : {}),
-              },
-            });
-          }
-        }
-      }
-
-      // Safety net: ensure every rubric question has a QuestionResult row.
-      // The AI may return fewer questions than the rubric defines (e.g. when
-      // segmentation misses an answer). Missing questions get an explicit
-      // zero-score row so the Review page always shows a complete picture.
-      const returnedQuestionIds = new Set(
-        (gradeData.questions || [])
-          .map((q: Record<string, unknown>) => normalizeQuestionLabel(q.question as string))
-      );
-
-      for (const rq of rubric.questions) {
-        const normId = normalizeQuestionLabel(rq.questionId);
-        if (!returnedQuestionIds.has(normId)) {
-          const isCounted = selectedQuestionIds.has(rq.questionId);
-          const excludedReason = exclusionReasons.get(rq.questionId) || null;
-          const answerFromSegments: string = Object.entries(segments).find(
-            ([k]) => normalizeQuestionLabel(k) === normId,
-          )?.[1] || "";
-
+      return prisma.$transaction(async (tx) => {
+        // Claim fence first: only the current claim owner may replace
+        // the result, in the same transaction as the replacement.
+        const fenced = await tx.script.updateMany({
+          where: {
+            id: scriptId,
+            exam: { createdById: session.userId },
+            status: "PROCESSING",
+            processClaimToken,
+            processAttemptId: attemptId,
+          },
+          data: {
+            status: "PROCESSED",
+            processClaimToken: null,
+            processAttemptId: null,
+            processClaimedAt: null,
+          },
+        });
+        if (fenced.count !== 1) throw new Error("CLAIM_LOST");
+        // Exactly one current result per script (unique index too).
+        await tx.result.deleteMany({ where: { scriptId: script.id } });
+        const newResult = await tx.result.create({
+          data: {
+            scriptId: script.id,
+            examId: script.examId,
+            gradedById: session.userId!,
+            totalScore: Math.round(totalScore * 10) / 10,
+            maxScore: selectionResult.totalMaxScore,
+            confidence: avgConfidence,
+            status: resultStatus,
+          },
+        });
+        // One row per rubric question, including explicit zeros for
+        // questions missing from the AI/segmentation response.
+        for (const rubricQuestion of rubric.questions) {
+          const label = normalizeQuestionLabel(rubricQuestion.questionId);
+          const ai = aiByLabel.get(label)?.question;
+          const answerFromSegments = segmentByLabel.get(label) ?? "";
           await tx.questionResult.create({
             data: {
               resultId: newResult.id,
-              questionId: rq.questionId,
-              question: rq.questionId,
-              answer: answerFromSegments || "",
-              score: 0,
-              maxScore: rq.maxScore,
-              confidence: 0,
+              questionId: rubricQuestion.questionId,
+              question: rubricQuestion.questionId,
+              answer: ai?.answer || answerFromSegments || "",
+              score: ai?.score ?? 0,
+              maxScore: rubricQuestion.maxScore,
+              confidence: ai?.confidence ?? 0,
               breakdown: {
-                similarities: [],
-                matchedConcepts: [],
-                partialConcepts: [],
-                missingConcepts: rq.points.map((p) => p.point),
+                similarities: ai?.breakdown ?? [],
+                matchedConcepts: ai?.matched_concepts ?? [],
+                partialConcepts: ai?.partial_concepts ?? [],
+                missingConcepts:
+                  ai?.missing_concepts ??
+                  rubricQuestion.points.map((point) => point.point),
               },
-              countedInTotal: isCounted,
-              excludedReason: excludedReason,
-              rubricQuestionId: rq.id,
-              // No grading response for this question: it counts as
-              // attempted only if a segment was actually found for it.
-              attempted: !!answerFromSegments,
-              answerFound: !!answerFromSegments,
+              countedInTotal: selectedQuestionIds.has(rubricQuestion.questionId),
+              excludedReason:
+                exclusionReasons.get(rubricQuestion.questionId) ?? null,
+              rubricQuestionId: rubricQuestion.id,
+              attempted: ai?.attempted ?? Boolean(answerFromSegments.trim()),
+              answerFound:
+                ai?.answer_found ?? Boolean(answerFromSegments.trim()),
               ...(includeReviewFields
-                ? reviewFlagFor(reviewFlags, rq.questionId)
+                ? reviewFlagFor(reviewFlags, rubricQuestion.questionId)
                 : {}),
             },
           });
         }
-      }
-
-      // Update script status
-      await tx.script.updateMany({
-        where: { id: scriptId, exam: { createdById: session.userId } },
-        data: { status: "PROCESSED" },
+        return newResult.id;
       });
-      return newResult.id;
-    });
     };
 
     let newResultId: string;
@@ -886,7 +914,7 @@ export async function POST(
       metadata: { examId: script.examId },
     });
 
-    const totalPossible = selectionResult.totalMaxScore || script.exam.totalMarks;
+    const totalPossible = selectionResult.totalMaxScore;
 
     const segmentationNeedsReview =
       reviewFlags.forAll.needsReview ||
@@ -991,17 +1019,33 @@ export async function POST(
     // Result on failure — an ungraded script must never look like a
     // student who scored 0. When a previous result exists the script
     // goes back to PROCESSED, because that result is still current.
-    if (authenticatedUserId) {
+    const ownedClaim = processClaimed || Boolean(batchClaimToken);
+    if (authenticatedUserId && processClaimed) {
       await prisma.script
         .updateMany({
-          where: { id: scriptId, exam: { createdById: authenticatedUserId } },
-          data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
+          where: {
+            id: scriptId,
+            exam: { createdById: authenticatedUserId },
+            status: "PROCESSING",
+            processClaimToken,
+          },
+          data: {
+            status: previousResult ? "PROCESSED" : "UPLOADED",
+            processClaimToken: null,
+            processAttemptId: null,
+            processClaimedAt: null,
+          },
         })
         .catch(() => {});
+      processClaimed = false;
     }
 
     await recordBatchAttempt("FAILED");
-    scheduleFailureNotification();
+    if (ownedClaim) {
+      processClaimed = true;
+      scheduleFailureNotification();
+      processClaimed = false;
+    }
     const isTransient =
       (error as { transient?: boolean })?.transient === true ||
       error instanceof AiUnavailableError;

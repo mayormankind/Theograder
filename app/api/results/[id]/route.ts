@@ -1,9 +1,11 @@
 // src/app/api/results/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { withMissingColumnFallback } from '@/lib/db-compat';
+import { finalisationBlock } from '@/lib/finalisation';
 
 // GET /api/results/[id] - Get individual result details
 export async function GET(
@@ -176,7 +178,29 @@ export async function PUT(
     const { id } = await params;
     const existingResult = await prisma.result.findFirst({
       where: { id: id, gradedById: session.userId },
-      select: { id: true, scriptId: true },
+      select: {
+        id: true, scriptId: true, totalScore: true, version: true,
+        script: { select: { studentId: true } },
+        questions: {
+          select: { score: true, countedInTotal: true, needsReview: true },
+        },
+      },
+    }).catch(async () => {
+      const row = await prisma.result.findFirst({
+        where: { id: id, gradedById: session.userId },
+        select: {
+          id: true, scriptId: true, totalScore: true,
+          script: { select: { studentId: true } },
+          questions: { select: { score: true, countedInTotal: true } },
+        },
+      });
+      return row
+        ? {
+            ...row,
+            version: 1,
+            questions: row.questions.map((q) => ({ ...q, needsReview: false })),
+          }
+        : null;
     });
 
     if (!existingResult) {
@@ -186,7 +210,9 @@ export async function PUT(
       );
     }
 
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as { status?: 'APPROVED' | 'REJECTED'; overrides?: unknown; resultIds?: unknown; acknowledgeReview?: unknown };
     const status = body?.status;
     const overrides = body?.overrides;
 
@@ -207,11 +233,31 @@ export async function PUT(
       );
     }
 
+    if (status === 'APPROVED') {
+      const block = finalisationBlock({
+        studentId: existingResult.script.studentId,
+        totalScore: existingResult.totalScore,
+        questions: existingResult.questions,
+        acknowledgeReview: body.acknowledgeReview === true,
+      });
+      if (block) {
+        return NextResponse.json(
+          { error: block.message, code: block.code },
+          { status: 409 },
+        );
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Update result status
       const updated = await tx.result.update({
         where: { id: id, gradedById: session.userId },
-        data: { status },
+        data: {
+          status,
+          version: { increment: 1 },
+          ...(status === 'APPROVED' && body.acknowledgeReview === true
+            ? { reviewAcknowledgedAt: new Date() }
+            : {}),
+        },
         select: { id: true, scriptId: true, status: true, totalScore: true, maxScore: true },
       });
 

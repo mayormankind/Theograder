@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin, truncatedUserAgent } from "@/lib/request-security";
@@ -27,7 +28,9 @@ export async function POST(request: NextRequest) {
     limit: 30, windowSeconds: 60 * 60,
   });
   if (!limited.allowed) return rateLimitedResponse(limited);
-  const body = await request.json().catch(() => null);
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+  if (bodyError) return bodyError;
+  const body = (rawBody ?? {}) as Record<string, unknown>;
   const validated = validatePushSubscriptionInput(body);
   if (!validated) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
@@ -86,7 +89,9 @@ export async function DELETE(request: NextRequest) {
   if (originError) return originError;
   const session = await requireAuth(request);
   if (session instanceof NextResponse) return session;
-  const body = await request.json().catch(() => ({}));
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+  if (bodyError) return bodyError;
+  const body = (rawBody ?? {}) as Record<string, unknown>;
   const endpoint = body?.endpoint;
   const subscriptionId = body?.subscriptionId;
   if (!isAllowedPushEndpoint(endpoint) && typeof subscriptionId !== "string") {
@@ -96,7 +101,7 @@ export async function DELETE(request: NextRequest) {
     await prisma.pushSubscription.deleteMany({
       where: {
         userId: session.userId,
-        ...(isAllowedPushEndpoint(endpoint) ? { endpoint } : { id: subscriptionId }),
+        ...(isAllowedPushEndpoint(endpoint) ? { endpoint } : { id: subscriptionId as string }),
       },
     });
     const remaining = await prisma.pushSubscription.count({

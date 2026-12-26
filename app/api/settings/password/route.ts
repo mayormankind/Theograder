@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
@@ -28,7 +29,7 @@ export async function PUT(request: NextRequest) {
       limit: 5, windowSeconds: 15 * 60,
     });
     if (!limited.allowed) return rateLimitedResponse(limited);
-    const validated = changePasswordSchema.parse(await request.json());
+    const validated = changePasswordSchema.parse(await readJsonWithCap(request, JSON_BODY_CAPS.auth).then((r) => { if (r.error) throw Object.assign(new Error('BODY'), { response: r.error }); return r.body; }));
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
       select: { password: true },

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
+import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
@@ -35,7 +37,7 @@ export async function POST(request: NextRequest) {
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    const body = confirmSchema.parse(await request.json());
+    const body = confirmSchema.parse(await readJsonWithCap(request, JSON_BODY_CAPS.small).then((r) => { if (r.error) throw Object.assign(new Error('BODY'), { response: r.error }); return r.body; }));
     if (!isUuid(body.intentId)) {
       return NextResponse.json({ error: 'Invalid upload intent' }, { status: 400 });
     }
@@ -72,12 +74,33 @@ export async function POST(request: NextRequest) {
     // Verify the stored object itself: exact size, magic bytes and
     // (when storage reports it) content type must match the intent.
     let verified: { bytes: Uint8Array; contentType: string | null } | null = null;
+    let provenMismatch = false;
     try {
       verified = await downloadObjectForVerification(
         uploadsBucket(), intent.storagePath, SCRIPT_MAX_BYTES, intent.fileSize,
       );
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      provenMismatch =
+        message.includes('size does not match') ||
+        (error instanceof Error && error.name === 'OversizedObjectError');
+      if (!provenMismatch) {
+        // Transient storage failure: intent and object stay intact
+        // so the lecturer can simply retry confirmation.
+        return NextResponse.json(
+          { error: 'Storage is temporarily unavailable. Please retry confirming this upload.', retryable: true },
+          { status: 503 },
+        );
+      }
       verified = null;
+    }
+    if (!verified && !provenMismatch) {
+      // Object not there yet: do not burn the intent; the signed
+      // upload may still land before expiry.
+      return NextResponse.json(
+        { error: 'Uploaded file was not found in storage yet. Please retry, or upload again if it expired.', retryable: true },
+        { status: 409 },
+      );
     }
     const contentTypeOk =
       !verified?.contentType ||
@@ -102,11 +125,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const contentHash = crypto
+      .createHash('sha256')
+      .update(verified.bytes)
+      .digest('hex');
+    const duplicate = await prisma.script.findFirst({
+      where: { examId: intent.examId, contentHash },
+      select: { id: true },
+    }).catch(() => null);
+    if (duplicate) {
+      await prisma.uploadIntent.updateMany({
+        where: { id: intent.id, consumedAt: null },
+        data: { consumedAt: new Date(), contentHash },
+      }).catch(() => {});
+      await deleteFileFromSupabase(uploadsBucket(), intent.storagePath).catch(() => {});
+      return NextResponse.json(
+        { error: 'This exact file has already been uploaded to this exam.', code: 'DUPLICATE_CONTENT', scriptId: duplicate.id },
+        { status: 409 },
+      );
+    }
+
     const filename = intent.storagePath.split('/').pop()!;
     const script = await prisma.$transaction(async (tx) => {
       const claimed = await tx.uploadIntent.updateMany({
         where: { id: intent.id, userId: session.userId, consumedAt: null },
-        data: { consumedAt: new Date() },
+        data: { consumedAt: new Date(), contentHash },
       });
       if (claimed.count !== 1) throw new Error('INTENT_CONSUMED');
       const created = await tx.script.create({
@@ -117,6 +160,7 @@ export async function POST(request: NextRequest) {
           mimeType: intent.mimeType,
           filePath: intent.storagePath,
           examId: intent.examId,
+          contentHash,
           status: 'UPLOADED',
         },
         select: {

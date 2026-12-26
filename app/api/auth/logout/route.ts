@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import {
   clearSessionCookie,
   destroySession,
@@ -29,20 +30,39 @@ export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => ({}));
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const endpoint = body?.pushEndpoint;
     const hasEndpoint = isAllowedPushEndpoint(endpoint);
     const session = await requireAuth(request);
 
     if (!(session instanceof NextResponse) && session.userId) {
-      if (hasEndpoint) {
-        await deleteOwnedPushSubscription(session.userId, endpoint, { strict: true });
-      }
+      // Revoke the session first: if push cleanup then fails, the
+      // session is still dead and the expired-session path below
+      // can retry cleanup. Never leave a live session behind.
       const response = NextResponse.json({
         success: true,
         message: "Logged out successfully",
       });
       await destroySession(request, response);
+      if (hasEndpoint) {
+        try {
+          await deleteOwnedPushSubscription(session.userId, endpoint, { strict: true });
+        } catch {
+          const failed = NextResponse.json(
+            {
+              error:
+                "You are logged out, but this device's notifications could not be removed. Please retry logout to finish cleanup.",
+              code: "PUSH_CLEANUP_FAILED",
+              loggedOut: true,
+            },
+            { status: 503 },
+          );
+          clearSessionCookie(failed);
+          return failed;
+        }
+      }
       return response;
     }
 
@@ -54,8 +74,8 @@ export async function POST(request: NextRequest) {
         select: { userId: true },
       }).catch(() => null);
       if (row && row.userId === sealed.userId) {
-        await deleteOwnedPushSubscription(sealed.userId, endpoint, { strict: true });
         await revokeSessionById(sealed.sessionId);
+        await deleteOwnedPushSubscription(sealed.userId, endpoint, { strict: true });
         cleaned = true;
       }
     }

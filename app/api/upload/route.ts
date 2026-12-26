@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
@@ -8,6 +9,7 @@ import {
   uploadFileToSupabase,
 } from '@/lib/supabase';
 import { extractAndSaveIdentity } from '@/lib/upload-utils';
+import { logActivity } from '@/lib/services/activity-log';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 import {
   SCRIPT_MAX_BYTES,
@@ -49,23 +51,6 @@ export async function POST(request: NextRequest) {
     if (files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) {
       return NextResponse.json({ error: 'Total upload size is too large' }, { status: 400 });
     }
-    const hourly = await consumeRateLimit({
-      action: 'upload-direct', identifiers: [`user:${session.userId}`],
-      limit: 30, windowSeconds: 60 * 60,
-    });
-    if (!hourly.allowed) return rateLimitedResponse(hourly);
-    const dailyFiles = await consumeRateLimit({
-      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
-      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
-    });
-    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
-    const dailyBytes = await consumeRateLimit({
-      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
-      limit: 1024, windowSeconds: 24 * 60 * 60,
-      amount: Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)),
-    });
-    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
-
     const exam = await prisma.exam.findFirst({
       where: { id: examId, createdById: session.userId },
       select: { id: true },
@@ -92,11 +77,44 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
-      prepared.push({ file, mime, bytes });
+      const contentHash = crypto.createHash('sha256').update(bytes).digest('hex');
+      prepared.push({ file, mime, bytes, contentHash });
     }
 
+    const hourly = await consumeRateLimit({
+      action: 'upload-direct', identifiers: [`user:${session.userId}`],
+      limit: 30, windowSeconds: 60 * 60,
+    });
+    if (!hourly.allowed) return rateLimitedResponse(hourly);
+    const dailyFiles = await consumeRateLimit({
+      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
+    });
+    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
+    const dailyBytes = await consumeRateLimit({
+      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
+      limit: 1024, windowSeconds: 24 * 60 * 60,
+      amount: Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)),
+    });
+    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
+
     const uploadedScripts = [];
-    for (const { file, mime, bytes } of prepared) {
+    for (const { file, mime, bytes, contentHash } of prepared) {
+      const duplicate = await prisma.script.findFirst({
+        where: { examId, contentHash },
+        select: { id: true },
+      }).catch(() => null);
+      if (duplicate) {
+        return NextResponse.json(
+          {
+            error: 'This exact file has already been uploaded to this exam.',
+            code: 'DUPLICATE_CONTENT',
+            scriptId: duplicate.id,
+            uploaded: uploadedScripts.length,
+          },
+          { status: 409 },
+        );
+      }
       const storagePath = `${session.userId}/${examId}/${crypto.randomUUID()}${extensionForMime(mime)}`;
       const intent = await prisma.uploadIntent.create({
         data: {
@@ -106,6 +124,7 @@ export async function POST(request: NextRequest) {
           originalName: file.name.slice(0, 255),
           fileSize: file.size,
           mimeType: mime,
+          contentHash,
           expiresAt: new Date(Date.now() + 15 * 60 * 1000),
         },
         select: { id: true },
@@ -117,7 +136,7 @@ export async function POST(request: NextRequest) {
         const script = await prisma.$transaction(async (tx) => {
           const claimed = await tx.uploadIntent.updateMany({
             where: { id: intent.id, consumedAt: null },
-            data: { consumedAt: new Date() },
+            data: { consumedAt: new Date(), contentHash },
           });
           if (claimed.count !== 1) throw new Error('INTENT_CONSUMED');
           const created = await tx.script.create({
@@ -128,6 +147,7 @@ export async function POST(request: NextRequest) {
               mimeType: mime,
               filePath: storagePath,
               examId,
+              contentHash,
               status: 'UPLOADED',
             },
             select: {
@@ -144,7 +164,7 @@ export async function POST(request: NextRequest) {
         });
         uploadedScripts.push(script);
         void extractAndSaveIdentity(script.id, {
-          bytes, mimeType: mime, filename: file.name.slice(0, 255),
+          bytes, mimeType: mime, filename: 'script-upload',
         });
       } catch (error) {
         // Only ever delete the exact path this request issued.
@@ -160,15 +180,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    await prisma.activityLog.create({
-      data: {
-        userId: session.userId,
-        action: 'UPLOAD',
-        resource: 'SCRIPT',
-        resourceId: examId,
-        metadata: { examId, count: files.length },
-      },
-    }).catch(() => {});
+    void logActivity({
+      userId: session.userId,
+      action: 'UPLOAD',
+      resource: 'SCRIPT',
+      resourceId: examId,
+      metadata: { examId, count: files.length },
+    });
 
     return NextResponse.json(
       { message: 'Files uploaded successfully', scripts: uploadedScripts },
@@ -272,7 +290,9 @@ export async function DELETE(request: NextRequest) {
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const scriptIds: string[] = Array.isArray(body?.scriptIds)
       ? [...new Set<string>(body.scriptIds.filter((id: unknown): id is string =>
           typeof id === 'string' && id.length <= 64))]

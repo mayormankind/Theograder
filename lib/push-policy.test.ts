@@ -114,7 +114,7 @@ describe("push payloads and decisions", () => {
         { status: "SUCCESS", needsReview: false },
         { status: "FAILED", needsReview: false },
       ]),
-    ).toEqual({ total: 4, successful: 2, failed: 2, needsReview: 1 });
+    ).toEqual({ total: 4, successful: 2, failed: 1, incomplete: 1, needsReview: 1 });
   });
 
   test("only 404 and 410 expire subscriptions", () => {

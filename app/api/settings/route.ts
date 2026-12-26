@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { z } from "zod";
@@ -106,7 +107,9 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+
+    if (bodyError) return bodyError;
     const parsed = updateSettingsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(

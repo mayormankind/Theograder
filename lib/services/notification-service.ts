@@ -7,6 +7,8 @@ import { buildPushPayload, type PushEventType } from "@/lib/push-policy";
 import { sendPushToUser } from "@/lib/services/push-service";
 import { escapeHtml } from "@/lib/security-text";
 import {
+  CHANNEL_FIELDS,
+  CLAIM_STALE_MS,
   MAX_CHANNEL_ATTEMPTS,
   retryDelayMs,
   statusAfterFailure,
@@ -55,12 +57,6 @@ function parseStoredMetadata(raw: unknown): Record<string, unknown> | null {
   }
   return null;
 }
-
-const CHANNEL_FIELDS = {
-  inApp: { status: "inAppStatus", attempts: "inAppAttempts" },
-  email: { status: "emailStatus", attempts: "emailAttempts" },
-  push: { status: "pushStatus", attempts: "pushAttempts" },
-} as const;
 
 function outboxData(params: CreateNotificationParams, dedupeKey: string) {
   const dedupeScriptId = params.scriptId ?? metadataScriptId(params.metadata);
@@ -149,8 +145,10 @@ class NotificationService {
 
   /**
    * Dispatch every claimable channel of one outbox row. Each channel
-   * is claimed atomically (stale claims recoverable), sent once, and
-   * marked SENT/SKIPPED/FAILED independently.
+   * is claimed atomically with its own token (stale claims
+   * recoverable) and marked SENT/SKIPPED/FAILED independently.
+   * Email/push delivery is at-least-once: a crash after SMTP/push
+   * acceptance but before the SENT write can duplicate on retry.
    */
   async dispatchOutbox(
     outboxId: string,
@@ -178,15 +176,15 @@ class NotificationService {
       try {
         if (channel === "inApp") {
           if (!user.systemNotif) {
-            await this.finishChannel(row.id, channel, "SKIPPED");
+            await this.finishChannel(row.id, channel, claimed.token, "SKIPPED");
             continue;
           }
           await this.saveInApp(row, metadata);
           result.inAppSaved = true;
-          await this.finishChannel(row.id, channel, "SENT");
+          await this.finishChannel(row.id, channel, claimed.token, "SENT");
         } else if (channel === "email") {
           if (!user.emailNotif) {
-            await this.finishChannel(row.id, channel, "SKIPPED");
+            await this.finishChannel(row.id, channel, claimed.token, "SKIPPED");
             continue;
           }
           const sent = await this.dispatchEmail(
@@ -195,11 +193,11 @@ class NotificationService {
           );
           if (!sent) throw new Error("EMAIL_FAILED");
           result.emailSent = true;
-          await this.finishChannel(row.id, channel, "SENT");
+          await this.finishChannel(row.id, channel, claimed.token, "SENT");
         } else {
           const pushPayload = parseStoredMetadata(row.pushPayload);
           if (!user.pushNotif || !pushPayload) {
-            await this.finishChannel(row.id, channel, "SKIPPED");
+            await this.finishChannel(row.id, channel, claimed.token, "SKIPPED");
             continue;
           }
           const pushResult = await sendPushToUser({
@@ -215,7 +213,7 @@ class NotificationService {
             (pushResult.sent > 0 && pushResult.failed === 0) ||
             (pushResult.deduped && !pushResult.inProgress)
           ) {
-            await this.finishChannel(row.id, channel, "SENT");
+            await this.finishChannel(row.id, channel, claimed.token, "SENT");
           } else {
             // No device / unavailable / in progress: retryable, never
             // silently suppressed.
@@ -223,7 +221,7 @@ class NotificationService {
           }
         }
       } catch (error) {
-        await this.failChannel(row.id, channel, claimed.attempts, error);
+        await this.failChannel(row.id, channel, claimed, error);
       }
     }
     return result;
@@ -232,29 +230,38 @@ class NotificationService {
   private async claimChannel(
     outboxId: string,
     channel: OutboxChannel,
-  ): Promise<{ attempts: number } | null> {
+  ): Promise<{ attempts: number; token: string } | null> {
     const fields = CHANNEL_FIELDS[channel];
     const now = new Date();
-    const staleBefore = new Date(now.getTime() - 5 * 60 * 1000);
+    const staleBefore = new Date(now.getTime() - CLAIM_STALE_MS);
     const token = crypto.randomUUID();
     const claimed = await prisma.notificationOutbox.updateMany({
       where: {
         id: outboxId,
         [fields.attempts]: { lt: MAX_CHANNEL_ATTEMPTS },
         OR: [
-          { [fields.status]: "PENDING" },
           {
-            [fields.status]: "FAILED",
-            OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+            [fields.status]: { in: ["PENDING", "FAILED"] },
+            OR: [
+              { [fields.nextAttemptAt]: null },
+              { [fields.nextAttemptAt]: { lte: now } },
+            ],
           },
-          { [fields.status]: "CLAIMED", claimedAt: { lt: staleBefore } },
+          {
+            [fields.status]: "CLAIMED",
+            OR: [
+              { [fields.claimedAt]: null },
+              { [fields.claimedAt]: { lt: staleBefore } },
+            ],
+          },
         ],
       },
       data: {
         [fields.status]: "CLAIMED",
         [fields.attempts]: { increment: 1 },
-        claimToken: token,
-        claimedAt: now,
+        [fields.claimToken]: token,
+        [fields.claimedAt]: now,
+        [fields.nextAttemptAt]: null,
       },
     });
     if (claimed.count !== 1) return null;
@@ -262,38 +269,106 @@ class NotificationService {
       where: { id: outboxId },
       select: { inAppAttempts: true, emailAttempts: true, pushAttempts: true },
     });
-    return { attempts: row ? row[fields.attempts] : 1 };
+    return { attempts: row ? row[fields.attempts] : 1, token };
   }
 
   private async finishChannel(
     outboxId: string,
     channel: OutboxChannel,
+    token: string,
     status: "SENT" | "SKIPPED",
   ): Promise<void> {
     const fields = CHANNEL_FIELDS[channel];
+    // Fenced by this channel's claim token: a stale worker whose
+    // claim was taken over cannot mark the new attempt sent.
     await prisma.notificationOutbox.updateMany({
-      where: { id: outboxId, [fields.status]: "CLAIMED" },
-      data: { [fields.status]: status, nextAttemptAt: null, lastError: null },
+      where: {
+        id: outboxId,
+        [fields.status]: "CLAIMED",
+        [fields.claimToken]: token,
+      },
+      data: {
+        [fields.status]: status,
+        [fields.claimToken]: null,
+        [fields.nextAttemptAt]: null,
+        [fields.lastError]: null,
+      },
     });
   }
 
   private async failChannel(
     outboxId: string,
     channel: OutboxChannel,
-    attempts: number,
+    claim: { attempts: number; token: string },
     error: unknown,
   ): Promise<void> {
     const fields = CHANNEL_FIELDS[channel];
-    const status = statusAfterFailure(attempts);
+    const status = statusAfterFailure(claim.attempts);
     await prisma.notificationOutbox.updateMany({
-      where: { id: outboxId, [fields.status]: "CLAIMED" },
+      where: {
+        id: outboxId,
+        [fields.status]: "CLAIMED",
+        [fields.claimToken]: claim.token,
+      },
       data: {
         [fields.status]: status,
-        nextAttemptAt:
-          status === "FAILED" ? new Date(Date.now() + retryDelayMs(attempts)) : null,
-        lastError: error instanceof Error ? error.name : "unknown",
+        [fields.claimToken]: null,
+        [fields.nextAttemptAt]:
+          status === "FAILED"
+            ? new Date(Date.now() + retryDelayMs(claim.attempts))
+            : null,
+        [fields.lastError]: error instanceof Error ? error.name : "unknown",
       },
     }).catch(() => {});
+  }
+
+  /**
+   * Opportunistic/periodic sweep: dispatch due or stale-claimed
+   * channels. Called rate-limited from GET /api/notifications and by
+   * the internal cron endpoint; each row/channel claim is fenced, so
+   * overlapping sweeps cannot double-send a channel claim.
+   */
+  async sweepDueOutbox(
+    options: { userId?: string; limit?: number } = {},
+  ): Promise<number> {
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - CLAIM_STALE_MS);
+    const channelDue = (channel: OutboxChannel) => {
+      const fields = CHANNEL_FIELDS[channel];
+      return {
+        OR: [
+          {
+            [fields.status]: { in: ["PENDING", "FAILED"] },
+            [fields.attempts]: { lt: MAX_CHANNEL_ATTEMPTS },
+            OR: [
+              { [fields.nextAttemptAt]: null },
+              { [fields.nextAttemptAt]: { lte: now } },
+            ],
+          },
+          {
+            [fields.status]: "CLAIMED",
+            [fields.attempts]: { lt: MAX_CHANNEL_ATTEMPTS },
+            OR: [
+              { [fields.claimedAt]: null },
+              { [fields.claimedAt]: { lt: staleBefore } },
+            ],
+          },
+        ],
+      };
+    };
+    const rows = await prisma.notificationOutbox.findMany({
+      where: {
+        ...(options.userId ? { userId: options.userId } : {}),
+        OR: [channelDue("inApp"), channelDue("email"), channelDue("push")],
+      },
+      select: { id: true },
+      take: Math.min(Math.max(options.limit ?? 20, 1), 100),
+      orderBy: { createdAt: "asc" },
+    }).catch(() => []);
+    for (const row of rows) {
+      await this.dispatchOutbox(row.id).catch(() => {});
+    }
+    return rows.length;
   }
 
   private async saveInApp(

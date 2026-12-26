@@ -6,6 +6,8 @@ import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { rubricListWhere } from '@/lib/rubric-ownership';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
+import { rubricQuestionSchema, validateRubricQuestions } from '@/lib/rubric-validation';
 
 // Validation schemas
 const createRubricSchema = z.object({
@@ -13,17 +15,8 @@ const createRubricSchema = z.object({
   description: z.string().max(2000).optional(),
   examId: z.string().max(64).optional(),
   isTemplate: z.boolean().optional().default(false),
-  questions: z.array(z.object({
-    questionId: z.string().max(32).optional(),
-    question: z.string().min(1).max(5000),
-    maxScore: z.number().int().min(1).max(1000),
-    points: z.array(z.object({
-      point: z.string().min(1).max(2000),
-      weight: z.number().min(0).max(100).default(1.0),
-      maxScore: z.number().min(0).max(1000),
-    })).max(50).optional().default([]),
-  })).min(1).max(100),
-});
+  questions: z.array(rubricQuestionSchema).min(1).max(100),
+}).strict();
 
 // GET /api/rubrics - List rubrics for the authenticated user
 export async function GET(request: NextRequest) {
@@ -126,8 +119,13 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.rubric);
+    if (bodyError) return bodyError;
     const validatedData = createRubricSchema.parse(body);
+    const rubricError = validateRubricQuestions(validatedData.questions);
+    if (rubricError) {
+      return NextResponse.json({ error: rubricError }, { status: 400 });
+    }
 
     // Calculate total marks
     const totalMarks = validatedData.questions.reduce(
@@ -146,8 +144,15 @@ export async function POST(request: NextRequest) {
     }
     const rubric = await prisma.$transaction(async (tx) => {
       if (validatedData.examId) {
+        // Lock the exam row: concurrent rubric writes serialise, so
+        // exactly one active rubric survives.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "exams"
+          WHERE "id" = ${validatedData.examId} AND "createdById" = ${session.userId}
+          FOR UPDATE`;
+        if (locked.length !== 1) throw new Error('EXAM_NOT_FOUND');
         await tx.rubric.updateMany({
-          where: { examId: validatedData.examId, isActive: true, createdById: session.userId },
+          where: { examId: validatedData.examId, isActive: true },
           data: { isActive: false },
         });
       }
@@ -196,6 +201,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (error instanceof Error && error.message === 'EXAM_NOT_FOUND') {
+      return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
+    }
     return NextResponse.json(
       { error: 'Failed to create rubric' },
       { status: 500 }

@@ -21,6 +21,7 @@ export async function clearCredentialArtifacts(
       resetToken: null,
       resetExpiresAt: null,
       pendingEmail: null,
+      pendingEmailExpiresAt: null,
       pushNotif: false,
     },
     select: { id: true },

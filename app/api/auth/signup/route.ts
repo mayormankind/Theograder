@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
@@ -15,7 +16,9 @@ export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const name = typeof body?.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
     const email = normalizeEmail(body?.email);
     if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name) || !email) {
@@ -61,7 +64,9 @@ export async function POST(request: NextRequest) {
       },
       select: { id: true, email: true, name: true },
     });
-    await emailService.sendVerificationEmail(user.email, user.name, verificationToken);
+    after(async () => {
+      await emailService.sendVerificationEmail(user.email, user.name, verificationToken).catch(() => false);
+    });
     return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 201 });
   } catch (error) {
     // Concurrent signup for the same email: generic response, no

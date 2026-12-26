@@ -1,5 +1,6 @@
 // src/app/api/results/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
@@ -8,6 +9,7 @@ import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
 import { withMissingColumnFallback } from "@/lib/db-compat";
 import { requireSameOrigin, PRIVATE_NO_STORE } from "@/lib/request-security";
 import { buildCsv } from "@/lib/security-text";
+import { finalisationBlock } from "@/lib/finalisation";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -315,9 +317,17 @@ export async function GET(request: NextRequest) {
     }
 
     if (scoreMin || scoreMax) {
+      const min = scoreMin ? Number(scoreMin) : undefined;
+      const max = scoreMax ? Number(scoreMax) : undefined;
+      if (
+        (min !== undefined && !Number.isFinite(min)) ||
+        (max !== undefined && !Number.isFinite(max))
+      ) {
+        return NextResponse.json({ error: "Invalid score filter" }, { status: 400 });
+      }
       where.totalScore = {};
-      if (scoreMin) where.totalScore.gte = parseFloat(scoreMin);
-      if (scoreMax) where.totalScore.lte = parseFloat(scoreMax);
+      if (min !== undefined) where.totalScore.gte = min;
+      if (max !== undefined) where.totalScore.lte = max;
     }
 
     if (studentId) {
@@ -328,6 +338,19 @@ export async function GET(request: NextRequest) {
 
     // If export format is requested, return all results without pagination
     if (exportFormat === "csv" || exportFormat === "pdf" || exportFormat === "json") {
+      // Never silently truncate an export: over the cap, refuse and
+      // tell the lecturer to narrow the filter (e.g. by exam).
+      const exportCount = await prisma.result.count({ where });
+      if (exportCount > 1000) {
+        return NextResponse.json(
+          {
+            error: `This export matches ${exportCount} results, over the 1000-result export limit. Filter by exam or status and export again.`,
+            code: "EXPORT_TOO_LARGE",
+            count: exportCount,
+          },
+          { status: 413 },
+        );
+      }
       if (exportFormat === "json") {
         // Missing-column fallback (PR #5 db-compat, extended for the
         // needs_review columns): the questions include selects every
@@ -342,10 +365,7 @@ export async function GET(request: NextRequest) {
             script: {
               select: {
                 id: true,
-                filename: true,
-                originalName: true,
                 studentId: true,
-                studentName: true,
                 status: true,
               },
             },
@@ -381,10 +401,7 @@ export async function GET(request: NextRequest) {
             script: {
               select: {
                 id: true,
-                filename: true,
-                originalName: true,
                 studentId: true,
-                studentName: true,
                 status: true,
               },
             },
@@ -445,7 +462,14 @@ export async function GET(request: NextRequest) {
                 : 0;
 
             // JSON export never carries full student answer text.
-            const { answer: _answer, ...questionWithoutAnswer } = q;
+            const {
+              answer: _answer,
+              breakdown: _breakdown,
+              rubricQuestion: _rubricQuestion,
+              ...questionWithoutAnswer
+            } = q as typeof q & { rubricQuestion?: unknown };
+            void _breakdown;
+            void _rubricQuestion;
             return {
               ...questionWithoutAnswer,
               answerPresent: Boolean(_answer),
@@ -482,7 +506,6 @@ export async function GET(request: NextRequest) {
             select: {
               studentId: true,
               studentName: true,
-              originalName: true,
             },
           },
           exam: {
@@ -596,7 +619,6 @@ interface ExportResult {
   script: {
     studentId: string | null;
     studentName: string | null;
-    originalName: string | null;
   };
   exam: {
     id: string;
@@ -710,7 +732,9 @@ export async function PUT(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as { status?: 'APPROVED' | 'REJECTED'; overrides?: unknown; resultIds?: unknown; acknowledgeReview?: unknown };
     const resultIds: string[] = Array.isArray(body?.resultIds)
       ? [...new Set<string>(body.resultIds.filter((id: unknown): id is string =>
           typeof id === "string" && id.length <= 64))]
@@ -730,20 +754,77 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Update results in bulk
-    const updatedResults = await prisma.result.updateMany({
-      where: {
-        id: { in: resultIds },
-        gradedById: session.userId,
+    if (status === "REJECTED") {
+      const updatedResults = await prisma.result.updateMany({
+        where: { id: { in: resultIds }, gradedById: session.userId },
+        data: { status, version: { increment: 1 } },
+      });
+      return NextResponse.json({
+        message: `Successfully rejected ${updatedResults.count} results`,
+        updatedCount: updatedResults.count,
+        blocked: [],
+      });
+    }
+    // APPROVED is gated per result: valid matric, reconciled total,
+    // and explicit acknowledgement of any needs-review flags.
+    const candidates = await prisma.result.findMany({
+      where: { id: { in: resultIds }, gradedById: session.userId },
+      select: {
+        id: true, totalScore: true,
+        script: { select: { studentId: true } },
+        questions: {
+          select: { score: true, countedInTotal: true, needsReview: true },
+        },
       },
-      data: {
-        status,
-      },
+    }).catch(async () => {
+      const rows = await prisma.result.findMany({
+        where: { id: { in: resultIds }, gradedById: session.userId },
+        select: {
+          id: true, totalScore: true,
+          script: { select: { studentId: true } },
+          questions: { select: { score: true, countedInTotal: true } },
+        },
+      });
+      return rows.map((row) => ({
+        ...row,
+        questions: row.questions.map((q) => ({ ...q, needsReview: false })),
+      }));
     });
-
+    const acknowledgeReview = body.acknowledgeReview === true;
+    const blocked: Array<{ id: string; code: string; message: string }> = [];
+    const approvable: string[] = [];
+    for (const candidate of candidates) {
+      const block = finalisationBlock({
+        studentId: candidate.script.studentId,
+        totalScore: candidate.totalScore,
+        questions: candidate.questions,
+        acknowledgeReview,
+      });
+      if (block) blocked.push({ id: candidate.id, ...block });
+      else approvable.push(candidate.id);
+    }
+    const found = new Set(candidates.map((c) => c.id));
+    for (const id of resultIds) {
+      if (!found.has(id)) {
+        blocked.push({ id, code: "NOT_FOUND", message: "Result not found or access denied." });
+      }
+    }
+    let updatedCount = 0;
+    if (approvable.length > 0) {
+      const updated = await prisma.result.updateMany({
+        where: { id: { in: approvable }, gradedById: session.userId },
+        data: {
+          status,
+          version: { increment: 1 },
+          ...(acknowledgeReview ? { reviewAcknowledgedAt: new Date() } : {}),
+        },
+      });
+      updatedCount = updated.count;
+    }
     return NextResponse.json({
-      message: `Successfully ${status.toLowerCase()} ${updatedResults.count} results`,
-      updatedCount: updatedResults.count,
+      message: `Successfully approved ${updatedCount} results`,
+      updatedCount,
+      blocked,
     });
   } catch (error) {
     console.warn("[results] update failed", { error: error instanceof Error ? error.name : "unknown" });

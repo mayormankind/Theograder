@@ -167,6 +167,7 @@ function securityHeaders(request: NextRequest, nonce: string): Record<string, st
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",
+    "media-src 'self' blob:",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -182,7 +183,7 @@ function securityHeaders(request: NextRequest, nonce: string): Record<string, st
     'Cross-Origin-Resource-Policy': 'same-origin',
   };
   if (deployed) {
-    headers['Strict-Transport-Security'] = 'max-age=31536000';
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   }
   if (
     pathname.startsWith('/api/') ||
@@ -223,12 +224,12 @@ export default async function middleware(request: NextRequest) {
   // Exact same-origin Origin on every API mutation (cookie-authenticated
   // and credential-accepting alike). Route handlers re-check as defence
   // in depth; this gate covers any handler that forgets.
-  if (pathname.startsWith('/api/') && MUTATION_METHODS.has(request.method)) {
+  if (pathname.startsWith('/api/') && pathname !== '/api/internal/outbox-sweep' && MUTATION_METHODS.has(request.method)) {
     const contentType = request.headers.get('content-type') ?? '';
     const contentLength = Number(request.headers.get('content-length') ?? '0');
     const bodyCap = contentType.includes('multipart/form-data')
-      ? 45 * 1024 * 1024
-      : 2 * 1024 * 1024;
+      ? 22 * 1024 * 1024
+      : 1024 * 1024;
     if (Number.isFinite(contentLength) && contentLength > bodyCap) {
       return withSecurityHeaders(
         request,
@@ -321,6 +322,11 @@ If you believe this is an error, contact support@theograder.com.
   // Public VAPID configuration contains no secret and the service worker
   // needs it to resubscribe after a browser push-subscription rotation.
   if (pathname === '/api/push/config' && request.method === 'GET') {
+    return nextWithNonce();
+  }
+
+  // Cron sweep authenticates with CRON_SECRET in the route handler.
+  if (pathname === '/api/internal/outbox-sweep') {
     return nextWithNonce();
   }
 

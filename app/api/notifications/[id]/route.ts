@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
@@ -14,7 +15,9 @@ export async function PATCH(
     if (session instanceof NextResponse) return session;
 
     const { id } = await params;
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const read = body?.read !== false;
 
     const result = await prisma.notification.updateMany({

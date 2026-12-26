@@ -48,6 +48,23 @@ export function aiServiceConfig(): { baseUrl: string; secret: string } {
   if (!isDeployedRuntime() && url.protocol !== "https:" && !isLocalhost) {
     throw new AiUnavailableError();
   }
+  // Host allowlist: the shared secret is only ever sent to the AI
+  // service's own host. Default is Render (where it is deployed);
+  // a custom domain must be listed exactly in
+  // AI_SERVICE_ALLOWED_HOSTS (platform/env step, comma-separated).
+  if (isDeployedRuntime() && !isLocalhost) {
+    const configured = (process.env.AI_SERVICE_ALLOWED_HOSTS ?? "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+    const allowed =
+      configured.length > 0
+        ? configured.includes(url.hostname.toLowerCase())
+        : url.hostname.toLowerCase().endsWith(".onrender.com");
+    const isIpLiteral = /^[0-9.]+$/.test(url.hostname) || url.hostname.includes(":");
+    if (!allowed || isIpLiteral) throw new AiUnavailableError();
+  }
+  if (isDeployedRuntime() && isLocalhost) throw new AiUnavailableError();
   if (isDeployedRuntime() && secret.length < 32) throw new AiUnavailableError();
   return { baseUrl: rawUrl.replace(/\/+$/, ""), secret };
 }
@@ -141,25 +158,65 @@ export async function aiFetch(
     release = await acquireAiLease(path, timeoutMs);
     if (!release) throw new AiUnavailableError(429, { retryable: true });
   }
+  let response: Response;
   try {
-    return await fetch(`${baseUrl}${path}`, {
+    response = await fetch(`${baseUrl}${path}`, {
       ...init,
       headers,
       redirect: "error",
       signal: init.signal ?? AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
+    if (release) void release();
     if (error instanceof AiUnavailableError) throw error;
     console.warn("[ai] request failed", {
       path,
       error: error instanceof Error ? error.name : "unknown",
     });
     throw new AiUnavailableError();
-  } finally {
-    // The lease covers the upstream call; body reading after return
-    // is local and capped separately.
-    if (release) void release();
   }
+  if (!release) return response;
+  if (!response.body) {
+    void release();
+    return response;
+  }
+  // Hold the lease until the body is fully consumed or cancelled:
+  // upstream generation/streaming counts against concurrency, not
+  // just time-to-headers.
+  const releaseLease = release;
+  let released = false;
+  const releaseOnce = () => {
+    if (!released) {
+      released = true;
+      void releaseLease();
+    }
+  };
+  const reader = response.body.getReader();
+  const leasedBody = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          releaseOnce();
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (error) {
+        releaseOnce();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      releaseOnce();
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+  return new Response(leasedBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 /** Read a JSON body with a streaming byte cap; oversized/invalid fail closed. */

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
@@ -23,7 +24,9 @@ export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
 
     // Token verification (signup or email change).
     if (typeof body?.token === 'string' && body.token) {
@@ -53,10 +56,29 @@ export async function POST(request: NextRequest) {
       // with a password on the same link.
       const account = await prisma.user.findUnique({
         where: { id: record.userId },
-        select: { emailVerified: true, deactivatedAt: true, passwordSetAt: true },
+        select: {
+          emailVerified: true, deactivatedAt: true, passwordSetAt: true,
+          pendingEmail: true, pendingEmailExpiresAt: true,
+        },
       });
       if (!account) {
         return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
+      if (
+        isEmailChange &&
+        (account.pendingEmail !== record.identifier ||
+          (account.pendingEmailExpiresAt &&
+            account.pendingEmailExpiresAt.getTime() <= Date.now()))
+      ) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
+      // Peek never consumes: the page asks the human to confirm, so
+      // a scanner/prefetcher rendering the page cannot burn the token.
+      if (body.peek === true) {
+        return NextResponse.json({
+          purpose: record.purpose,
+          passwordRequired: passwordRequiredAtVerification(record.purpose, account),
+        });
       }
       const newPassword = typeof body?.password === 'string' ? body.password : '';
       if (passwordRequiredAtVerification(record.purpose, account)) {
@@ -81,10 +103,15 @@ export async function POST(request: NextRequest) {
         if (consumed.count !== 1) throw new Error('TOKEN_CONSUMED');
         const current = await tx.user.findUnique({
           where: { id: record.userId! },
-          select: { id: true, email: true, name: true, role: true, pendingEmail: true, emailVerified: true, deactivatedAt: true, passwordSetAt: true },
+          select: { id: true, email: true, name: true, role: true, pendingEmail: true, pendingEmailExpiresAt: true, emailVerified: true, deactivatedAt: true, passwordSetAt: true },
         });
         if (!current) throw new Error('TOKEN_CONSUMED');
-        if (isEmailChange && current.pendingEmail !== record.identifier) {
+        if (
+          isEmailChange &&
+          (current.pendingEmail !== record.identifier ||
+            (current.pendingEmailExpiresAt &&
+              current.pendingEmailExpiresAt.getTime() <= Date.now()))
+        ) {
           throw new Error('TOKEN_CONSUMED');
         }
         if (isEmailChange) {
@@ -123,7 +150,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
       }
       if (!isEmailChange) {
-        await emailService.sendWelcomeEmail(user.email, user.name).catch(() => false);
+        after(async () => {
+          await emailService.sendWelcomeEmail(user.email, user.name).catch(() => false);
+        });
       }
       return NextResponse.json({
         message: isEmailChange
@@ -171,7 +200,9 @@ export async function POST(request: NextRequest) {
         },
       });
     });
-    await emailService.sendVerificationEmail(user.email, user.name, verificationToken);
+    after(async () => {
+      await emailService.sendVerificationEmail(user.email, user.name, verificationToken).catch(() => false);
+    });
     return generic;
   } catch (error) {
     console.error('Email verification failed', {

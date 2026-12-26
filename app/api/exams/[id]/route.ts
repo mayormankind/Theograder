@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
@@ -6,7 +7,8 @@ import { requireSameOrigin } from '@/lib/request-security';
 import { ACTIVE_RUBRIC_ORDER } from '@/lib/rubric-ownership';
 import { deleteFileFromSupabase } from '@/lib/supabase';
 import { isCanonicalScriptPath, uploadsBucket } from '@/lib/file-validation';
-import { parseExamInstruction } from '@/lib/utils/instruction-parser';
+import { parseExamInstruction, validateParsedInstruction } from '@/lib/utils/instruction-parser';
+import { requiredDenominator } from '@/lib/utils/answer-selector';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 
 const updateExamSchema = z.object({
@@ -16,7 +18,9 @@ const updateExamSchema = z.object({
   courseName: z.string().max(200).nullable().optional(),
   totalMarks: z.number().int().min(1).max(10000).optional(),
   duration: z.number().int().min(1).max(1440).nullable().optional(),
-  examDate: z.string().max(64).nullable().optional().transform(val => val ? new Date(val) : undefined),
+  examDate: z.string().max(64).nullable().optional()
+    .refine((val) => !val || !Number.isNaN(Date.parse(val)), 'Invalid exam date')
+    .transform((val) => (val === undefined ? undefined : val ? new Date(val) : null)),
   status: z.enum(['DRAFT', 'ACTIVE', 'COMPLETED', 'ARCHIVED']).optional(),
   examInstructions: z.string().max(5000).nullable().optional(),
   selectionStrategy: z.enum(['BEST_SCORE', 'FIRST_N']).optional(),
@@ -196,15 +200,51 @@ export async function PATCH(
       );
     }
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.exam);
+
+    if (bodyError) return bodyError;
     const validatedData = updateExamSchema.parse(body);
 
     const { examInstructions, selectionStrategy, ...rest } = validatedData;
 
-    // Parse instruction if provided
-    const parsedInstruction = examInstructions 
+    // Clearing instructions clears the parsed rule too; a stale
+    // rule must never keep driving totals after removal.
+    const instructionProvided = examInstructions !== undefined;
+    const parsedInstruction = examInstructions
       ? parseExamInstruction(examInstructions)
       : null;
+    const effectiveInstruction = instructionProvided
+      ? parsedInstruction
+      : validateParsedInstruction(existingExam.parsedInstruction);
+    const effectiveTotalMarks = rest.totalMarks ?? existingExam.totalMarks;
+    let selectionMaxScore: number | null | undefined;
+    if (instructionProvided || rest.totalMarks !== undefined) {
+      if (!effectiveInstruction || effectiveInstruction.type === 'ANSWER_ALL') {
+        selectionMaxScore = effectiveTotalMarks;
+      } else {
+        const activeRubric = await prisma.rubric.findFirst({
+          where: { examId: id, isActive: true },
+          select: { questions: { select: { id: true, questionId: true, maxScore: true } } },
+        }).catch(() => null);
+        selectionMaxScore = activeRubric
+          ? requiredDenominator(
+              activeRubric.questions.map((q) => ({
+                id: q.id, questionId: q.questionId, score: 0,
+                maxScore: q.maxScore, documentOrder: 0,
+              })),
+              effectiveInstruction,
+            )
+          : null;
+      }
+    }
+    const instructionData = instructionProvided
+      ? {
+          examInstructions: examInstructions || null,
+          parsedInstruction: parsedInstruction
+            ? JSON.parse(JSON.stringify(parsedInstruction))
+            : null,
+        }
+      : {};
 
     // The update reads the updated row back, so it also fails on the
     // unmigrated live DB. Retry without the missing column.
@@ -214,8 +254,8 @@ export async function PATCH(
           where: { id: id, createdById: session.userId },
           data: {
             ...rest,
-            ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
-            ...(parsedInstruction !== null && { parsedInstruction: JSON.parse(JSON.stringify(parsedInstruction)) }),
+            ...instructionData,
+            ...(selectionMaxScore !== undefined ? { selectionMaxScore } : {}),
             ...(selectionStrategy !== undefined && { selectionStrategy }),
           },
           include: {
@@ -232,8 +272,7 @@ export async function PATCH(
           where: { id: id, createdById: session.userId },
           data: {
             ...rest,
-            ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
-            ...(parsedInstruction !== null && { parsedInstruction: JSON.parse(JSON.stringify(parsedInstruction)) }),
+            ...instructionData,
             ...(selectionStrategy !== undefined && { selectionStrategy }),
           },
           omit: { selectionMaxScore: true },
@@ -251,7 +290,10 @@ export async function PATCH(
       "exams.selectionMaxScore",
     );
 
-    return NextResponse.json(updatedExam);
+    return NextResponse.json({
+      ...updatedExam,
+      instructionWarning: parsedInstruction?.warning ?? null,
+    });
   } catch (error) {
     console.warn('[exams] updating exam failed', { error: error instanceof Error ? error.name : 'unknown' });
     
@@ -318,19 +360,34 @@ export async function DELETE(
       where: { examId: id },
       select: { filePath: true },
     });
+    await prisma.notificationOutbox.deleteMany({ where: { examId: id } }).catch(() => ({ count: 0 }));
     await prisma.$transaction(async (tx) => {
+      await tx.gradingBatchAttempt.deleteMany({ where: { examId: id } });
       await tx.result.deleteMany({ where: { examId: id } });
       await tx.script.deleteMany({ where: { examId: id } });
+      // Non-owned rubrics are detached, never deleted or left
+      // blocking the exam delete on a foreign key.
+      await tx.rubric.updateMany({
+        where: { examId: id, createdById: { not: session.userId } },
+        data: { examId: null, isActive: false },
+      });
       await tx.rubric.deleteMany({ where: { examId: id, createdById: session.userId } });
       await tx.exam.deleteMany({ where: { id, createdById: session.userId } });
     });
+    let storageCleanupFailed = 0;
     for (const script of scripts) {
       if (isCanonicalScriptPath(script.filePath, session.userId!, id)) {
-        await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
+        const ok = await deleteFileFromSupabase(uploadsBucket(), script.filePath)
+          .then(() => true)
+          .catch(() => false);
+        if (!ok) storageCleanupFailed += 1;
       }
     }
     return NextResponse.json({
-      message: 'Exam deleted successfully',
+      message: storageCleanupFailed
+        ? 'Exam deleted, but some uploaded files could not be removed from storage.'
+        : 'Exam deleted successfully',
+      storageCleanupFailed,
     });
   } catch (error) {
     console.warn('[exams] deleting exam failed', { error: error instanceof Error ? error.name : 'unknown' });

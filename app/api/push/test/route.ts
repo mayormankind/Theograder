@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
@@ -18,7 +19,9 @@ export async function POST(request: NextRequest) {
   if (!getPushConfig().configured) {
     return NextResponse.json({ error: "Push notifications are unavailable." }, { status: 503 });
   }
-  const body = await request.json().catch(() => ({}));
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+  if (bodyError) return bodyError;
+  const body = (rawBody ?? {}) as Record<string, unknown>;
   if (!isAllowedPushEndpoint(body?.endpoint)) {
     return NextResponse.json({ error: "Enable push on this device first." }, { status: 400 });
   }

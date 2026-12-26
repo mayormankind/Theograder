@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
@@ -47,8 +48,10 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json();
-    const dismissed = body?.dismissed === true;
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+
+    if (bodyError) return bodyError;
+    const dismissed = (body as { dismissed?: unknown } | null)?.dismissed === true;
 
     await prisma.user.update({
       where: { id: session.userId },

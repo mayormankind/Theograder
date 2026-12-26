@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
-import { logActivity } from '@/lib/services/activity-log';
+import { sanitizeActivityMetadata } from '@/lib/services/activity-log';
+import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
+import { requiredDenominator } from '@/lib/utils/answer-selector';
+import { finalisationBlock } from '@/lib/finalisation';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 import { selectAnswers } from '@/lib/utils/answer-selector';
 import type { ParsedInstruction } from '@/lib/utils/instruction-parser';
@@ -15,16 +19,18 @@ import {
 
 const updateResultSchema = z.object({
   status: z.enum(['PENDING', 'REVIEWED', 'APPROVED', 'REJECTED']).optional(),
-  feedback: z.string().optional(),
+  feedback: z.string().max(2000).optional(),
+  acknowledgeReview: z.boolean().optional(),
+  expectedVersion: z.number().int().min(1).optional(),
   // Required whenever questionOverrides are present: every manual score
   // change must be justified for the audit trail.
-  reason: z.string().min(1, 'Reason is required when overriding scores').optional(),
+  reason: z.string().trim().min(1).max(1000).optional(),
   questionOverrides: z.array(z.object({
-    questionId: z.string(),
-    score: z.number(),
-    feedback: z.string().optional(),
-  })).optional(),
-}).refine(
+    questionId: z.string().trim().min(1).max(32),
+    score: z.number().finite(),
+    feedback: z.string().max(2000).optional(),
+  })).max(100).optional(),
+}).strict().refine(
   (data) =>
     !(data.questionOverrides && data.questionOverrides.length > 0) ||
     (data.reason !== undefined && data.reason.trim().length > 0),
@@ -195,6 +201,7 @@ export async function PUT(
               questions: {
                 orderBy: { questionId: 'asc' },
               },
+              script: { select: { studentId: true } },
               exam: {
                 select: {
                   parsedInstruction: true,
@@ -220,6 +227,7 @@ export async function PUT(
                     },
                     orderBy: { questionId: 'asc' },
                   },
+                  script: { select: { studentId: true } },
                   exam: {
                     select: {
                       parsedInstruction: true,
@@ -251,7 +259,9 @@ export async function PUT(
       );
     }
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+
+    if (bodyError) return bodyError;
     const validatedData = updateResultSchema.parse(body);
 
     // Validate overrides up front: every override must target a known
@@ -266,7 +276,15 @@ export async function PUT(
     }[] = [];
 
     if (validatedData.questionOverrides && validatedData.questionOverrides.length > 0) {
+      const seenQuestions = new Set<string>();
       for (const override of validatedData.questionOverrides) {
+        if (seenQuestions.has(override.questionId)) {
+          return NextResponse.json(
+            { error: `Duplicate override for question: ${override.questionId}` },
+            { status: 400 },
+          );
+        }
+        seenQuestions.add(override.questionId);
         const questionResult = existingResult.questions.find(
           q => q.questionId === override.questionId
         );
@@ -308,16 +326,16 @@ export async function PUT(
     // earns a place, and the lowest counted answer drops out. If it
     // still does not earn a place, its new score is saved, it stays
     // visible as not counted, and selectionNote says so plainly.
-    const rawInstruction = existingResult.exam?.parsedInstruction as
-      | Partial<ParsedInstruction>
-      | null
-      | undefined;
-    const instruction: ParsedInstruction | null =
-      rawInstruction &&
-      typeof rawInstruction.type === 'string' &&
-      typeof rawInstruction.choiceCount === 'number'
-        ? (rawInstruction as ParsedInstruction)
-        : null;
+    const rawInstruction = existingResult.exam?.parsedInstruction;
+    const instruction: ParsedInstruction | null = rawInstruction
+      ? validateParsedInstruction(rawInstruction)
+      : null;
+    if (rawInstruction && !instruction && overrideDetails.length > 0) {
+      return NextResponse.json(
+        { error: 'This exam has an invalid answer-selection rule, so the correction cannot be applied safely. The score was not changed.' },
+        { status: 400 },
+      );
+    }
     const strategy =
       existingResult.exam?.selectionStrategy === 'FIRST_N'
         ? 'FIRST_N'
@@ -386,6 +404,43 @@ export async function PUT(
         );
       }
       selectionNote = notes.length > 0 ? notes.join(' ') : null;
+    }
+
+    if (validatedData.status === 'APPROVED') {
+      const prospectiveTotal = overrideDetails.length > 0
+        ? sumCountedScores(
+            existingResult.questions.map((q) => ({
+              score: newScores.get(q.id) ?? q.score,
+              countedInTotal: countedIds ? countedIds.has(q.id) : q.countedInTotal,
+            })),
+          )
+        : existingResult.totalScore;
+      const block = finalisationBlock({
+        studentId: existingResult.script?.studentId,
+        totalScore: prospectiveTotal,
+        questions: existingResult.questions.map((q) => ({
+          score: newScores.get(q.id) ?? q.score,
+          countedInTotal: countedIds ? countedIds.has(q.id) : q.countedInTotal,
+          needsReview: q.needsReview,
+        })),
+        acknowledgeReview: validatedData.acknowledgeReview === true,
+      });
+      if (block) {
+        return NextResponse.json(
+          { error: block.message, code: block.code },
+          { status: 409 },
+        );
+      }
+    }
+    if (
+      validatedData.expectedVersion !== undefined &&
+      existingResult.version !== undefined &&
+      validatedData.expectedVersion !== existingResult.version
+    ) {
+      return NextResponse.json(
+        { error: 'This result changed since you opened it. Reload and try again.', code: 'RESULT_VERSION_CONFLICT' },
+        { status: 409 },
+      );
     }
 
     const isCountedAfter = (q: (typeof existingResult.questions)[number]) =>
@@ -475,11 +530,44 @@ export async function PUT(
       // between questions worth different marks).
       const maxScore = countedSetChanged
         ? round2(
-            existingResult.questions
-              .filter((q) => isCountedAfter(q))
-              .reduce((sum, q) => sum + q.maxScore, 0),
+            instruction
+              ? requiredDenominator(
+                  existingResult.questions.map((q) => ({
+                    id: q.id, questionId: q.questionId,
+                    score: newScores.get(q.id) ?? q.score,
+                    maxScore: q.maxScore, documentOrder: 0,
+                  })),
+                  instruction,
+                )
+              : existingResult.questions.reduce(
+                  (sum, q) => sum + q.maxScore,
+                  0,
+                ),
           )
         : existingResult.maxScore;
+
+      // Audit rows commit or roll back with the override itself.
+      for (const detail of overrideDetails) {
+        await tx.activityLog.create({
+          data: {
+            userId: session.userId!,
+            action: 'RESULT_OVERRIDDEN',
+            resource: 'RESULT',
+            resourceId: id,
+            metadata: sanitizeActivityMetadata({
+              reason: validatedData.reason,
+              questionId: detail.questionId,
+              previousScore: detail.previousScore,
+              newScore: detail.newScore,
+              countedInTotal: countedIds
+                ? countedIds.has(detail.questionResultId)
+                : existingResult.questions.find(
+                    (q) => q.id === detail.questionResultId,
+                  )?.countedInTotal ?? false,
+            }) as never,
+          },
+        });
+      }
 
       const questionsInclude = tolerant
         ? {
@@ -515,6 +603,11 @@ export async function PUT(
           feedback: validatedData.feedback,
           totalScore,
           maxScore,
+          version: { increment: 1 },
+          ...(validatedData.status === 'APPROVED' &&
+          validatedData.acknowledgeReview === true
+            ? { reviewAcknowledgedAt: new Date() }
+            : {}),
         },
         include: {
           questions: questionsInclude,
@@ -540,39 +633,6 @@ export async function PUT(
       'question_results.attempted, question_results.answerFound, ' +
         'question_results.needs_review, question_results.review_reason',
     );
-
-    // Audit-log every override with its reason and before/after scores.
-    for (const detail of overrideDetails) {
-      await logActivity({
-        userId: session.userId,
-        action: 'RESULT_OVERRIDDEN',
-        resource: 'RESULT',
-        resourceId: id,
-        metadata: {
-          reason: validatedData.reason,
-          questionId: detail.questionId,
-          previousScore: detail.previousScore,
-          newScore: detail.newScore,
-          countedInTotal: countedIds
-            ? countedIds.has(detail.questionResultId)
-            : existingResult.questions.find(
-                (q) => q.id === detail.questionResultId,
-              )?.countedInTotal,
-          selectionNote,
-        },
-      });
-    }
-
-    // Log recent activity
-    await prisma.activityLog.create({
-      data: {
-        userId: session.userId,
-        action: 'REVIEWED',
-        resource: 'RESULT',
-        resourceId: id,
-        metadata: { status: validatedData.status || existingResult.status },
-      },
-    }).catch(err => console.warn('[results] activity log failed', { error: err instanceof Error ? err.name : 'unknown' }));
 
     return NextResponse.json({ ...updatedResult, selectionNote });
   } catch (error) {

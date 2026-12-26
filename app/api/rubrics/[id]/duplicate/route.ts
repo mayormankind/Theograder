@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
 
 export async function POST(
   request: NextRequest,
@@ -30,7 +31,9 @@ export async function POST(
         { status: 409 },
       );
     }
-    const body = await request.json().catch(() => ({}));
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as { title?: unknown };
     const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '';
     const { id } = await params;
 

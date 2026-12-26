@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin, truncatedUserAgent } from "@/lib/request-security";
@@ -22,7 +23,9 @@ export async function POST(request: NextRequest) {
     limit: 30, windowSeconds: 60 * 60,
   });
   if (!limited.allowed) return rateLimitedResponse(limited);
-  const body = await request.json().catch(() => null);
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+  if (bodyError) return bodyError;
+  const body = (rawBody ?? {}) as Record<string, unknown>;
   const validated = validatePushSubscriptionInput(body?.subscription ?? body);
   if (!validated) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
@@ -49,6 +52,8 @@ export async function POST(request: NextRequest) {
       proofOldEndpoint: isAllowedPushEndpoint(body?.oldEndpoint)
         ? body.oldEndpoint
         : undefined,
+      challengeId: typeof body?.challengeId === "string" ? body.challengeId.slice(0, 64) : undefined,
+      challengeCode: typeof body?.challengeCode === "string" ? body.challengeCode.slice(0, 12) : undefined,
     });
     return NextResponse.json({ subscribed: true, subscriptionId: subscription.id });
   } catch (error) {
@@ -57,7 +62,10 @@ export async function POST(request: NextRequest) {
     }
     if (error instanceof PushOwnershipError || error instanceof PushCapError) {
       return NextResponse.json(
-        { error: "This device could not be moved. Enable notifications again from Settings." },
+        {
+          error: "This device could not be moved. Enable notifications again from Settings.",
+          code: error instanceof PushOwnershipError ? "PUSH_PROOF_REQUIRED" : undefined,
+        },
         { status: 409 },
       );
     }

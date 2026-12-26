@@ -2,9 +2,10 @@
 
 This branch is a **preview** change. Do not merge or deploy it to
 production until every gate below is done and the branch has been
-re-audited. The migration in
-`prisma/migrations/20261226173800_add_push_and_auth_sessions/` is
-**unapplied**; several features fail closed (503/500) until it runs.
+re-audited. The migrations in
+`prisma/migrations/20261226173800_add_push_and_auth_sessions/` and
+`prisma/migrations/20261226210000_security_round3/` are **unapplied**;
+several features fail closed (503/500) until they run.
 
 ## 1. Environment isolation (platform gate)
 
@@ -39,6 +40,10 @@ any further preview testing with signed-in accounts:
 - [ ] `AI_SERVICE_URL` is HTTPS, server-side only, and never a
       `NEXT_PUBLIC_` variable. The secret is sent only in the
       `x-theograder-ai-secret` header from the server.
+- [ ] AI host allowlist: by default the frontend only sends the
+      secret to a `*.onrender.com` host. If the AI service moves to a
+      custom domain, set `AI_SERVICE_ALLOWED_HOSTS` to the exact
+      hostname(s), comma-separated, in the same change window.
 
 ## 3. Supabase storage buckets (platform gate)
 
@@ -78,6 +83,16 @@ SELECT lower("email"), COUNT(*) FROM users GROUP BY 1 HAVING COUNT(*) > 1;
 -- Multiple rubrics per exam (backfill picks earliest created):
 SELECT "examId", COUNT(*) FROM rubrics
  WHERE "examId" IS NOT NULL GROUP BY 1 HAVING COUNT(*) > 1;
+-- Round 3: duplicate current results per script block the unique index:
+SELECT "scriptId", COUNT(*) FROM results GROUP BY 1 HAVING COUNT(*) > 1;
+-- Round 3: overlapping open batches over one script:
+SELECT script_id, COUNT(*) FROM (
+  SELECT unnest("expectedScriptIds") AS script_id
+  FROM grading_batches WHERE state = 'OPEN'
+) s GROUP BY 1 HAVING COUNT(*) > 1;
+-- Round 3: pending-email duplicates / stale claims:
+SELECT "pendingEmail", COUNT(*) FROM users
+ WHERE "pendingEmail" IS NOT NULL GROUP BY 1 HAVING COUNT(*) > 1;
 ```
 
 - [ ] Take a backup / confirm PITR restore point.
@@ -97,9 +112,22 @@ SELECT "examId", COUNT(*) FROM rubrics
 - [ ] Verify RLS: every table in `public` has RLS enabled, no
       policies for `anon`/`authenticated`, and grants revoked.
       Prisma (table owner) and the service role bypass RLS by design.
+      Round 3 also revokes public sequences/functions and sets
+      default privileges for future objects; verify on the isolated
+      Preview database first that no extension/platform function the
+      app needs was revoked.
+- [ ] Never edit an applied migration: Prisma checksum verification
+      will fail. Ship corrections as a new migration.
+- [ ] Round-3 backfills: pending-email expiry from the live
+      EMAIL_CHANGE token (no live token = claim cleared), per-channel
+      outbox retry times from the legacy shared fields, legacy
+      CLAIMED channels become FAILED (no per-channel token existed),
+      batch membership rows from `expectedScriptIds`, expired open
+      batches become `EXPIRED_INCOMPLETE`.
 - [ ] Rollback = restore the backup/PITR point. Dropping the new
       tables/columns instead loses sessions, push subscriptions,
-      intents, batches and rate-limit state; everyone signs in again.
+      intents, batches, rate-limit state and all round-3 fencing
+      state; everyone signs in again.
 
 ## 5. Push / VAPID (platform gate)
 
@@ -131,14 +159,24 @@ SELECT "examId", COUNT(*) FROM rubrics
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 notes
+## 8. Round-2 / round-3 notes
 
 - Batch summaries use a per-channel notification outbox
   (`notification_outbox`): batch close and the outbox row commit
   together; retrying a closed batch completes only unfinished
-  channels. Schedule a periodic retry sweep for rows with
-  `nextAttemptAt` due if a channel must complete without a client
-  retry.
+  channels. Each channel now has its own claim token, claim time,
+  next-attempt time and error, so channels retry independently and
+  stale claims are recoverable. Delivery is **at-least-once** for
+  email and push: SMTP and push services cannot join our database
+  transaction, so a crash after send but before recording can
+  re-send. The in-app copy is deduplicated. Do not describe email
+  or push delivery as exactly-once.
+- [ ] Schedule the outbox sweep: `POST /api/internal/outbox-sweep`
+      with `Authorization: Bearer <CRON_SECRET>` (at least 32
+      characters, set in Vercel env and the scheduler). The endpoint
+      existing does not mean a cron is configured. Until scheduled,
+      sweeps happen opportunistically on the notifications list
+      (rate-limited) and on batch-summary retry.
 - Global AI concurrency is capped by `ai_leases` (4 concurrent
   expensive calls) plus a global daily call cap in
   `rate_limit_buckets`; tune in `lib/ai-service.ts` if the AI service

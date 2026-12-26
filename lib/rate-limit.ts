@@ -43,22 +43,49 @@ export async function consumeRateLimit(input: {
   const expiresAt = new Date(windowStart.getTime() + input.windowSeconds * 1000);
   const retryAfterSeconds = Math.max(1, Math.ceil((expiresAt.getTime() - now) / 1000));
   try {
-    for (const identifier of input.identifiers) {
-      const keyHash = hashRateLimitKey(input.action, identifier);
-      const rows = await prisma.$queryRaw<Array<{ count: number }>>`
-        INSERT INTO "rate_limit_buckets"
-          ("id", "action", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
-        VALUES
-          (${crypto.randomUUID()}, ${input.action}, ${keyHash}, ${windowStart},
-           ${amount}, ${expiresAt}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        ON CONFLICT ("action", "keyHash", "windowStart") DO UPDATE
-          SET "count" = "rate_limit_buckets"."count" + ${amount},
-              "updatedAt" = CURRENT_TIMESTAMP
-          WHERE "rate_limit_buckets"."count" + ${amount} <= ${input.limit}
-        RETURNING "count"`;
-      if (rows.length === 0) {
-        return { allowed: false, retryAfterSeconds };
+    // All identifiers are consumed atomically or none are: a request
+    // blocked by the IP bucket must not burn the account bucket (and
+    // vice versa), otherwise an attacker can extend a victim's
+    // lockout with requests that were never allowed. Bucket rows are
+    // locked in sorted key order to avoid deadlocks.
+    const keyHashes = [
+      ...new Set(
+        input.identifiers.map((identifier) =>
+          hashRateLimitKey(input.action, identifier),
+        ),
+      ),
+    ].sort();
+    const allowed = await prisma.$transaction(async (tx) => {
+      for (const keyHash of keyHashes) {
+        await tx.$executeRaw`
+          INSERT INTO "rate_limit_buckets"
+            ("id", "action", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
+          VALUES
+            (${crypto.randomUUID()}, ${input.action}, ${keyHash}, ${windowStart},
+             0, ${expiresAt}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          ON CONFLICT ("action", "keyHash", "windowStart") DO NOTHING`;
       }
+      const rows = await tx.$queryRaw<Array<{ keyHash: string; count: number }>>`
+        SELECT "keyHash", "count" FROM "rate_limit_buckets"
+        WHERE "action" = ${input.action}
+          AND "windowStart" = ${windowStart}
+          AND "keyHash" = ANY(${keyHashes})
+        ORDER BY "keyHash"
+        FOR UPDATE`;
+      if (rows.length !== keyHashes.length) return false;
+      if (rows.some((row) => row.count + amount > input.limit)) return false;
+      for (const keyHash of keyHashes) {
+        await tx.$executeRaw`
+          UPDATE "rate_limit_buckets"
+          SET "count" = "count" + ${amount}, "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "action" = ${input.action}
+            AND "keyHash" = ${keyHash}
+            AND "windowStart" = ${windowStart}`;
+      }
+      return true;
+    });
+    if (!allowed) {
+      return { allowed: false, retryAfterSeconds };
     }
     // Opportunistic cleanup of expired buckets (sampled, indexed).
     if (Math.random() < 0.02) {

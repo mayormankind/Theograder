@@ -5,25 +5,19 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { rubricVisibleWhere } from '@/lib/rubric-ownership';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
+import { rubricQuestionSchema, validateRubricQuestions } from '@/lib/rubric-validation';
 
 const updateRubricSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().max(2000).nullable().optional(),
   examId: z.string().max(64).nullable().optional(),
   isTemplate: z.boolean().optional(),
-  questions: z.array(z.object({
-    id: z.string().max(64).optional(),
-    questionId: z.string().max(32).optional(),
-    question: z.string().min(1).max(5000),
-    maxScore: z.number().int().min(1).max(1000),
-    points: z.array(z.object({
-      id: z.string().max(64).optional(),
-      point: z.string().min(1).max(2000),
-      weight: z.number().min(0).max(100).default(1.0),
-      maxScore: z.number().min(0).max(1000),
-    })).max(50).optional().default([]),
-  })).max(100).optional(),
-});
+  // Optimistic concurrency: clients that read a rubric send the
+  // version they saw; a stale edit is refused instead of clobbering.
+  expectedVersion: z.number().int().min(1).optional(),
+  questions: z.array(rubricQuestionSchema).min(1).max(100).optional(),
+}).strict();
 
 // GET /api/rubrics/[id] - Get a single rubric
 export async function GET(
@@ -111,8 +105,24 @@ export async function PUT(
       );
     }
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.rubric);
+    if (bodyError) return bodyError;
     const validatedData = updateRubricSchema.parse(body);
+    if (validatedData.questions) {
+      const rubricError = validateRubricQuestions(validatedData.questions);
+      if (rubricError) {
+        return NextResponse.json({ error: rubricError }, { status: 400 });
+      }
+    }
+    if (
+      validatedData.expectedVersion !== undefined &&
+      validatedData.expectedVersion !== existingRubric.version
+    ) {
+      return NextResponse.json(
+        { error: 'This rubric changed since you opened it. Reload and try again.', code: 'RUBRIC_VERSION_CONFLICT' },
+        { status: 409 },
+      );
+    }
     if (validatedData.examId) {
       const exam = await prisma.exam.findFirst({
         where: { id: validatedData.examId, createdById: session.userId },
@@ -134,6 +144,26 @@ export async function PUT(
     // deactivation of the exam's previous active rubric, and this
     // rubric's update/activation either all commit or none do.
     const updatedRubric = await prisma.$transaction(async (tx) => {
+      if (targetExamId) {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "exams"
+          WHERE "id" = ${targetExamId} AND "createdById" = ${session.userId}
+          FOR UPDATE`;
+        if (locked.length !== 1) throw new Error('EXAM_NOT_FOUND');
+      }
+      // Re-read inside the transaction and fence on version so two
+      // concurrent edits cannot both apply.
+      const current = await tx.rubric.findFirst({
+        where: { id, createdById: session.userId },
+        select: { id: true, version: true, examId: true, isActive: true },
+      });
+      if (!current) throw new Error('RUBRIC_NOT_FOUND');
+      if (
+        validatedData.expectedVersion !== undefined &&
+        current.version !== validatedData.expectedVersion
+      ) {
+        throw new Error('RUBRIC_VERSION_CONFLICT');
+      }
       // Graded rubric questions are FK-referenced by QuestionResult
       // rows and cannot be deleted. Version instead: the graded
       // rubric is detached as a previous version and a fresh rubric
@@ -148,11 +178,11 @@ export async function PUT(
       }
 
       if (targetExamId) {
+        // Deactivate every other active rubric for the exam (any
+        // owner); this rubric is activated below, so the exam ends
+        // with exactly one active rubric.
         await tx.rubric.updateMany({
-          where: {
-            examId: targetExamId, isActive: true, id: { not: id },
-            createdById: session.userId,
-          },
+          where: { examId: targetExamId, isActive: true, id: { not: id } },
           data: { isActive: false },
         });
       }
@@ -178,6 +208,7 @@ export async function PUT(
             totalMarks: totalMarks ?? existingRubric.totalMarks,
             isTemplate: validatedData.isTemplate ?? existingRubric.isTemplate,
             isActive: Boolean(targetExamId),
+            version: existingRubric.version + 1,
             examId: targetExamId,
             createdById: session.userId!,
             questions: {
@@ -234,10 +265,11 @@ export async function PUT(
           title: validatedData.title,
           description: validatedData.description,
           isTemplate: validatedData.isTemplate,
+          version: { increment: 1 },
           ...(totalMarks !== undefined ? { totalMarks } : {}),
-          ...(validatedData.examId !== undefined
-            ? { isActive: Boolean(validatedData.examId) }
-            : {}),
+          // Editing a rubric linked to an exam makes it the active
+          // one; detaching deactivates it. Never zero actives.
+          isActive: Boolean(targetExamId),
           ...(validatedData.examId !== undefined && {
             exam: validatedData.examId
               ? { connect: { id: validatedData.examId } }
@@ -255,6 +287,15 @@ export async function PUT(
     console.warn('[rubrics] updating rubric failed', { error: error instanceof Error ? error.name : 'unknown' });
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation failed' }, { status: 400 });
+    }
+    if (error instanceof Error && error.message === 'RUBRIC_VERSION_CONFLICT') {
+      return NextResponse.json(
+        { error: 'This rubric changed since you opened it. Reload and try again.', code: 'RUBRIC_VERSION_CONFLICT' },
+        { status: 409 },
+      );
+    }
+    if (error instanceof Error && (error.message === 'EXAM_NOT_FOUND' || error.message === 'RUBRIC_NOT_FOUND')) {
+      return NextResponse.json({ error: 'Rubric or exam not found or access denied' }, { status: 404 });
     }
     const code = (error as { code?: unknown })?.code;
     if (code === 'P2003' || code === 'P2014') {
@@ -309,7 +350,16 @@ export async function DELETE(
     try {
       await prisma.rubric.delete({ where: { id: id } });
     } catch (error) {
-      const code = (error as { code?: unknown })?.code;
+      if (error instanceof Error && error.message === 'RUBRIC_VERSION_CONFLICT') {
+      return NextResponse.json(
+        { error: 'This rubric changed since you opened it. Reload and try again.', code: 'RUBRIC_VERSION_CONFLICT' },
+        { status: 409 },
+      );
+    }
+    if (error instanceof Error && (error.message === 'EXAM_NOT_FOUND' || error.message === 'RUBRIC_NOT_FOUND')) {
+      return NextResponse.json({ error: 'Rubric or exam not found or access denied' }, { status: 404 });
+    }
+    const code = (error as { code?: unknown })?.code;
       if (code === 'P2003' || code === 'P2014') {
         return NextResponse.json(
           { error: 'This rubric has graded results and cannot be deleted' },

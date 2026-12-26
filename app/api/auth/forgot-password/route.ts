@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
@@ -15,7 +16,9 @@ export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const email = normalizeEmail(body?.email);
     if (!email) {
       return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
@@ -44,13 +47,19 @@ export async function POST(request: NextRequest) {
       data: { resetToken: hashed, resetExpiresAt: new Date(Date.now() + 30 * 60 * 1000) },
       select: { id: true },
     });
-    const emailSent = await emailService.sendPasswordResetEmail(user.email, user.name, resetToken);
-    if (!emailSent) {
-      await prisma.user.updateMany({
-        where: { id: user.id, resetToken: hashed },
-        data: { resetToken: null, resetExpiresAt: null },
-      }).catch(() => {});
-    }
+    // SMTP runs after the generic response: awaiting it only for
+    // existing accounts would enumerate emails by timing.
+    after(async () => {
+      const emailSent = await emailService
+        .sendPasswordResetEmail(user.email, user.name, resetToken)
+        .catch(() => false);
+      if (!emailSent) {
+        await prisma.user.updateMany({
+          where: { id: user.id, resetToken: hashed },
+          data: { resetToken: null, resetExpiresAt: null },
+        }).catch(() => {});
+      }
+    });
     return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 200 });
   } catch (error) {
     console.error('Forgot password failed', { error: error instanceof Error ? error.name : 'unknown' });
@@ -62,7 +71,9 @@ export async function PUT(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const token = typeof body?.token === 'string' ? body.token : '';
     const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
     if (!token || token.length > 256 || newPassword.length < 8 || newPassword.length > 128) {

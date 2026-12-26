@@ -18,6 +18,7 @@ function VerifyEmailContent() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [confirmNeeded, setConfirmNeeded] = useState(false);
 
   useEffect(() => {
     const tokenParam = searchParams.get("token");
@@ -25,24 +26,21 @@ function VerifyEmailContent() {
     if (emailParam) setEmail(emailParam);
     if (tokenParam) {
       setToken(tokenParam);
-      // Try verification first: email-change and already-password-set
-      // accounts complete immediately; first verification returns
-      // PASSWORD_REQUIRED without consuming the token.
+      // Peek only: never consume on page load, so a mail scanner or
+      // prefetcher rendering this page cannot burn the token. The
+      // human confirms explicitly below.
       (async () => {
         setLoading(true);
         try {
           const response = await fetch("/api/auth/verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: tokenParam }),
+            body: JSON.stringify({ token: tokenParam, peek: true }),
           });
           const data = await response.json();
           if (response.ok) {
-            setSuccess(data.message);
-            setIsVerified(true);
-            setTimeout(() => router.push("/auth/login"), 3000);
-          } else if (data.code === "PASSWORD_REQUIRED") {
-            setPasswordNeeded(true);
+            if (data.passwordRequired) setPasswordNeeded(true);
+            else setConfirmNeeded(true);
           } else {
             setError(data.error || "Verification failed");
           }
@@ -54,6 +52,35 @@ function VerifyEmailContent() {
       })();
     }
   }, [searchParams, router]);
+
+  const confirmVerification = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (data.code === "PASSWORD_REQUIRED") {
+          setConfirmNeeded(false);
+          setPasswordNeeded(true);
+          return;
+        }
+        setError(data.error || "Verification failed");
+        return;
+      }
+      setSuccess(data.message);
+      setIsVerified(true);
+      setTimeout(() => router.push("/auth/login"), 3000);
+    } catch {
+      setError("An unexpected error occurred. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const verifyWithPassword = async () => {
     if (password.length < 8) {
@@ -176,6 +203,19 @@ function VerifyEmailContent() {
       {success && (
         <div className="alert alert-success">
           <span>{success}</span>
+        </div>
+      )}
+
+      {!isVerified && token && confirmNeeded && (
+        <div className="verify-actions">
+          <p>Confirm to finish verifying this email address.</p>
+          <button
+            className="btn-submit"
+            onClick={confirmVerification}
+            disabled={loading}
+          >
+            {loading ? "Verifying..." : "Confirm verification"}
+          </button>
         </div>
       )}
 

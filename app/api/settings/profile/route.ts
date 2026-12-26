@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -42,7 +43,7 @@ export async function PUT(request: NextRequest) {
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    const validated = updateProfileSchema.parse(await request.json());
+    const validated = updateProfileSchema.parse(await readJsonWithCap(request, JSON_BODY_CAPS.small).then((r) => { if (r.error) throw Object.assign(new Error('BODY'), { response: r.error }); return r.body; }));
     if (validated.name && /[\u0000-\u001f\u007f]/.test(validated.name)) {
       return NextResponse.json({ error: 'Invalid name' }, { status: 400 });
     }
@@ -84,6 +85,15 @@ export async function PUT(request: NextRequest) {
       if (!valid) {
         return NextResponse.json({ error: 'Current password is incorrect' }, { status: 400 });
       }
+      // An expired pending claim no longer squats the address.
+      await prisma.user.updateMany({
+        where: {
+          pendingEmail: newEmail,
+          id: { not: current.id },
+          pendingEmailExpiresAt: { lte: new Date() },
+        },
+        data: { pendingEmail: null, pendingEmailExpiresAt: null },
+      }).catch(() => {});
       const existing = await prisma.user.findFirst({
         where: {
           OR: [{ email: newEmail }, { pendingEmail: newEmail }],
@@ -100,6 +110,7 @@ export async function PUT(request: NextRequest) {
           where: { id: current.id },
           data: {
             pendingEmail: newEmail,
+            pendingEmailExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
             ...(validated.name ? { name: validated.name } : {}),
             // Clear other credential artifacts so an old reset/OTP
             // cannot race the email change.
@@ -119,8 +130,10 @@ export async function PUT(request: NextRequest) {
           },
         });
       });
-      await emailService.sendVerificationEmail(newEmail, current.name, token);
-      await emailService.sendEmailChangeNotice(current.email, current.name, newEmail);
+      after(async () => {
+        await emailService.sendVerificationEmail(newEmail, current.name, token).catch(() => false);
+        await emailService.sendEmailChangeNotice(current.email, current.name, newEmail).catch(() => false);
+      });
       return NextResponse.json({
         message: 'Verification link sent to your new email. Your current email stays active until you verify.',
         pendingEmail: newEmail,

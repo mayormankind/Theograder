@@ -1,4 +1,5 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
+import { normalizeEmail } from '@/lib/auth-tokens';
 import { escapeHtml } from '@/lib/security-text';
 
 export interface EmailOptions {
@@ -22,9 +23,9 @@ function appBaseUrl(): string {
 }
 
 class EmailService {
-  private transporter: nodemailer.Transporter | null = null;
+  private transporter: Transporter | null = null;
 
-  private getTransporter(): nodemailer.Transporter {
+  private getTransporter(): Transporter {
     if (this.transporter) return this.transporter;
     this.transporter = nodemailer.createTransport({
       service: 'gmail',
@@ -32,16 +33,31 @@ class EmailService {
         user: process.env.SMTP_USER,
         pass: process.env.SMTP_PASS,
       },
-    });
+      // Never let message content reach the filesystem or network:
+      // no file/URL attachments, no data-URL attachment expansion,
+      // and TLS certificates are always verified.
+      disableFileAccess: true,
+      disableUrlAccess: true,
+      attachDataUrls: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    } as Parameters<typeof nodemailer.createTransport>[0]);
     return this.transporter;
   }
 
   async sendEmail(options: EmailOptions): Promise<boolean> {
     try {
+      // Single normalised recipient only: no address lists, angle
+      // brackets or parser differentials between us and SMTP.
+      const recipient = normalizeEmail(options.to);
+      if (!recipient) return false;
       const transporter = this.getTransporter();
       const mailOptions = {
         from: process.env.SMTP_FROM || `"TheoGrader" <${process.env.SMTP_USER}>`,
-        to: options.to,
+        to: recipient,
         subject: options.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
         html: options.html,
         text: options.text,

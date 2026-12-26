@@ -39,6 +39,8 @@ export function isAuthUnavailableError(error: unknown): boolean {
   return error instanceof AuthUnavailableError || isMissingMigrationObjectError(error);
 }
 
+export const MAX_ACTIVE_SESSIONS_PER_USER = 10;
+
 const sessionSelect = {
   id: true,
   sessionIdHash: true,
@@ -154,12 +156,36 @@ export async function createAuthenticatedSession(
   const userAgent = truncatedUserAgent(request);
   try {
     await prisma.$transaction(async (tx) => {
+      // Serialise session creation per user so the cap is atomic.
+      await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.userId} FOR UPDATE`;
       if (prior?.sessionId) {
         await tx.authSession.updateMany({
           where: {
             sessionIdHash: sha256Hex(prior.sessionId),
             revokedAt: null,
           },
+          data: { revokedAt: new Date() },
+        });
+      }
+      // Cap live sessions: revoke expired rows and the oldest live
+      // sessions beyond the cap, so a stolen-cookie farm or runaway
+      // client cannot accumulate unbounded valid sessions.
+      const live = await tx.authSession.findMany({
+        where: {
+          userId: user.userId,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: [{ lastSeenAt: "asc" }, { createdAt: "asc" }],
+        select: { id: true },
+      });
+      const excess = live.slice(
+        0,
+        Math.max(0, live.length - (MAX_ACTIVE_SESSIONS_PER_USER - 1)),
+      );
+      if (excess.length > 0) {
+        await tx.authSession.updateMany({
+          where: { id: { in: excess.map((row) => row.id) } },
           data: { revokedAt: new Date() },
         });
       }

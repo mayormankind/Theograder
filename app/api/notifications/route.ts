@@ -5,6 +5,8 @@ import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
 import { notificationService } from "@/lib/services/notification-service";
 import { after } from "next/server";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 
 export async function GET(request: NextRequest) {
   try {
@@ -21,28 +23,19 @@ export async function GET(request: NextRequest) {
       whereClause.read = false;
     }
 
-    // Opportunistic outbox recovery: dispatch due unfinished channels
-    // for this user after responding.
+    // Opportunistic outbox recovery, rate-limited per user so a
+    // polling client cannot turn every GET into dispatch work.
     after(async () => {
-      const due = await prisma.notificationOutbox.findMany({
-        where: {
-          userId: session.userId,
-          OR: [
-            { inAppStatus: { in: ["PENDING", "FAILED"] } },
-            { emailStatus: { in: ["PENDING", "FAILED"] } },
-            { pushStatus: { in: ["PENDING", "FAILED"] } },
-          ],
-          AND: [
-            { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date() } }] },
-          ],
-        },
-        select: { id: true },
-        take: 5,
-        orderBy: { createdAt: "asc" },
-      }).catch(() => []);
-      for (const row of due) {
-        await notificationService.dispatchOutbox(row.id).catch(() => {});
-      }
+      const limited = await consumeRateLimit({
+        action: "outbox-sweep",
+        identifiers: [`user:${session.userId}`],
+        limit: 2,
+        windowSeconds: 60,
+      }).catch(() => null);
+      if (!limited?.allowed) return;
+      await notificationService
+        .sweepDueOutbox({ userId: session.userId!, limit: 5 })
+        .catch(() => 0);
     });
 
     const [notifications, total, unreadCount] = await Promise.all([
@@ -83,7 +76,9 @@ export async function PATCH(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = rawBody as { markAll?: unknown; notificationIds?: unknown } | null;
     const markAll = body?.markAll === true;
     const notificationIds: string[] = Array.isArray(body?.notificationIds)
       ? [...new Set<string>(body.notificationIds.filter((id: unknown): id is string =>

@@ -283,15 +283,25 @@ export interface BatchAttemptOutcome {
 export function summarizeBatchAttempts(
   total: number,
   attempts: BatchAttemptOutcome[],
-): { total: number; successful: number; failed: number; needsReview: number } {
+): {
+  total: number;
+  successful: number;
+  failed: number;
+  incomplete: number;
+  needsReview: number;
+} {
   const successful = attempts.filter((attempt) => attempt.status === "SUCCESS").length;
+  const failed = attempts.filter((attempt) => attempt.status === "FAILED").length;
   const needsReview = attempts.filter(
     (attempt) => attempt.status === "SUCCESS" && attempt.needsReview,
   ).length;
   return {
     total,
     successful,
-    failed: Math.max(0, total - successful),
+    failed,
+    // Never-attempted / still-processing scripts are incomplete,
+    // not failed: the batch ended before they were graded.
+    incomplete: Math.max(0, total - successful - failed),
     needsReview,
   };
 }

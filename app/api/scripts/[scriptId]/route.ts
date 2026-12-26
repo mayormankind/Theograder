@@ -1,5 +1,6 @@
 // app/api/scripts/[scriptId]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
@@ -67,7 +68,9 @@ export async function PATCH(
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
     const { scriptId } = await params;
-    const body = await request.json().catch(() => ({}));
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const rawStudentId = body?.studentId;
 
     if (typeof rawStudentId !== 'string' || rawStudentId.trim().length === 0 || rawStudentId.length > 64) {
@@ -126,11 +129,8 @@ export async function PATCH(
         action: 'UPDATE',
         resource: 'SCRIPT',
         resourceId: scriptId,
-        metadata: {
-          field: 'studentId',
-          oldValue: oldStudentId,
-          newValue: studentId,
-        },
+        // Matric values themselves are never written to the log.
+        metadata: { field: 'studentId', corrected: oldStudentId !== studentId },
       },
     }).catch((err) => console.warn('[scripts] matric log failed', { error: err instanceof Error ? err.name : 'unknown' }));
 

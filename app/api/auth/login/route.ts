@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
@@ -40,7 +41,9 @@ export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const email = normalizeEmail(body?.email);
     const password = typeof body?.password === 'string' ? body.password : '';
     const useOTP = body?.useOTP === true;
@@ -64,31 +67,39 @@ export async function POST(request: NextRequest) {
       if (!user || !canLogin(user)) {
         return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
       }
-      // 60-second resend cooldown per account. Generic response: a
-      // distinct cooldown error would enumerate registered emails.
-      if (user.otpLastSentAt && Date.now() - user.otpLastSentAt.getTime() < 60_000) {
-        return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
-      }
+      // Atomic 60-second cooldown claim: parallel requests cannot
+      // each send a code. Generic response either way.
       const otp = crypto.randomInt(100000, 1000000).toString();
       const hashedOtp = hashOtp(user.id, otp);
-      await prisma.user.update({
-        where: { id: user.id },
+      const claimed = await prisma.user.updateMany({
+        where: {
+          id: user.id,
+          OR: [
+            { otpLastSentAt: null },
+            { otpLastSentAt: { lt: new Date(Date.now() - 60_000) } },
+          ],
+        },
         data: {
           otpCode: hashedOtp,
           otpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
           otpAttempts: 0,
           otpLastSentAt: new Date(),
         },
-        select: { id: true },
       });
-      const emailSent = await emailService.sendOTPEmail(user.email, user.name, otp);
-      if (!emailSent) {
-        await prisma.user.updateMany({
-          where: { id: user.id, otpCode: hashedOtp },
-          data: { otpCode: null, otpExpiresAt: null },
-        }).catch(() => {});
+      if (claimed.count !== 1) {
         return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
       }
+      after(async () => {
+        const emailSent = await emailService
+          .sendOTPEmail(user.email, user.name, otp)
+          .catch(() => false);
+        if (!emailSent) {
+          await prisma.user.updateMany({
+            where: { id: user.id, otpCode: hashedOtp },
+            data: { otpCode: null, otpExpiresAt: null },
+          }).catch(() => {});
+        }
+      });
       return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
     }
 
@@ -141,7 +152,9 @@ export async function PUT(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.auth);
+    if (bodyError) return bodyError;
+    const body = (rawBody ?? {}) as Record<string, unknown>;
     const email = normalizeEmail(body?.email);
     const otp = typeof body?.otp === 'string' ? body.otp.trim() : '';
     const rememberMe = body?.rememberMe ?? false;

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
 import { isAllowedPushEndpoint } from "@/lib/push-policy";
@@ -23,7 +24,9 @@ export async function POST(request: NextRequest) {
     limit: 5, windowSeconds: 60 * 60,
   });
   if (!limited.allowed) return rateLimitedResponse(limited);
-  const body = await request.json().catch(() => null);
+  const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.small);
+  if (bodyError) return bodyError;
+  const body = (rawBody ?? {}) as Record<string, unknown>;
   if (!isAllowedPushEndpoint(body?.endpoint)) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
   }

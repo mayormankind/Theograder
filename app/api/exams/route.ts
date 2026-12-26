@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonWithCap, JSON_BODY_CAPS } from "@/lib/body-cap";
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -16,7 +17,9 @@ const createExamSchema = z.object({
   courseName: z.string().max(200).nullable().optional(),
   totalMarks: z.number().int().min(1).max(10000),
   duration: z.number().int().min(1).max(1440).nullable().optional(),
-  examDate: z.string().max(64).nullable().optional().transform(val => val ? new Date(val) : undefined),
+  examDate: z.string().max(64).nullable().optional()
+    .refine((val) => !val || !Number.isNaN(Date.parse(val)), 'Invalid exam date')
+    .transform((val) => (val === undefined ? undefined : val ? new Date(val) : null)),
   examInstructions: z.string().max(5000).nullable().optional(),
   selectionStrategy: z.enum(['BEST_SCORE', 'FIRST_N']).optional(),
 });
@@ -155,7 +158,9 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const body = await request.json();
+    const { body, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.exam);
+
+    if (bodyError) return bodyError;
     const validatedData = createExamSchema.parse(body);
 
     const { examInstructions, selectionStrategy, ...rest } = validatedData;

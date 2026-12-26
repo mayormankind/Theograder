@@ -1,134 +1,167 @@
-import { ParsedInstruction } from './instruction-parser';
+import { ParsedInstruction } from "./instruction-parser";
+import { normalizeQuestionLabel } from "./question-label";
 
 export interface GradedQuestion {
-  id: string               // QuestionResult id
-  questionId: string       // e.g. "Q1", "1a", "2"
-  score: number
-  maxScore: number
-  documentOrder: number    // 0-based order found in script
+  id: string;
+  questionId: string;
+  score: number;
+  maxScore: number;
+  documentOrder: number;
+  /** True when an answer segment was found; breaks BEST_SCORE ties. */
+  attempted?: boolean;
 }
 
 export interface SelectionResult {
-  selected: GradedQuestion[]    // questions that count
-  excluded: GradedQuestion[]    // questions that don't count
-  totalScore: number
-  totalMaxScore: number
-  selectionApplied: boolean     // false if ANSWER_ALL
-  strategy: string
+  selected: GradedQuestion[];
+  excluded: GradedQuestion[];
+  totalScore: number;
+  /**
+   * Required denominator from the full rubric and selection rule,
+   * never from only the questions the AI happened to return. Missing
+   * answers therefore cannot inflate the percentage.
+   */
+  totalMaxScore: number;
+  selectionApplied: boolean;
+  strategy: string;
 }
 
-function normaliseQuestionId(id: string): string {
-  // Normalise for comparison: remove spaces, lowercase
-  // "Question 1" -> "1", "Q1" -> "1", "q1a" -> "1a"
-  return id
-    .toLowerCase()
-    .replace(/^question\s*/i, '')
-    .replace(/^q/, '')
-    .trim();
-}
-
-function isCompulsory(
-  questionId: string, 
-  compulsoryList: string[]
+/**
+ * Compulsory matching is exact after label normalisation, except a
+ * whole-question compulsory label ("1") also covers its lettered
+ * parts ("1a", "1b"). It never covers a different question whose
+ * label merely starts with the same digits ("1" vs "10").
+ */
+export function isCompulsoryQuestion(
+  questionId: string,
+  compulsoryList: string[],
 ): boolean {
-  const norm = normaliseQuestionId(questionId);
-  return compulsoryList.some(c => 
-    normaliseQuestionId(c) === norm ||
-    norm.startsWith(normaliseQuestionId(c))
-  );
+  const norm = normalizeQuestionLabel(questionId);
+  return compulsoryList.some((entry) => {
+    const compulsory = normalizeQuestionLabel(entry);
+    if (!compulsory) return false;
+    if (norm === compulsory) return true;
+    return (
+      /^\d+$/.test(compulsory) &&
+      norm.startsWith(compulsory) &&
+      /^[a-z]$/.test(norm.slice(compulsory.length))
+    );
+  });
+}
+
+function requiredCounts(instruction: ParsedInstruction): {
+  compulsoryCount: number;
+  choiceCount: number;
+  totalRequired: number;
+} {
+  const choiceCount = Math.max(0, Math.floor(instruction.choiceCount) || 0);
+  const compulsoryCount =
+    instruction.type === "COMPULSORY_PLUS_CHOICE"
+      ? instruction.compulsory.length
+      : 0;
+  return {
+    compulsoryCount,
+    choiceCount,
+    totalRequired:
+      instruction.type === "ANSWER_ALL"
+        ? Number.POSITIVE_INFINITY
+        : compulsoryCount + choiceCount,
+  };
+}
+
+/**
+ * Denominator for a selection rule over the FULL rubric question set:
+ * compulsory marks plus the largest choiceCount maxima among the
+ * remaining questions (the most a student could attain under the
+ * rule). ANSWER_ALL is the whole rubric total.
+ */
+export function requiredDenominator(
+  questions: GradedQuestion[],
+  instruction: ParsedInstruction | null,
+): number {
+  if (!instruction || instruction.type === "ANSWER_ALL") {
+    return questions.reduce((sum, q) => sum + q.maxScore, 0);
+  }
+  const { choiceCount } = requiredCounts(instruction);
+  const compulsory =
+    instruction.type === "COMPULSORY_PLUS_CHOICE"
+      ? questions.filter((q) =>
+          isCompulsoryQuestion(q.questionId, instruction.compulsory),
+        )
+      : [];
+  const pool = questions.filter((q) => !compulsory.includes(q));
+  const topChoiceMax = [...pool]
+    .sort((a, b) => b.maxScore - a.maxScore)
+    .slice(0, choiceCount)
+    .reduce((sum, q) => sum + q.maxScore, 0);
+  return compulsory.reduce((sum, q) => sum + q.maxScore, 0) + topChoiceMax;
 }
 
 export function selectAnswers(
   questions: GradedQuestion[],
   instruction: ParsedInstruction,
-  strategy: 'BEST_SCORE' | 'FIRST_N' = 'BEST_SCORE'
+  strategy: "BEST_SCORE" | "FIRST_N" = "BEST_SCORE",
 ): SelectionResult {
+  const totalMaxScore = requiredDenominator(questions, instruction);
+  const { choiceCount, totalRequired } = requiredCounts(instruction);
 
-  // Compute the total number of questions that should count
-  // For COMPULSORY_PLUS_CHOICE: total = compulsory count + choiceCount
-  // For OPEN_CHOICE / ANSWER_ALL: total = choiceCount
-  const totalRequired = 
-    instruction.type === 'COMPULSORY_PLUS_CHOICE'
-      ? instruction.compulsory.length + instruction.choiceCount
-      : instruction.choiceCount;
-
-  // If ANSWER_ALL or student answered no more than required
-  if (
-    instruction.type === 'ANSWER_ALL' || 
-    questions.length <= totalRequired
-  ) {
+  if (instruction.type === "ANSWER_ALL" || questions.length <= totalRequired) {
     return {
       selected: questions,
       excluded: [],
       totalScore: questions.reduce((s, q) => s + q.score, 0),
-      totalMaxScore: questions.reduce(
-        (s, q) => s + q.maxScore, 0
-      ),
-      selectionApplied: false,
-      strategy
+      totalMaxScore,
+      selectionApplied: instruction.type !== "ANSWER_ALL",
+      strategy,
     };
   }
 
   const selected: GradedQuestion[] = [];
   let pool: GradedQuestion[] = [...questions];
 
-  // Step 1: Extract compulsory questions first
   if (
-    instruction.type === 'COMPULSORY_PLUS_CHOICE' && 
+    instruction.type === "COMPULSORY_PLUS_CHOICE" &&
     instruction.compulsory.length > 0
   ) {
-    const compulsoryQs = pool.filter(q => 
-      isCompulsory(q.questionId, instruction.compulsory)
+    const compulsoryQs = pool.filter((q) =>
+      isCompulsoryQuestion(q.questionId, instruction.compulsory),
     );
     selected.push(...compulsoryQs);
-    pool = pool.filter(q => 
-      !isCompulsory(q.questionId, instruction.compulsory)
+    pool = pool.filter(
+      (q) => !isCompulsoryQuestion(q.questionId, instruction.compulsory),
     );
   }
 
-  // Step 2: Select remaining from pool
-  // For COMPULSORY_PLUS_CHOICE: choiceCount IS the number to pick from pool
-  // For OPEN_CHOICE: remaining = choiceCount minus already-selected compulsory
-  const remaining = instruction.type === 'COMPULSORY_PLUS_CHOICE'
-    ? instruction.choiceCount
-    : instruction.choiceCount - selected.length;
+  const remaining =
+    instruction.type === "COMPULSORY_PLUS_CHOICE"
+      ? choiceCount
+      : choiceCount - selected.length;
 
   if (remaining > 0 && pool.length > 0) {
-    if (strategy === 'BEST_SCORE') {
-      // Sort by score descending, take top N
+    if (strategy === "BEST_SCORE") {
       const sorted = [...pool].sort(
-        (a, b) => b.score - a.score
+        (a, b) =>
+          b.score - a.score ||
+          Number(b.attempted ?? false) - Number(a.attempted ?? false) ||
+          a.documentOrder - b.documentOrder,
       );
       selected.push(...sorted.slice(0, remaining));
     } else {
-      // FIRST_N: take first N by document order
       const ordered = [...pool].sort(
-        (a, b) => a.documentOrder - b.documentOrder
+        (a, b) => a.documentOrder - b.documentOrder,
       );
       selected.push(...ordered.slice(0, remaining));
     }
   }
 
-  // Step 3: Everything else is excluded
-  const selectedIds = new Set(selected.map(q => q.id));
-  const excluded = questions.filter(q => !selectedIds.has(q.id));
-
-  const totalScore = selected.reduce(
-    (s, q) => s + q.score, 0
-  );
-  
-  // Max score is based on required questions only
-  // Use the selected questions' maxScore values
-  const totalMaxScore = selected.reduce(
-    (s, q) => s + q.maxScore, 0
-  );
+  const selectedIds = new Set(selected.map((q) => q.id));
+  const excluded = questions.filter((q) => !selectedIds.has(q.id));
 
   return {
     selected,
     excluded,
-    totalScore,
+    totalScore: selected.reduce((s, q) => s + q.score, 0),
     totalMaxScore,
     selectionApplied: true,
-    strategy
+    strategy,
   };
 }

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 import crypto from "crypto";
 import { vapidPairMatches } from "@/lib/vapid";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { hashToken, sha256Hex, timingSafeEqualHex } from "@/lib/auth-tokens";
 import {
   isAllowedPushEndpoint,
@@ -69,6 +70,7 @@ export async function sendPushToUser(input: {
 }): Promise<PushSendResult> {
   const config = getPushConfig();
   let deliveryId: string | null = null;
+  const deliveryClaimToken = crypto.randomUUID();
   let alreadySentIds: string[] = [];
   // Release the dedupe claim so a later retry can actually send when
   // push was unavailable / off / had no device / failed everywhere.
@@ -76,9 +78,9 @@ export async function sendPushToUser(input: {
     if (!deliveryId) return;
     // FAILED (not deleted): the outbox retry reclaims this row, and
     // the ledger keeps an honest record of the attempt.
-    await prisma.pushDelivery.update({
-      where: { id: deliveryId },
-      data: { status: "FAILED" },
+    await prisma.pushDelivery.updateMany({
+      where: { id: deliveryId, claimToken: deliveryClaimToken },
+      data: { status: "FAILED", claimToken: null },
     }).catch(() => {});
     deliveryId = null;
   };
@@ -105,6 +107,8 @@ export async function sendPushToUser(input: {
             scriptId: input.scriptId,
             examId: input.examId,
             batchId: input.batchId,
+            claimToken: deliveryClaimToken,
+            claimedAt: new Date(),
           },
           select: { id: true },
         });
@@ -117,7 +121,10 @@ export async function sendPushToUser(input: {
         if (code !== "P2002") throw error;
         const existing = await prisma.pushDelivery.findUnique({
           where: { userId_dedupeKey: { userId: input.userId, dedupeKey } },
-          select: { id: true, status: true, updatedAt: true, sentSubscriptionIds: true },
+          select: {
+            id: true, status: true, updatedAt: true, claimedAt: true,
+            sentSubscriptionIds: true,
+          },
         });
         if (!existing || existing.status === "SENT" || existing.status === "SKIPPED") {
           return {
@@ -127,9 +134,10 @@ export async function sendPushToUser(input: {
             sent: 0, failed: 0, removed: 0,
           };
         }
+        const claimTime = existing.claimedAt ?? existing.updatedAt;
         const reclaimable =
           existing.status === "FAILED" ||
-          (existing.status === "CLAIMED" && existing.updatedAt < staleBefore) ||
+          (existing.status === "CLAIMED" && claimTime < staleBefore) ||
           existing.status === "CLAIMED_NO_PUSH";
         if (!reclaimable) {
           return {
@@ -145,7 +153,14 @@ export async function sendPushToUser(input: {
             status: existing.status,
             updatedAt: existing.updatedAt,
           },
-          data: { status: "CLAIMED" },
+          data: {
+            status: "CLAIMED",
+            claimToken: deliveryClaimToken,
+            claimedAt: new Date(),
+            // Resync the counter to recorded per-device successes
+            // before incremental increments resume.
+            sentCount: (existing.sentSubscriptionIds ?? []).length,
+          },
         });
         if (reclaimed.count !== 1) {
           return {
@@ -160,9 +175,9 @@ export async function sendPushToUser(input: {
 
     if (input.claimOnly) {
       if (deliveryId) {
-        await prisma.pushDelivery.update({
-          where: { id: deliveryId },
-          data: { status: "SKIPPED" },
+        await prisma.pushDelivery.updateMany({
+          where: { id: deliveryId, claimToken: deliveryClaimToken },
+          data: { status: "SKIPPED", claimToken: null },
         }).catch(() => {});
       }
       return { configured: config.configured, sent: 0, failed: 0, removed: 0 };
@@ -223,9 +238,12 @@ export async function sendPushToUser(input: {
     }
     if (live.length === 0) {
       if (alreadySentIds.length > 0 && deliveryId) {
-        await prisma.pushDelivery.update({
-          where: { id: deliveryId },
-          data: { status: "SENT", sentCount: alreadySentIds.length, sentAt: new Date() },
+        await prisma.pushDelivery.updateMany({
+          where: { id: deliveryId, claimToken: deliveryClaimToken },
+          data: {
+            status: "SENT", sentCount: alreadySentIds.length,
+            sentAt: new Date(), claimToken: null,
+          },
         }).catch(() => {});
         return { configured: true, sent: alreadySentIds.length, failed: 0, removed: expired.length };
       }
@@ -259,6 +277,18 @@ export async function sendPushToUser(input: {
             },
           );
           sentIds.push(subscription.id);
+          if (deliveryId) {
+            // Record this device immediately, fenced by the claim
+            // token: a crash after this point retries only devices
+            // not yet recorded, never re-pushes this one.
+            await prisma.pushDelivery.updateMany({
+              where: { id: deliveryId, claimToken: deliveryClaimToken },
+              data: {
+                sentSubscriptionIds: { push: subscription.id },
+                sentCount: { increment: 1 },
+              },
+            }).catch(() => {});
+          }
           await prisma.pushSubscription.update({
             where: { id: subscription.id },
             data: {
@@ -298,13 +328,12 @@ export async function sendPushToUser(input: {
     if (deliveryId) {
       // Partial failure stays FAILED/retryable with delivered device
       // ids recorded, so the outbox retry targets only the rest.
-      await prisma.pushDelivery.update({
-        where: { id: deliveryId },
+      await prisma.pushDelivery.updateMany({
+        where: { id: deliveryId, claimToken: deliveryClaimToken },
         data: {
           status: failed === 0 ? "SENT" : "FAILED",
-          sentSubscriptionIds: sentIds,
-          sentCount: sentIds.length,
           failedCount: failed,
+          claimToken: null,
           ...(failed === 0 ? { sentAt: new Date() } : {}),
         },
       }).catch(() => {});
@@ -352,12 +381,73 @@ export async function deleteOwnedPushSubscription(
 }
 
 /**
+ * Record one challenge guess OUTSIDE any transaction that can roll
+ * back. The attempt increment commits immediately, so wrong codes
+ * always count toward the cap even though the move itself is refused.
+ * Returns true only when the code matches; consumption still happens
+ * atomically inside the move transaction.
+ */
+async function recordPushChallengeAttempt(input: {
+  userId: string;
+  endpoint: string;
+  challengeId?: string;
+  challengeCode?: string;
+}): Promise<boolean> {
+  if (!input.challengeId || !input.challengeCode) return false;
+  if (!/^\d{6}$/.test(input.challengeCode)) return false;
+  const counted = await prisma.pushReassignmentChallenge.updateMany({
+    where: {
+      id: input.challengeId,
+      userId: input.userId,
+      endpointHash: sha256Hex(input.endpoint),
+      consumedAt: null,
+      expiresAt: { gt: new Date() },
+      attempts: { lt: 5 },
+    },
+    data: { attempts: { increment: 1 } },
+  });
+  if (counted.count !== 1) return false;
+  const challenge = await prisma.pushReassignmentChallenge.findFirst({
+    where: { id: input.challengeId, userId: input.userId },
+    select: { id: true, codeHash: true },
+  });
+  if (!challenge) return false;
+  const expected = hashToken(
+    `push-challenge:${challenge.id}:${input.challengeCode}`,
+  );
+  return timingSafeEqualHex(challenge.codeHash, expected);
+}
+
+type TxClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+async function consumePushChallenge(
+  tx: TxClient,
+  input: { userId: string; endpoint: string; challengeId?: string },
+): Promise<boolean> {
+  if (!input.challengeId) return false;
+  const consumed = await tx.pushReassignmentChallenge.updateMany({
+    where: {
+      id: input.challengeId,
+      userId: input.userId,
+      endpointHash: sha256Hex(input.endpoint),
+      consumedAt: null,
+      expiresAt: { gt: new Date() },
+      attempts: { lte: 5 },
+    },
+    data: { consumedAt: new Date() },
+  });
+  return consumed.count === 1;
+}
+
+/**
  * Save a subscription with ownership rules:
  * - Same user: update in place (sync / rotation).
- * - Other user + explicit enable (or proof via an owned old endpoint):
- *   delete the old row and create a fresh one for this user.
- * - Other user without explicit enablement: refuse, never reassign.
- * - Per-user device cap enforced inside the transaction.
+ * - Other user: device-possession proof is always required — a code
+ *   pushed to the TARGET endpoint and entered by whoever holds that
+ *   device. Explicit enable, knowing the endpoint, or owning a
+ *   different (old) endpoint is never proof, including on rotation.
+ * - Per-user device cap enforced inside the transaction; rotating an
+ *   owned old endpoint frees its slot only after any required proof.
  */
 export async function upsertPushSubscription(input: {
   userId: string;
@@ -372,54 +462,55 @@ export async function upsertPushSubscription(input: {
   challengeId?: string;
   challengeCode?: string;
 }): Promise<{ id: string }> {
+  // Pre-check so a wrong code is recorded persistently before the
+  // move transaction (which would roll the increment back).
+  const preExisting = await prisma.pushSubscription.findUnique({
+    where: { endpoint: input.endpoint },
+    select: { userId: true },
+  });
+  let challengeProven = false;
+  if (preExisting && preExisting.userId !== input.userId) {
+    challengeProven = await recordPushChallengeAttempt(input);
+    if (!challengeProven) throw new PushOwnershipError();
+  }
   return prisma.$transaction(async (tx) => {
-    // Serialise per-user subscription writes so the device cap is
-    // atomic under parallel enables.
     await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${input.userId} FOR UPDATE`;
     const existing = await tx.pushSubscription.findUnique({
       where: { endpoint: input.endpoint },
       select: { id: true, userId: true },
     });
-    let proofOwned = false;
+    let oldOwned = false;
     if (input.proofOldEndpoint && input.proofOldEndpoint !== input.endpoint) {
       const old = await tx.pushSubscription.findUnique({
         where: { endpoint: input.proofOldEndpoint },
         select: { userId: true },
       });
-      proofOwned = old?.userId === input.userId;
+      oldOwned = old?.userId === input.userId;
       if (old && old.userId !== input.userId) throw new PushOwnershipError();
     }
     if (existing && existing.userId !== input.userId) {
-      // Moving another account's device requires device-possession
-      // proof: a code pushed to the existing subscription and entered
-      // by whoever holds the device. Explicit enable alone, or merely
-      // knowing the endpoint, is never enough.
-      if (!proofOwned) {
-        const proven = await consumePushChallenge(tx, {
-          userId: input.userId,
-          endpoint: input.endpoint,
-          challengeId: input.challengeId,
-          challengeCode: input.challengeCode,
-        });
-        if (!proven) throw new PushOwnershipError();
-      }
+      if (!challengeProven) throw new PushOwnershipError();
+      const consumed = await consumePushChallenge(tx, input);
+      if (!consumed) throw new PushOwnershipError();
       await tx.pushSubscription.delete({ where: { id: existing.id } });
     }
-    // Rotation at the cap: removing the proven old device first frees
-    // its slot, so an existing device can always rotate.
-    if (input.proofOldEndpoint && proofOwned) {
+    if (input.proofOldEndpoint && oldOwned) {
       await tx.pushSubscription.deleteMany({
         where: { userId: input.userId, endpoint: input.proofOldEndpoint },
       });
     }
     if (!existing || existing.userId !== input.userId) {
-      const count = await tx.pushSubscription.count({ where: { userId: input.userId } });
+      const count = await tx.pushSubscription.count({
+        where: { userId: input.userId },
+      });
       if (count >= MAX_PUSH_SUBSCRIPTIONS_PER_USER) throw new PushCapError();
     }
     const data = {
       p256dh: input.p256dh,
       auth: input.auth,
-      expirationTime: input.expirationTime ? new Date(input.expirationTime) : null,
+      expirationTime: input.expirationTime
+        ? new Date(input.expirationTime)
+        : null,
       deviceLabel: input.deviceLabel,
       userAgent: input.userAgent,
       lastSeenAt: new Date(),
@@ -427,14 +518,17 @@ export async function upsertPushSubscription(input: {
       lastFailureAt: null,
       quarantinedAt: null,
     };
-    const subscription = existing && existing.userId === input.userId
-      ? await tx.pushSubscription.update({
-          where: { id: existing.id }, data, select: { id: true },
-        })
-      : await tx.pushSubscription.create({
-          data: { userId: input.userId, endpoint: input.endpoint, ...data },
-          select: { id: true },
-        });
+    const subscription =
+      existing && existing.userId === input.userId
+        ? await tx.pushSubscription.update({
+            where: { id: existing.id },
+            data,
+            select: { id: true },
+          })
+        : await tx.pushSubscription.create({
+            data: { userId: input.userId, endpoint: input.endpoint, ...data },
+            select: { id: true },
+          });
     if (input.enablePreference) {
       await tx.user.update({
         where: { id: input.userId },
@@ -446,51 +540,14 @@ export async function upsertPushSubscription(input: {
   });
 }
 
-
-type TxClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
-async function consumePushChallenge(
-  tx: TxClient,
-  input: {
-    userId: string;
-    endpoint: string;
-    challengeId?: string;
-    challengeCode?: string;
-  },
-): Promise<boolean> {
-  if (!input.challengeId || !input.challengeCode) return false;
-  const challenge = await tx.pushReassignmentChallenge.findFirst({
-    where: {
-      id: input.challengeId,
-      userId: input.userId,
-      endpointHash: sha256Hex(input.endpoint),
-      consumedAt: null,
-      expiresAt: { gt: new Date() },
-      attempts: { lt: 5 },
-    },
-    select: { id: true, codeHash: true },
-  });
-  if (!challenge) return false;
-  const expected = hashToken(`push-challenge:${challenge.id}:${input.challengeCode}`);
-  if (!timingSafeEqualHex(challenge.codeHash, expected)) {
-    await tx.pushReassignmentChallenge.updateMany({
-      where: { id: challenge.id, consumedAt: null },
-      data: { attempts: { increment: 1 } },
-    });
-    return false;
-  }
-  const consumed = await tx.pushReassignmentChallenge.updateMany({
-    where: { id: challenge.id, consumedAt: null, attempts: { lt: 5 } },
-    data: { consumedAt: new Date() },
-  });
-  return consumed.count === 1;
-}
+export const PUSH_CHALLENGE_MAX_ACTIVE_PER_ENDPOINT = 3;
 
 /**
  * Start a device-possession challenge: push a short code to the
  * subscription currently registered (to another account) and return
- * only the challenge id. The code itself goes to the device, never
- * to the requesting client.
+ * only the challenge id. Creation is capped per endpoint (across all
+ * requesting accounts) with a cooldown, so knowing an endpoint
+ * cannot be used to spam its device with codes.
  */
 export async function startPushReassignmentChallenge(input: {
   userId: string;
@@ -498,6 +555,21 @@ export async function startPushReassignmentChallenge(input: {
 }): Promise<{ challengeId: string } | null> {
   const config = getPushConfig();
   if (!config.configured || !config.publicKey) return null;
+  const endpointHash = sha256Hex(input.endpoint);
+  const cooldown = await consumeRateLimit({
+    action: "push-challenge-endpoint-cooldown",
+    identifiers: [`endpoint:${endpointHash}`],
+    limit: 1,
+    windowSeconds: 60,
+  });
+  if (!cooldown.allowed) return null;
+  const hourly = await consumeRateLimit({
+    action: "push-challenge-endpoint",
+    identifiers: [`endpoint:${endpointHash}`, `user-endpoint:${input.userId}:${endpointHash}`],
+    limit: PUSH_CHALLENGE_MAX_ACTIVE_PER_ENDPOINT,
+    windowSeconds: 60 * 60,
+  });
+  if (!hourly.allowed) return null;
   const existing = await prisma.pushSubscription.findUnique({
     where: { endpoint: input.endpoint },
     select: {
@@ -506,22 +578,38 @@ export async function startPushReassignmentChallenge(input: {
     },
   });
   if (!existing || existing.userId === input.userId) return null;
-  if (!isAllowedPushEndpoint(existing.endpoint) || !isValidP256PublicKey(existing.p256dh)) {
+  if (
+    !isAllowedPushEndpoint(existing.endpoint) ||
+    !isValidP256PublicKey(existing.p256dh)
+  ) {
     return null;
   }
+  // Cap live challenges per endpoint across accounts and retire this
+  // user's earlier challenge for the same endpoint.
+  await prisma.pushReassignmentChallenge.deleteMany({
+    where: { endpointHash, expiresAt: { lte: new Date() } },
+  }).catch(() => {});
+  const active = await prisma.pushReassignmentChallenge.count({
+    where: { endpointHash, consumedAt: null, expiresAt: { gt: new Date() } },
+  });
+  if (active >= PUSH_CHALLENGE_MAX_ACTIVE_PER_ENDPOINT) return null;
+  await prisma.pushReassignmentChallenge.updateMany({
+    where: {
+      userId: input.userId, endpointHash, consumedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    data: { expiresAt: new Date() },
+  }).catch(() => {});
   const code = String(crypto.randomInt(100000, 1000000));
+  const challengeId = crypto.randomUUID();
   const challenge = await prisma.pushReassignmentChallenge.create({
     data: {
+      id: challengeId,
       userId: input.userId,
-      endpointHash: sha256Hex(input.endpoint),
-      codeHash: "",
+      endpointHash,
+      codeHash: hashToken(`push-challenge:${challengeId}:${code}`),
       expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     },
-    select: { id: true },
-  });
-  await prisma.pushReassignmentChallenge.update({
-    where: { id: challenge.id },
-    data: { codeHash: hashToken(`push-challenge:${challenge.id}:${code}`) },
     select: { id: true },
   });
   setVapidDetails(

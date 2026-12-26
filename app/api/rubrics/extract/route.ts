@@ -4,6 +4,8 @@ import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-se
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from '@/lib/ai-service';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 import { normalizeRubricMime, sniffMime } from '@/lib/file-validation';
+import { rubricExtractResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
+import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
@@ -77,10 +79,11 @@ export async function POST(request: NextRequest) {
       console.warn('[ai] rubric document extraction failed', { status: response.status });
       return genericFailure(aiUpstreamError(response.status));
     }
-    const result = await readAiJson<{
-      success?: boolean; rubric?: unknown; confidence?: number;
-    }>(response);
-    if (!result.success || !result.rubric) {
+    const result = parseAiResponse(
+      rubricExtractResponseSchema,
+      await readAiJson<unknown>(response),
+    );
+    if (!result?.success || !result.rubric) {
       return NextResponse.json(
         { success: false, error: 'Could not extract a rubric from this document.' },
         { status: 422 },
@@ -107,7 +110,9 @@ export async function PUT(request: NextRequest) {
   const limitResponse = await limited(session.userId!);
   if (limitResponse) return limitResponse;
   try {
-    const body = await request.json().catch(() => null);
+    const { body: rawBody, error: bodyError } = await readJsonWithCap(request, JSON_BODY_CAPS.rubric);
+    if (bodyError) return bodyError;
+    const body = rawBody as { text?: unknown } | null;
     const text = typeof body?.text === 'string' ? body.text : '';
     if (!text.trim()) {
       return NextResponse.json({ error: 'No text provided' }, { status: 400 });
@@ -126,14 +131,21 @@ export async function PUT(request: NextRequest) {
       console.warn('[ai] rubric text extraction failed', { status: response.status });
       return genericFailure(aiUpstreamError(response.status));
     }
-    const result = await readAiJson<Record<string, unknown>>(response);
-    if (result.success === false) {
+    const result = parseAiResponse(
+      rubricExtractResponseSchema,
+      await readAiJson<unknown>(response),
+    );
+    if (!result?.success || !result.rubric) {
       return NextResponse.json(
         { success: false, error: 'Could not extract a rubric from this text.' },
         { status: 422 },
       );
     }
-    return NextResponse.json(result);
+    return NextResponse.json({
+      success: true,
+      rubric: result.rubric,
+      confidence: result.confidence ?? null,
+    });
   } catch (error) {
     console.warn('[ai] rubric text extraction unavailable', {
       error: error instanceof Error ? error.name : 'unknown',

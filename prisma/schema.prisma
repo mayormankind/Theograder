@@ -38,6 +38,7 @@ model User {
   otpAttempts  Int @default(0)
   otpLastSentAt DateTime?
   pendingEmail String? @unique
+  pendingEmailExpiresAt DateTime?
   
   // Password reset fields
   resetToken   String?
@@ -133,6 +134,7 @@ model Rubric {
   isTemplate  Boolean  @default(false)
   // Exactly one active rubric per exam (partial unique index in migration).
   isActive    Boolean  @default(false)
+  version     Int      @default(1)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -192,6 +194,10 @@ model Script {
   extractionMethod String? // "tesseract", "gpt4", "hybrid"
   confidenceFlag  String?  // "acceptable", "low_quality_fallback_used"
   status      ScriptStatus @default(UPLOADED)
+  contentHash String?
+  processClaimToken String?
+  processAttemptId String?
+  processClaimedAt DateTime?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
@@ -203,6 +209,7 @@ model Script {
   @@index([examId])
   @@index([status])
   @@index([studentId])
+  @@index([examId, contentHash])
   @@map("scripts")
 }
 
@@ -224,6 +231,8 @@ model Result {
   gradedAt    DateTime @default(now())
   feedback    String?
   status      ResultStatus @default(PENDING)
+  version     Int      @default(1)
+  reviewAcknowledgedAt DateTime?
 
   // Relations
   scriptId    String
@@ -238,6 +247,7 @@ model Result {
   @@index([scriptId])
   @@index([gradedById])
   @@index([status])
+  @@unique([scriptId])
   @@map("results")
 }
 
@@ -441,6 +451,8 @@ model PushDelivery {
   examId     String?
   batchId    String?
   status     String    @default("CLAIMED")
+  claimToken String?
+  claimedAt  DateTime?
   // Devices already delivered: a retry after partial failure only
   // targets the rest, never duplicates a delivered device.
   sentSubscriptionIds String[] @default([])
@@ -470,6 +482,8 @@ model GradingBatchAttempt {
   needsReview Boolean  @default(false)
   resultId    String?
   attemptCount Int     @default(1)
+  claimToken String?
+  claimedAt  DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -494,11 +508,13 @@ model UploadIntent {
   expiresAt    DateTime
   consumedAt   DateTime?
   scriptId     String?   @unique
+  contentHash String?
   createdAt    DateTime  @default(now())
 
   @@index([userId, createdAt])
   @@index([examId])
   @@index([expiresAt])
+  @@index([userId, examId, contentHash])
   @@map("upload_intents")
 }
 
@@ -516,6 +532,7 @@ model GradingBatch {
   closedAt          DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+  batchScripts GradingBatchScript[]
 
   @@index([userId, createdAt])
   @@index([examId])
@@ -570,12 +587,27 @@ model NotificationOutbox {
   claimedAt     DateTime?
   nextAttemptAt DateTime?
   lastError     String?
+  inAppClaimToken String?
+  inAppClaimedAt DateTime?
+  inAppNextAttemptAt DateTime?
+  inAppLastError String?
+  emailClaimToken String?
+  emailClaimedAt DateTime?
+  emailNextAttemptAt DateTime?
+  emailLastError String?
+  pushClaimToken String?
+  pushClaimedAt DateTime?
+  pushNextAttemptAt DateTime?
+  pushLastError String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@unique([userId, dedupeKey])
   @@index([nextAttemptAt])
   @@index([batchId])
+  @@index([inAppNextAttemptAt])
+  @@index([emailNextAttemptAt])
+  @@index([pushNextAttemptAt])
   @@map("notification_outbox")
 }
 
@@ -608,4 +640,21 @@ model AiLease {
 
   @@index([expiresAt])
   @@map("ai_leases")
+}
+
+// Membership row for a grading batch. The partial unique index in the
+// round-3 migration (one active row per script) makes overlapping open
+// batches impossible even if two creation requests race.
+model GradingBatchScript {
+  id        String   @id @default(cuid())
+  batchId   String
+  batch     GradingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  scriptId  String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([batchId, scriptId])
+  @@index([scriptId, active])
+  @@map("grading_batch_scripts")
 }

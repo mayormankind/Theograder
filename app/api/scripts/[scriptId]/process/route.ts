@@ -3,7 +3,8 @@
 // Requires Vercel Pro (max 300s). On Hobby the cap is 60s — adjust accordingly.
 export const maxDuration = 300;
 
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
@@ -18,6 +19,12 @@ import {
   isMissingReviewColumnError,
 } from '@/lib/utils/segmentation-warnings';
 import { logActivity } from '@/lib/services/activity-log';
+import {
+  gradingFailureDedupeKey,
+  scriptReviewDedupeKey,
+  shouldPushSingleGrade,
+} from "@/lib/push-policy";
+import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 
 import { normalizeMatric, isValidMatric } from "@/lib/utils/matric";
 import {
@@ -40,20 +47,92 @@ export async function POST(
   // It never overrides segmentation/grade sanity checks.
   const requestBody = await request.json().catch(() => ({}));
   const forceRegrade = requestBody?.force === true;
-
-  // Current stored result, read before anything can replace it. Every
-  // guardrail failure below preserves this row untouched; the script
-  // status also returns to PROCESSED when one exists, so a failed
-  // regrade never makes a graded script look ungraded.
+  const batchId =
+    typeof requestBody?.batchId === "string" &&
+    /^[A-Za-z0-9_-]{8,100}$/.test(requestBody.batchId)
+      ? requestBody.batchId
+      : null;
+  const attemptId = crypto.randomUUID();
   let previousResult: { totalScore: number; maxScore: number } | null = null;
+  let authenticatedUserId: string | null = null;
+  let authenticatedExamId: string | null = null;
 
-  const guardrailResponse = async (failure: GuardrailFailure) => {
+  const recordBatchAttempt = async (
+    status: "SUCCESS" | "FAILED",
+    needsReview = false,
+    resultId?: string,
+  ) => {
+    if (!batchId || !authenticatedUserId || !authenticatedExamId) return;
+    try {
+      await prisma.gradingBatchAttempt.upsert({
+        where: { batchId_scriptId: { batchId, scriptId } },
+        create: {
+          batchId,
+          scriptId,
+          userId: authenticatedUserId,
+          examId: authenticatedExamId,
+          status,
+          needsReview,
+          resultId,
+        },
+        update: { status, needsReview, resultId },
+      });
+    } catch (error) {
+      if (!isMissingMigrationObjectError(error)) {
+        console.warn("Failed to record batch attempt", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    }
+  };
+
+  const scheduleFailureNotification = () => {
+    if (batchId || !authenticatedUserId) return;
+    const userId = authenticatedUserId;
+    const examId = authenticatedExamId ?? undefined;
+    const preservedPrevious = Boolean(previousResult);
+    after(async () => {
+      await notificationService
+        .notify({
+          userId,
+          type: "SYSTEM_ERROR",
+          title: "Grading could not finish",
+          message: preservedPrevious
+            ? "A script could not be graded. The previous result was kept."
+            : "A script could not be graded. Please open TheoGrader and retry.",
+          link: "/dashboard/scripts",
+          scriptId,
+          examId,
+          dedupeKey: gradingFailureDedupeKey(scriptId, attemptId),
+          channels: { inApp: true, email: true, push: true },
+          push: {
+            eventType: "grading_failed",
+            title: "Grading could not finish",
+            body: preservedPrevious
+              ? "A script was not graded. The previous result was kept."
+              : "A script was not graded. Open TheoGrader to retry.",
+            url: "/dashboard/scripts",
+            tag: `script:${scriptId}:failed`,
+          },
+          metadata: { scriptId, examId, preservedPrevious },
+        })
+        .catch(() => {});
+    });
+  };
+
+  // Current stored result is read before anything can replace it.
+  const guardrailResponse = async (
+    failure: GuardrailFailure,
+    options: { notifyFailure?: boolean } = {},
+  ) => {
+    await recordBatchAttempt("FAILED");
     await prisma.script
       .update({
         where: { id: scriptId },
         data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
       })
       .catch(() => {});
+    if (options.notifyFailure) scheduleFailureNotification();
     return NextResponse.json(
       {
         error: failure.message,
@@ -99,6 +178,8 @@ export async function POST(
     if (!script) {
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
     }
+    authenticatedUserId = session.userId!;
+    authenticatedExamId = script.examId;
 
     previousResult = await prisma.result.findFirst({
       where: { scriptId: script.id },
@@ -109,6 +190,7 @@ export async function POST(
     const rubric = script.exam.rubrics?.[0];
 
     if (!rubric || !rubric.questions || rubric.questions.length === 0) {
+      await recordBatchAttempt("FAILED");
       return NextResponse.json(
         {
           error:
@@ -323,7 +405,7 @@ export async function POST(
             "The AI service could not separate this script into answers, so it was NOT graded and any previous result is unchanged. Please retry in a moment.",
           status: segmentResponse.status,
           transient: segmentResponse.status === 503,
-        });
+        }, { notifyFailure: true });
       }
       throw new Error(`Segmentation failed: ${detail || segmentResponse.statusText}`);
     }
@@ -338,7 +420,7 @@ export async function POST(
       expectedLabels,
       extractedText,
     );
-    if (segmentFailure) return guardrailResponse(segmentFailure);
+    if (segmentFailure) return guardrailResponse(segmentFailure, { notifyFailure: true });
 
     // ── STAGE 3: GRADING ──────────────────────────────────
     // Build rubric payload in the shape FastAPI /grade expects
@@ -389,7 +471,7 @@ export async function POST(
             "The AI service rejected this grading request (the rubric may be incomplete), so the script was NOT graded and any previous result is unchanged.",
           status: 422,
           transient: false,
-        });
+        }, { notifyFailure: true });
       }
       throw new Error(`Grading failed: ${errorText}`);
     }
@@ -403,7 +485,7 @@ export async function POST(
           "Grading produced no question results. This usually means the rubric is empty or the OCR text could not be matched to any rubric questions. The script was NOT graded, any previous result is unchanged, and it can be retried.",
         status: 422,
         transient: false,
-      });
+      }, { notifyFailure: true });
     }
 
     // ── APPLY ANSWER SELECTION ──────────────────────
@@ -490,7 +572,7 @@ export async function POST(
       previous: previousResult,
       force: forceRegrade,
     });
-    if (gradeFailure) return guardrailResponse(gradeFailure);
+    if (gradeFailure) return guardrailResponse(gradeFailure, { notifyFailure: true });
 
     // Segmentation warnings from the AI service (per-question
     // needs_review/review_reason and/or top-level
@@ -504,8 +586,8 @@ export async function POST(
     // below. The whole transaction is retried, not just the failing
     // insert: once an insert fails inside a Postgres transaction the
     // transaction is aborted and cannot accept further statements.
-    const saveGrades = async (includeReviewFields: boolean) => {
-    await prisma.$transaction(async (tx) => {
+    const saveGrades = async (includeReviewFields: boolean): Promise<string> => {
+    return prisma.$transaction(async (tx) => {
       // Idempotency: a script has exactly ONE current result. Re-grading used
       // to append a new Result each time, leaving duplicates that the results
       // API (findFirst) could pick between arbitrarily — so the same script
@@ -642,11 +724,13 @@ export async function POST(
         where: { id: scriptId },
         data: { status: "PROCESSED" },
       });
+      return newResult.id;
     });
     };
 
+    let newResultId: string;
     try {
-      await saveGrades(true);
+      newResultId = await saveGrades(true);
     } catch (error) {
       if (!isMissingReviewColumnError(error)) throw error;
       // The needs_review migration has not been applied yet. Save the
@@ -656,7 +740,7 @@ export async function POST(
         "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
           "saving grades without segmentation-warning flags for script " + scriptId,
       );
-      await saveGrades(false);
+      newResultId = await saveGrades(false);
     }
 
     void logActivity({
@@ -669,24 +753,62 @@ export async function POST(
 
     const totalPossible = selectionResult.totalMaxScore || script.exam.totalMarks;
 
-    // Fire & Forget: Dispatch script flagged notification if confidence fell below threshold
-    if (isFlagged) {
-      notificationService
-        .notify({
-          userId: session.userId!,
-          type: "SCRIPT_FLAGGED",
-          title: "Script Flagged for Manual Review",
-          message: `Student matric number "${script.studentId || "Unknown"}" graded with ${avgConfidencePct}% confidence (threshold: ${threshold}%).`,
-          link: `/dashboard/results?scriptId=${script.id}`,
-          metadata: {
+    const segmentationNeedsReview =
+      reviewFlags.forAll.needsReview ||
+      [...reviewFlags.byLabel.values()].some((flag) => flag.needsReview);
+    const finalMatric =
+      typeof dataToUpdate.studentId === "string"
+        ? dataToUpdate.studentId
+        : script.studentId;
+    const matricNeedsReview =
+      !finalMatric ||
+      finalMatric === "Not extracted" ||
+      finalMatric === "Unknown" ||
+      !isValidMatric(finalMatric);
+    const needsReview = segmentationNeedsReview || isFlagged || matricNeedsReview;
+
+    await recordBatchAttempt("SUCCESS", needsReview, newResultId);
+
+    if (
+      shouldPushSingleGrade({
+        batchId,
+        needsReview: segmentationNeedsReview,
+        lowConfidence: isFlagged,
+        matricNeedsReview,
+      })
+    ) {
+      const userId = session.userId!;
+      after(async () => {
+        await notificationService
+          .notify({
+            userId,
+            type: "SCRIPT_FLAGGED",
+            title: "Script needs your review",
+            message:
+              "A graded script needs lecturer review before finalising. Open the result to check it against the original script.",
+            link: `/dashboard/results?scriptId=${script.id}`,
             scriptId: script.id,
-            studentId: script.studentId,
-            confidence: avgConfidencePct,
-          },
-        })
-        .catch((err) =>
-          console.error("Failed to dispatch flagged notification:", err),
-        );
+            examId: script.examId,
+            dedupeKey: scriptReviewDedupeKey(script.id, newResultId),
+            channels: { inApp: true, email: true, push: true },
+            push: {
+              eventType: "script_needs_review",
+              title: "A script needs your review",
+              body: "Open TheoGrader to check the flagged result.",
+              url: `/dashboard/results?scriptId=${script.id}`,
+              tag: `script:${script.id}:review`,
+            },
+            metadata: {
+              scriptId: script.id,
+              resultId: newResultId,
+              confidence: avgConfidencePct,
+              threshold,
+              segmentationNeedsReview,
+              matricNeedsReview,
+            },
+          })
+          .catch(() => {});
+      });
     }
 
     return NextResponse.json({
@@ -713,6 +835,8 @@ export async function POST(
       })
       .catch(() => {});
 
+    await recordBatchAttempt("FAILED");
+    scheduleFailureNotification();
     const isTransient = (error as { transient?: boolean })?.transient === true;
     const errorMessage = error instanceof Error ? error.message : "Processing failed";
     return NextResponse.json(

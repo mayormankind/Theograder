@@ -4,12 +4,17 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { logActivity, getClientMeta } from '@/lib/services/activity-log';
+import { revokeAllSessions } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { deleteAllPushSubscriptions } from '@/lib/services/push-service';
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const { email } = await request.json();
 
@@ -22,7 +27,8 @@ export async function POST(request: NextRequest) {
 
     // Find user
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email: email.toLowerCase() },
+      select: { id: true, email: true, name: true },
     });
 
     if (!user) {
@@ -39,19 +45,21 @@ export async function POST(request: NextRequest) {
       data: {
         resetToken: null,
         resetExpiresAt: null
-      }
+      },
+      select: { id: true },
     });
 
     // Generate reset token — only plain-text goes in the email link, hashed version is stored
     const resetToken = crypto.randomBytes(32).toString('hex');
-    const resetExpiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    const resetExpiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
 
     await prisma.user.update({
       where: { id: user.id },
       data: {
         resetToken: hashToken(resetToken),
         resetExpiresAt: resetExpiresAt
-      }
+      },
+      select: { id: true },
     });
 
     // Send password reset email
@@ -83,6 +91,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const { token, newPassword } = await request.json();
 
@@ -108,7 +118,8 @@ export async function PUT(request: NextRequest) {
         resetExpiresAt: {
           gt: new Date()
         }
-      }
+      },
+      select: { id: true },
     });
 
     if (!user) {
@@ -127,8 +138,11 @@ export async function PUT(request: NextRequest) {
         password: hashedPassword,
         resetToken: null,
         resetExpiresAt: null
-      }
+      },
+      select: { id: true },
     });
+    await deleteAllPushSubscriptions(user.id);
+    await revokeAllSessions(user.id);
 
     const { ipAddress, userAgent } = getClientMeta(request);
     await logActivity({

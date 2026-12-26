@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/session';
+import { clearSessionCookie, requireAuth, revokeAllSessions } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { deleteAllPushSubscriptions } from '@/lib/services/push-service';
 import bcrypt from 'bcryptjs';
 
 const changePasswordSchema = z.object({
@@ -15,6 +17,8 @@ const changePasswordSchema = z.object({
 
 // PUT /api/settings/password - Change user password
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -48,15 +52,19 @@ export async function PUT(request: NextRequest) {
     // Hash new password
     const hashedNewPassword = await bcrypt.hash(validatedData.newPassword, 12);
 
-    // Update password
     await prisma.user.update({
       where: { id: session.userId },
       data: { password: hashedNewPassword },
+      select: { id: true },
     });
+    await deleteAllPushSubscriptions(session.userId!);
+    await revokeAllSessions(session.userId!);
 
-    return NextResponse.json({
-      message: 'Password changed successfully',
+    const response = NextResponse.json({
+      message: 'Password changed successfully. Please log in again.',
     });
+    clearSessionCookie(response);
+    return response;
 
   } catch (error) {
     console.error('Error changing password:', error);

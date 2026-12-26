@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
+import { requireSameOrigin } from '@/lib/request-security';
 
 export async function GET(request: NextRequest) {
   try {
@@ -26,9 +27,7 @@ export async function GET(request: NextRequest) {
           gt: new Date()
         }
       },
-      include: {
-        user: true
-      }
+      select: { token: true, userId: true }
     });
 
     if (!verificationToken) {
@@ -44,7 +43,8 @@ export async function GET(request: NextRequest) {
       data: {
         emailVerified: new Date(),
         isActive: true
-      }
+      },
+      select: { id: true, email: true, name: true, role: true }
     });
 
     // Delete verification token
@@ -78,6 +78,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const { email } = await request.json();
 
@@ -90,7 +92,8 @@ export async function POST(request: NextRequest) {
 
     // Find user
     const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email: email.toLowerCase() },
+      select: { id: true, email: true, name: true, emailVerified: true }
     });
 
     if (!user || user.emailVerified) {

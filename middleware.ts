@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getSession } from '@/lib/session';
+import { getSessionData } from '@/lib/session';
 
 // ── In-memory rate limiter ────────────────────────────────────────────────────
 // Sliding-window counter keyed by IP + route pathname.
@@ -240,6 +240,12 @@ If you believe this is an error, contact support@theograder.com.
     return response;
   }
 
+  // Public VAPID configuration contains no secret and the service worker
+  // needs it to resubscribe after a browser push-subscription rotation.
+  if (pathname === '/api/push/config' && request.method === 'GET') {
+    return NextResponse.next();
+  }
+
   // ── Skip middleware for auth routes and public API routes ─────────────────
   if (pathname.startsWith('/auth/') || pathname.startsWith('/api/auth/')) {
     // Rate-limit auth API endpoints to prevent brute-force / OTP spam
@@ -260,9 +266,11 @@ If you believe this is an error, contact support@theograder.com.
     return NextResponse.next();
   }
 
-  const session = await getSession(request);
+  // Shape/expiry only here. API routes validate the AuthSession row in the
+  // database, so a revoked copied cookie cannot use the API.
+  const session = await getSessionData(request);
 
-  if (!session.isLoggedIn || !session.userId) {
+  if (!session) {
     // For API routes, return 401 Unauthorized
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(

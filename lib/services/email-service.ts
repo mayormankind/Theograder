@@ -130,7 +130,7 @@ class EmailService {
             </div>
             <p>Or copy and paste this link into your browser:</p>
             <p style="word-break: break-all; color: #dc2626;">${resetUrl}</p>
-            <p><strong>This link will expire in 1 hour.</strong></p>
+            <p><strong>This link will expire in 30 minutes.</strong></p>
             <p>If you didn't request a password reset, you can safely ignore this email. Your password will remain unchanged.</p>
           </div>
           <div class="footer">
@@ -145,7 +145,7 @@ class EmailService {
       to: email,
       subject: 'Reset Your Password - TheoGrader',
       html,
-      text: `Hi ${name},\n\nReset your password by visiting: ${resetUrl}\n\nThis link will expire in 1 hour.\n\nIf you didn't request this, you can ignore this email.\n\nTheoGrader Team`,
+      text: `Hi ${name},\n\nReset your password by visiting: ${resetUrl}\n\nThis link will expire in 30 minutes.\n\nIf you didn't request this, you can ignore this email.\n\nTheoGrader Team`,
     });
   }
 

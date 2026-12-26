@@ -29,6 +29,8 @@ TheoGrader is a human-in-the-loop assessment tool, not an autonomous examiner. T
 - **Public demo** — a fictional sample at `/demo` shows counted/not-counted results without an account, database record or AI call.
 - **Installable PWA** — web manifest, owl icons including maskable and Apple touch sizes, standalone display starting at the dashboard, install prompt, and an offline fallback page. The service worker caches static assets only; it never caches `/api/`, `/dashboard` or `/auth` responses.
 - **Responsive marking-desk interface** — cream light theme and green-black dark theme, instant theme switching, animated auth showcase, theme-aware modals and notifications, and a mobile review layout with a stacked header, collapsible counted summary, sticky question chips and full-height answer reading.
+- **Remember me and revocable sessions** — login offers “Keep me signed in for 30 days” for a lecturer's own device. Leaving it off gives a 12-hour absolute sign-in. Sessions are recorded server-side, so logout, password change/reset and “Sign out all devices” can revoke them.
+- **Web Push notifications** — after a lecturer enables push on a device in Settings, TheoGrader can notify that device when a batch finishes, a single script needs review, or single grading fails. Clean single grades do not push. Lock-screen payloads are generic and contain no matric number, score, student name, filename or answer text. iPhone and iPad require the installed Home Screen app.
 - **Guided onboarding** — a driver.js spotlight tour introduces the dashboard and review flow. Dismissal is stored per user after the onboarding database migration described below is applied.
 
 ## Pilot evidence and limits
@@ -134,7 +136,7 @@ sequenceDiagram
 
 ## Data model
 
-The main Prisma models are `User`, `Exam`, `Rubric`, `RubricQuestion`, `RubricPoint`, `Script`, `Result`, `QuestionResult`, `Notification`, `ActivityLog`, `Setting`, `BatchJobMeta` and `VerificationToken`.
+The main Prisma models are `User`, `AuthSession`, `PushSubscription`, `PushDelivery`, `GradingBatchAttempt`, `Exam`, `Rubric`, `RubricQuestion`, `RubricPoint`, `Script`, `Result`, `QuestionResult`, `Notification`, `ActivityLog`, `Setting`, `BatchJobMeta` and `VerificationToken`.
 
 Important current fields include:
 
@@ -150,13 +152,13 @@ See [`prisma/schema.prisma`](prisma/schema.prisma) for the full schema and [`pri
 |---|---|
 | Framework | Next.js 15 App Router, React 19, TypeScript |
 | Styling and UI | Tailwind CSS v4, shadcn/Radix UI, Lucide icons, driver.js tour |
-| Auth | iron-session sealed httpOnly cookies, bcryptjs |
+| Auth | iron-session sealed httpOnly cookies, server-side AuthSession revocation, bcryptjs |
 | Database | PostgreSQL on Supabase, Prisma 6 |
 | Storage | Supabase Storage `uploads` bucket with signed URLs |
 | Email | nodemailer with Gmail SMTP |
 | Validation and forms | Zod, React Hook Form |
 | Charts and PDF | Recharts, jsPDF and jspdf-autotable v5 |
-| PWA | Next.js manifest route, generated owl icons, service worker |
+| PWA and push | Next.js manifest route, generated owl icons, service worker, Web Push with VAPID |
 | AI backend | [Theo-ai-service](https://github.com/mayormankind/Theo-ai-service), FastAPI on Render |
 
 ## Getting started
@@ -198,6 +200,12 @@ NEXT_PUBLIC_APP_URL="http://localhost:3000"
 
 # Optional Prisma pool cap per serverless function. Defaults to 1.
 # PRISMA_CONNECTION_LIMIT="1"
+
+# Web Push. Use separate VAPID pairs for Preview and Production.
+# The private key is server-only and must never be committed or exposed.
+NEXT_PUBLIC_VAPID_PUBLIC_KEY="..."
+VAPID_PRIVATE_KEY="..."
+VAPID_SUBJECT="mailto:you@example.com"
 ```
 
 `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_AI_SERVICE_URL` are not used by the current frontend code and do not need to be configured for this app.
@@ -220,6 +228,14 @@ The tour code expects `users.onboardingDismissed` from migration `20261210190500
 
 As of 15 December 2026, applying that migration to the production database was still a pending operational step. Run it through the normal migration process, then verify tour auto-open, dismissal persistence and “Show tour again” before describing onboarding as live in production.
 
+### Push and Remember me rollout status
+
+The preview code adds migration `20261226173800_add_push_and_auth_sessions`. It is not live until the migration is applied, separate Preview and Production VAPID values are configured, the code is merged and deployed, and push is enabled and tested on a real device.
+
+Apply the migration while the previous production code is still live, then merge and deploy. `prisma migrate deploy` may also apply the pending onboarding migration above. Existing old-format sessions are rejected after deployment, so lecturers sign in once again. If the migration is absent, sign-in fails closed with a clear temporary-unavailable error rather than falling back to the old stateless session.
+
+Batch grading is still driven by the open browser tab. Push can report the batch summary to another device or background tab, but closing the browser or installed app can still stop an in-progress batch. There is no durable server-side grading queue yet.
+
 ## Scripts and tests
 
 | Command | Purpose |
@@ -237,7 +253,7 @@ As of 15 December 2026, applying that migration to the production database was s
 Unit tests currently use Bun's test runner and live beside the utilities they cover, including PWA behaviour, activity sentences, grading guardrails, result totals, segmentation warnings and theme handling:
 
 ```bash
-bun test lib/pwa.test.ts lib/utils
+bun test lib/pwa.test.ts lib/session-policy.test.ts lib/push-policy.test.ts lib/utils
 ```
 
 There is no `test` script in `package.json` yet, so use the explicit Bun command above rather than assuming `pnpm test` exists.
@@ -249,13 +265,13 @@ All mutating routes are session-guarded and scoped to the authenticated lecturer
 | Area | Routes |
 |---|---|
 | Public | `/`, `/demo`, `/terms`, `/manifest.webmanifest`, `/offline`, `/pwa-icon/[size]` |
-| Auth | `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/verify`, `/api/auth/forgot-password` |
+| Auth | `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/sessions`, `/api/auth/verify`, `/api/auth/forgot-password` |
 | Exams | `/api/exams`, `/api/exams/[id]`, `/api/exams/[id]/rubric`, `/api/exams/[id]/scripts` |
 | Rubrics | `/api/rubrics`, `/api/rubrics/[id]`, `/api/rubrics/[id]/duplicate`, `/api/rubrics/extract` |
 | Upload | `/api/upload`, `/api/upload/presign`, `/api/upload/confirm`, `/api/upload/[scriptId]` |
 | Scripts and grading | `/api/scripts/[scriptId]`, `/api/scripts/[scriptId]/process`, `/api/grading`, `/api/grading/result/[id]` |
 | Results | `/api/results`, `/api/results/[id]` |
-| Notifications | `/api/notifications`, `/api/notifications/[id]`, `/api/notifications/grading-complete` |
+| Notifications and push | `/api/notifications`, `/api/notifications/[id]`, `/api/notifications/grading-complete`, `/api/push/config`, `/api/push/subscriptions`, `/api/push/subscriptions/rotate`, `/api/push/test` |
 | Settings | `/api/settings`, profile, password, avatar, onboarding and AI-service health routes |
 | Dashboard | `/api/dashboard/stats` |
 
@@ -292,7 +308,7 @@ TheoGrader/
 ├── public/
 │   ├── logo.png
 │   ├── logofull.png
-│   └── sw.js                 # Static-asset service worker
+│   └── sw.js                 # Static assets, offline fallback and push handling
 └── middleware.ts             # Route guard and public-page handling
 ```
 

@@ -42,6 +42,10 @@ model User {
   results   Result[]
   verificationTokens VerificationToken[]
   notifications Notification[]
+  authSessions AuthSession[]
+  pushSubscriptions PushSubscription[]
+  pushDeliveries PushDelivery[]
+  gradingBatchAttempts GradingBatchAttempt[]
 
   // User profile and system settings (stored in DB instead of stubbed defaults)
   title               String?  @default("Dr.")
@@ -53,6 +57,7 @@ model User {
   autoFlag            Boolean  @default(true)
   emailNotif          Boolean  @default(true)
   systemNotif         Boolean  @default(true)
+  pushNotif           Boolean  @default(false)
   // First-time onboarding tour: true once the user skips or finishes it,
   // so it never pops up again on its own. Reset from Settings to see it again.
   onboardingDismissed Boolean  @default(false)
@@ -353,3 +358,92 @@ model BatchJobMeta {
   @@map("batch_job_meta")
 }
 
+
+
+// Server-side sign-in sessions. The sealed cookie carries only the random
+// session id plus display/expiry fields; this row is the revocation authority.
+model AuthSession {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rememberMe  Boolean   @default(false)
+  authMethod  String
+  deviceLabel String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([revokedAt])
+  @@map("auth_sessions")
+}
+
+// One Web Push subscription per browser/device. Endpoint and keys are
+// capability material: never return them to clients or write them to logs.
+model PushSubscription {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint       String    @unique
+  p256dh         String
+  auth           String
+  expirationTime DateTime?
+  userAgent      String?
+  deviceLabel    String?
+  lastSeenAt     DateTime  @default(now())
+  lastSuccessAt  DateTime?
+  failureCount   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// Durable push claim/dedupe ledger. Separate from Notification so push-only
+// events do not distort the in-app unread count.
+model PushDelivery {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventType  String
+  dedupeKey  String    @unique
+  scriptId   String?
+  examId     String?
+  batchId    String?
+  status     String    @default("CLAIMED")
+  sentCount  Int       @default(0)
+  failedCount Int      @default(0)
+  sentAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId, eventType, createdAt])
+  @@index([scriptId, eventType, createdAt])
+  @@index([batchId])
+  @@map("push_deliveries")
+}
+
+// Server-recorded outcome for each script in a browser-driven batch. The
+// summary endpoint derives counts from these rows, never from client counts.
+model GradingBatchAttempt {
+  id          String   @id @default(cuid())
+  batchId     String
+  scriptId    String
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId      String
+  status      String
+  needsReview Boolean  @default(false)
+  resultId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([batchId, scriptId])
+  @@index([userId, batchId])
+  @@index([examId, batchId])
+  @@map("grading_batch_attempts")
+}

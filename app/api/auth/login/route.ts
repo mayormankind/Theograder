@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
-import { createAuthResponse } from '@/lib/session';
+import { createAuthResponse, isAuthUnavailableError } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 import { logActivity, getClientMeta } from '@/lib/services/activity-log';
 
 function hashToken(token: string): string {
@@ -11,8 +12,13 @@ function hashToken(token: string): string {
 }
 
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const { email, password, useOTP = false } = await request.json();
+    const { email, password, useOTP = false, rememberMe = false } = await request.json();
+    if (typeof rememberMe !== 'boolean') {
+      return NextResponse.json({ error: 'Remember me must be true or false' }, { status: 400 });
+    }
 
     if (!email) {
       return NextResponse.json(
@@ -136,13 +142,17 @@ export async function POST(request: NextRequest) {
             avatar: user.avatar
           }
         },
-        200
+        200,
+        { rememberMe, authMethod: 'password' }
       );
 
       return response;
     }
 
   } catch (error) {
+    if (isAuthUnavailableError(error)) {
+      return NextResponse.json({ error: 'Sign-in is temporarily unavailable until the session migration is applied.', code: 'AUTH_MIGRATION_REQUIRED' }, { status: 503 });
+    }
     console.error('Login error:', error);
     
     // Check if it's a database connection error
@@ -163,8 +173,13 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const { email, otp } = await request.json();
+    const { email, otp, rememberMe = false } = await request.json();
+    if (typeof rememberMe !== 'boolean') {
+      return NextResponse.json({ error: 'Remember me must be true or false' }, { status: 400 });
+    }
 
     if (!email || !otp) {
       return NextResponse.json(
@@ -181,6 +196,7 @@ export async function PUT(request: NextRequest) {
         name: true,
         role: true,
         avatar: true,
+        isActive: true,
         otpCode: true,
         otpExpiresAt: true,
       },
@@ -189,6 +205,13 @@ export async function PUT(request: NextRequest) {
     if (!user) {
       return NextResponse.json(
         { error: 'Invalid credentials' },
+        { status: 401 }
+      );
+    }
+
+    if (!user.isActive) {
+      return NextResponse.json(
+        { error: 'Account is not active. Please verify your email first.' },
         { status: 401 }
       );
     }
@@ -244,12 +267,16 @@ export async function PUT(request: NextRequest) {
           avatar: user.avatar
         }
       },
-      200
+      200,
+      { rememberMe, authMethod: 'otp' }
     );
 
     return response;
 
   } catch (error) {
+    if (isAuthUnavailableError(error)) {
+      return NextResponse.json({ error: 'Sign-in is temporarily unavailable until the session migration is applied.', code: 'AUTH_MIGRATION_REQUIRED' }, { status: 503 });
+    }
     console.error('OTP verification error:', error);
     return NextResponse.json(
       { error: 'Internal server error' },

@@ -80,6 +80,7 @@ export async function DELETE(request: NextRequest) {
     await prisma.user.update({
       where: { id: session.userId },
       data: { avatar: null },
+      select: { id: true },
     });
     const response = NextResponse.json({ message: 'Avatar removed' });
     await updateSession(request, response, { avatar: undefined });

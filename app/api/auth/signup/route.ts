@@ -5,8 +5,11 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
+import { requireSameOrigin } from '@/lib/request-security';
 
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const { name, email, password } = await request.json();
 
@@ -37,7 +40,8 @@ export async function POST(request: NextRequest) {
 
     // Check if user already exists
     const existingUser = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() }
+      where: { email: email.toLowerCase() },
+      select: { id: true }
     });
 
     if (existingUser) {
@@ -68,9 +72,7 @@ export async function POST(request: NextRequest) {
           }
         }
       },
-      include: {
-        verificationTokens: true
-      }
+      select: { id: true, email: true, name: true }
     });
 
     // Send verification email

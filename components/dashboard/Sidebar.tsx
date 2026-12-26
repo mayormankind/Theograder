@@ -18,6 +18,7 @@ import type { Page } from "@/types";
 import { cn } from "@/lib/utils";
 import { useUser } from "@/hooks/useUser";
 import { toast } from "sonner";
+import { logoutWithPushCleanup } from "@/lib/push-client";
 import Image from "next/image";
 import {
   AlertDialog,
@@ -69,7 +70,7 @@ export default function Sidebar({
 
   const handleLogout = async () => {
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST" });
+      const response = await logoutWithPushCleanup();
       if (response.ok) {
         toast.success("Logged out successfully");
         router.push("/auth/login");

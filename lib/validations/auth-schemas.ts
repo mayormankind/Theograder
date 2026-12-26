@@ -36,9 +36,10 @@ export const loginPasswordSchema = z.object({
   password: z
     .string()
     .min(1, 'Password is required'),
+  rememberMe: z.boolean().default(false),
 });
 
-export type LoginPasswordFormData = z.infer<typeof loginPasswordSchema>;
+export type LoginPasswordFormData = z.input<typeof loginPasswordSchema>;
 
 // Login schema (OTP request)
 export const loginOTPRequestSchema = z.object({
@@ -60,9 +61,10 @@ export const loginOTPVerifySchema = z.object({
     .string()
     .min(1, 'OTP is required')
     .regex(/^\d{6}$/, 'OTP must be 6 digits'),
+  rememberMe: z.boolean().default(false),
 });
 
-export type LoginOTPVerifyFormData = z.infer<typeof loginOTPVerifySchema>;
+export type LoginOTPVerifyFormData = z.input<typeof loginOTPVerifySchema>;
 
 // Forgot password schema
 export const forgotPasswordSchema = z.object({

@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { NotificationType } from '@prisma/client';
+import { isMissingMigrationObjectError } from '@/lib/migration-compat';
+import { buildPushPayload, type PushEventType } from '@/lib/push-policy';
+import { sendPushToUser } from '@/lib/services/push-service';
 
 export interface CreateNotificationParams {
   userId: string;
@@ -15,6 +18,17 @@ export interface CreateNotificationParams {
    * inserting a duplicate (e.g. re-grading must not re-fire SCRIPT_FLAGGED).
    */
   scriptId?: string;
+  examId?: string;
+  batchId?: string;
+  dedupeKey?: string;
+  channels?: { inApp?: boolean; email?: boolean; push?: boolean };
+  push?: {
+    eventType: PushEventType;
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+  };
 }
 
 function metadataScriptId(metadata: unknown): string | undefined {
@@ -44,21 +58,32 @@ class NotificationService {
    * Primary interface to dispatch a notification. Checks database preferences
    * to decide whether to send an email, save an in-app database record, or both.
    */
-  async notify(params: CreateNotificationParams): Promise<{ inAppSaved: boolean; emailSent: boolean }> {
+  async notify(params: CreateNotificationParams): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
     const { userId, type, title, message, link, metadata } = params;
     let inAppSaved = false;
     let emailSent = false;
+    let pushSent = 0;
 
     try {
       // 1. Fetch user notifications configuration
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { email: true, name: true, emailNotif: true, systemNotif: true }
-      });
+      let user;
+      try {
+        user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true, name: true, emailNotif: true, systemNotif: true, pushNotif: true }
+        });
+      } catch (error) {
+        if (!isMissingMigrationObjectError(error)) throw error;
+        const fallback = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true, name: true, emailNotif: true, systemNotif: true }
+        });
+        user = fallback ? { ...fallback, pushNotif: false } : null;
+      }
 
       if (!user) {
         console.error(`[NotificationService] User ${userId} not found.`);
-        return { inAppSaved, emailSent };
+        return { inAppSaved, emailSent, pushSent };
       }
 
       // Dedupe key: prefer the explicit scriptId, fall back to metadata.scriptId
@@ -67,10 +92,30 @@ class NotificationService {
       const storedMetadata = {
         ...(metadata ?? {}),
         ...(dedupeScriptId ? { scriptId: dedupeScriptId } : {}),
+        ...(params.dedupeKey ? { dedupeKey: params.dedupeKey } : {}),
       };
 
+      // Claim the durable dedupe key before any channel fires. This makes
+      // a retried batch summary or a cooled-down failure safe across
+      // in-app, email and push together.
+      if (params.dedupeKey && params.push) {
+        const claim = await sendPushToUser({
+          userId,
+          payload: buildPushPayload(params.push),
+          dedupeKey: params.dedupeKey,
+          scriptId: params.scriptId,
+          examId: params.examId,
+          batchId: params.batchId,
+          claimOnly: !(params.channels?.push && user.pushNotif),
+        });
+        pushSent = claim.sent;
+        if (claim.deduped || claim.coolingDown) {
+          return { inAppSaved, emailSent, pushSent };
+        }
+      }
+
       // 2. If system (In-App) notifications are enabled, create database log
-      if (user.systemNotif) {
+      if (user.systemNotif && params.channels?.inApp !== false) {
         if (dedupeScriptId) {
           // Upsert by (scriptId, type): re-grading the same script refreshes
           // the existing notification instead of inserting a duplicate row.
@@ -117,15 +162,27 @@ class NotificationService {
       }
 
       // 3. If email notifications are enabled, dispatch relevant email templates
-      if (user.emailNotif) {
+      if (user.emailNotif && params.channels?.email !== false) {
         emailSent = await this.dispatchEmail(user.email, user.name, type, title, message, metadata);
       }
 
+      if (!params.dedupeKey && params.channels?.push && params.push && user.pushNotif) {
+        const result = await sendPushToUser({
+          userId,
+          payload: buildPushPayload(params.push),
+          scriptId: params.scriptId,
+          examId: params.examId,
+          batchId: params.batchId,
+        });
+        pushSent = result.sent;
+      }
     } catch (error) {
-      console.error('[NotificationService] Error executing dispatch:', error);
+      console.error('[NotificationService] Error executing dispatch:', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
     }
 
-    return { inAppSaved, emailSent };
+    return { inAppSaved, emailSent, pushSent };
   }
 
   /**

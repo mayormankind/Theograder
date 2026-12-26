@@ -35,6 +35,13 @@ export function UserProvider({ children }: { children: ReactNode }) {
       setLoading(true);
       const response = await fetch("/api/auth/me");
       if (!response.ok) {
+        if (
+          response.status === 401 &&
+          window.location.pathname.startsWith("/dashboard")
+        ) {
+          window.location.replace("/auth/login");
+          return;
+        }
         throw new Error("Failed to fetch user");
       }
       const data = await response.json();

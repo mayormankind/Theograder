@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getSessionData } from '@/lib/session';
+import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
-    const session = await getSessionData(request);
-    if (!session || !session.userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const session = await requireAuth(request);
+    if (session instanceof NextResponse) return session;
 
     const { title } = await request.json();
     const { id } = await params;

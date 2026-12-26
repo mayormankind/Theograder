@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth, updateSession } from '@/lib/session';
+import { clearSessionCookie, requireAuth, revokeAllSessions, updateSession } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { deleteAllPushSubscriptions } from '@/lib/services/push-service';
 
 const updateProfileSchema = z.object({
   name: z.string().min(1, 'Name is required').optional(),
@@ -46,6 +48,8 @@ export async function GET(request: NextRequest) {
 
 // PUT /api/settings/profile - Update user profile
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -57,6 +61,7 @@ export async function PUT(request: NextRequest) {
     if (validatedData.email && validatedData.email !== session.email) {
       const existingUser = await prisma.user.findUnique({
         where: { email: validatedData.email },
+        select: { id: true },
       });
 
       if (existingUser) {
@@ -74,9 +79,12 @@ export async function PUT(request: NextRequest) {
           emailVerified: null,
           isActive: false, // User needs to verify new email
         },
+        select: { id: true, email: true, name: true, role: true, avatar: true, isActive: true },
       });
+      await deleteAllPushSubscriptions(session.userId!);
+      await revokeAllSessions(session.userId!);
 
-      return NextResponse.json({
+      const response = NextResponse.json({
         message: 'Profile updated. Please verify your new email address.',
         user: {
           id: updatedUser.id,
@@ -87,6 +95,8 @@ export async function PUT(request: NextRequest) {
           isActive: updatedUser.isActive,
         },
       });
+      clearSessionCookie(response);
+      return response;
     } else {
       // Normal profile update
       const updatedUser = await prisma.user.update({

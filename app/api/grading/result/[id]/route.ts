@@ -8,7 +8,12 @@ import { sanitizeActivityMetadata } from '@/lib/services/activity-log';
 import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { requiredDenominator, selectionInstructionError } from '@/lib/utils/answer-selector';
 import { normalizeQuestionLabel } from '@/lib/utils/question-label';
-import { finalisationBlock } from '@/lib/finalisation';
+import {
+  finalisationBlock,
+  LOW_CONFIDENCE_REVIEW_REASON,
+  newlyCountedLowConfidenceIds,
+  normalizeConfidenceThreshold,
+} from '@/lib/finalisation';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 import { reselectionAfterOverride } from '@/lib/utils/answer-selector';
 import { duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
@@ -453,6 +458,62 @@ export async function PUT(
       selectionNote = notes.length > 0 ? notes.join(' ') : null;
     }
 
+    // Round 6 (M1): an answer swapped into the counted set by
+    // re-selection was excluded at grading time, so its confidence
+    // was never flagged. Evaluate newly counted answers against
+    // the lecturer's current validated threshold/auto-flag setting
+    // and persist/gate/note the flag below.
+    const userSettings = await prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { confidenceThreshold: true, autoFlag: true },
+    }).catch(() => null);
+    const newlyCountedLowConfidence = newlyCountedLowConfidenceIds(
+      existingResult.questions.map((q) => ({
+        id: q.id,
+        questionId: q.questionId,
+        confidence: q.confidence,
+        countedBefore: q.countedInTotal,
+        countedAfter: countedIds ? countedIds.has(q.id) : q.countedInTotal,
+      })),
+      {
+        thresholdPct: normalizeConfidenceThreshold(
+          userSettings?.confidenceThreshold,
+        ),
+        autoFlag: userSettings?.autoFlag ?? true,
+      },
+    );
+    const prospectiveNeedsReview = (
+      q: (typeof existingResult.questions)[number],
+    ) => q.needsReview || newlyCountedLowConfidence.has(q.id);
+    if (countedIds && newlyCountedLowConfidence.size > 0) {
+      const flaggedLabels = existingResult.questions
+        .filter((q) => newlyCountedLowConfidence.has(q.id))
+        .map((q) => q.questionId);
+      const alreadyNoted = flaggedLabels.every((label) =>
+        (selectionNote ?? '').includes(`${label} now counts`),
+      );
+      const note = alreadyNoted
+        ? `${flaggedLabels.join(', ')} ${flaggedLabels.length === 1 ? 'is' : 'are'} flagged for review because the AI confidence was low. Check ${flaggedLabels.length === 1 ? 'it' : 'them'} against the original script before approving.`
+        : `${flaggedLabels.join(', ')} now counts toward the total and ` +
+          `${flaggedLabels.length === 1 ? 'is' : 'are'} flagged for review ` +
+          `because the AI confidence was low. Check ` +
+          `${flaggedLabels.length === 1 ? 'it' : 'them'} against the original script before approving.`;
+      selectionNote = selectionNote ? `${selectionNote} ${note}` : note;
+    } else if (countedIds) {
+      const newlyCounted = existingResult.questions.filter(
+        (q) => !q.countedInTotal && countedIds!.has(q.id),
+      );
+      const unnoted = newlyCounted.filter(
+        (q) => !(selectionNote ?? '').includes(`${q.questionId} now counts`),
+      );
+      if (unnoted.length > 0) {
+        const note = unnoted
+          .map((q) => `${q.questionId} now counts toward the total.`)
+          .join(' ');
+        selectionNote = selectionNote ? `${selectionNote} ${note}` : note;
+      }
+    }
+
     const prospectiveTotal = overrideDetails.length > 0
       ? sumCountedScores(
           existingResult.questions.map((q) => ({
@@ -522,7 +583,7 @@ export async function PUT(
           score: newScores.get(q.id) ?? q.score,
           maxScore: q.maxScore,
           countedInTotal: countedIds ? countedIds.has(q.id) : q.countedInTotal,
-          needsReview: q.needsReview,
+          needsReview: prospectiveNeedsReview(q),
         })),
         acknowledgeReview: validatedData.acknowledgeReview === true,
       });
@@ -569,6 +630,28 @@ export async function PUT(
       if (lockedScript[0].status === 'PROCESSING') {
         throw new Error('SCRIPT_PROCESSING');
       }
+      // Instruction lock (round 6 low): selection was computed
+      // before this transaction, so re-read the exam rule under
+      // the exam lock and refuse if it changed underneath us.
+      // Exam PATCH takes the same lock, so the rule cannot move
+      // between this check and the write.
+      if (overrideDetails.length > 0 && existingResult.script?.examId) {
+        const freshExam = await tx.exam.findFirst({
+          where: { id: existingResult.script.examId, createdById: session.userId },
+          select: { parsedInstruction: true, selectionStrategy: true },
+        });
+        const freshInstruction = freshExam?.parsedInstruction
+          ? validateParsedInstruction(freshExam.parsedInstruction)
+          : null;
+        const freshStrategy =
+          freshExam?.selectionStrategy === 'FIRST_N' ? 'FIRST_N' : 'BEST_SCORE';
+        if (
+          JSON.stringify(freshInstruction) !== JSON.stringify(instruction) ||
+          freshStrategy !== strategy
+        ) {
+          throw new Error('EXAM_INSTRUCTION_CHANGED');
+        }
+      }
       if (effectiveStatus === 'APPROVED') {
         const freshScript = await tx.script.findFirst({
           where: { id: existingResult.scriptId },
@@ -591,7 +674,7 @@ export async function PUT(
             score: newScores.get(q.id) ?? q.score,
             maxScore: q.maxScore,
             countedInTotal: countedIds ? countedIds.has(q.id) : q.countedInTotal,
-            needsReview: q.needsReview,
+            needsReview: prospectiveNeedsReview(q),
           })),
           acknowledgeReview: validatedData.acknowledgeReview === true,
         });
@@ -659,9 +742,12 @@ export async function PUT(
           const counted = countedIds.has(q.id);
           // Skip rows that are already consistent; a counted row with a
           // stale exclusion reason still gets cleaned up below.
+          const flagNewlyCounted =
+            !tolerant && newlyCountedLowConfidence.has(q.id) && !q.needsReview;
           if (
             counted === q.countedInTotal &&
-            (counted ? !q.excludedReason : !!q.excludedReason)
+            (counted ? !q.excludedReason : !!q.excludedReason) &&
+            !flagNewlyCounted
           ) {
             continue;
           }
@@ -682,6 +768,14 @@ export async function PUT(
                       q.maxScore,
                     )
                   : q.excludedReason,
+              ...(flagNewlyCounted
+                ? {
+                    needsReview: true,
+                    reviewReason: q.reviewReason
+                      ? `${q.reviewReason} ${LOW_CONFIDENCE_REVIEW_REASON}`
+                      : LOW_CONFIDENCE_REVIEW_REASON,
+                  }
+                : {}),
             },
             select: { id: true },
           });
@@ -808,6 +902,19 @@ export async function PUT(
     ) {
       return NextResponse.json(
         { error: error.message, code: blockCode },
+        { status: 409 },
+      );
+    }
+    if (
+      error instanceof Error &&
+      error.message === 'EXAM_INSTRUCTION_CHANGED'
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'The exam answer-selection rule changed since you opened this result. Reload and try again.',
+          code: 'EXAM_INSTRUCTION_CHANGED',
+        },
         { status: 409 },
       );
     }

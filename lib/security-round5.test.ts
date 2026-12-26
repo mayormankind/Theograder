@@ -138,7 +138,7 @@ describe("per-counted-answer confidence gate", () => {
     const source = read("app/api/scripts/[scriptId]/process/route.ts");
     expect(source).toContain("hasLowConfidenceCountedAnswer(");
     expect(source).toContain("isLowConfidenceCountedAnswer(");
-    expect(source).toContain("Low AI confidence on a counted answer");
+    expect(source).toContain("LOW_CONFIDENCE_REVIEW_REASON");
     expect(source).not.toContain(
       "const isFlagged = shouldAutoFlag && avgConfidencePct < threshold;",
     );
@@ -148,10 +148,8 @@ describe("per-counted-answer confidence gate", () => {
 describe("legacy contentHash backfill", () => {
   test("missing hash backfills on verified download; mismatch still fails", () => {
     const source = read("app/api/scripts/[scriptId]/process/route.ts");
-    expect(source).toContain(
-      "if (script.contentHash && script.contentHash !== downloadedHash)",
-    );
-    expect(source).toContain("contentHash: null,");
+    expect(source).toContain("isValidContentHash(script.contentHash)");
+    expect(source).toContain("contentHash: legacyContentHash");
     expect(source).toContain("data: { contentHash: downloadedHash }");
     expect(source).toContain("Script content duplicate");
     // Exact recorded size is part of the verified download.

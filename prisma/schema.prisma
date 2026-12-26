@@ -67,6 +67,7 @@ model User {
   staffId             String?
   department          String?  @default("Computer Science")
   faculty             String?  @default("Science")
+  // DB check constraint (round 6): 50-95; Prisma cannot model it.
   confidenceThreshold Int      @default(70)
   batchSize           Int      @default(20)
   autoFlag            Boolean  @default(true)
@@ -194,6 +195,8 @@ model Script {
   extractionMethod String? // "tesseract", "gpt4", "hybrid"
   confidenceFlag  String?  // "acceptable", "low_quality_fallback_used"
   status      ScriptStatus @default(UPLOADED)
+  // DB partial unique index (round 5): one non-null hash per exam;
+  // Prisma cannot model the partial index, do not drop it as drift.
   contentHash String?
   processClaimToken String?
   processAttemptId String?
@@ -292,6 +295,7 @@ model QuestionResult {
   // order instead of question-label order. Null on rows graded
   // before this column existed; override re-selection then falls
   // back to the counted set encoding the original order.
+  // DB check constraint (round 5): NULL or >= 0.
   documentOrder Int?
 
   // Relations

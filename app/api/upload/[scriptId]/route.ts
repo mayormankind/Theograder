@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
 import { deleteFileFromSupabase } from "@/lib/supabase";
-import { isCanonicalScriptPath, uploadsBucket } from "@/lib/file-validation";
+import { isSafeOwnedScriptPath, uploadsBucket } from "@/lib/file-validation";
 
 export async function GET(
   request: NextRequest,
@@ -77,7 +77,7 @@ export async function DELETE(
         { status: 409 },
       );
     }
-    if (isCanonicalScriptPath(script.filePath, session.userId!, script.examId)) {
+    if (isSafeOwnedScriptPath(script.filePath, session.userId!, script.examId)) {
       await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
     }
     return NextResponse.json({ message: "Script deleted successfully" });

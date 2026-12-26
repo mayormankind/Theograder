@@ -40,3 +40,42 @@ export async function duplicateMatricExists(
   });
   return Boolean(duplicate);
 }
+
+/**
+ * Round 6 (M4): when an identity change creates a duplicate
+ * matric, a previously APPROVED result on the OTHER script must
+ * not stay approved/exportable. Demote it (and bump its version
+ * so stale approval CAS tokens die) inside the same exam-locked
+ * transaction that creates the duplicate. Call only while
+ * holding the exam lock.
+ */
+export async function demoteApprovedDuplicateResults(
+  tx: Prisma.TransactionClient,
+  input: { examId: string; studentId: string; excludeScriptId: string },
+): Promise<number> {
+  const duplicates = await tx.script.findMany({
+    where: {
+      examId: input.examId,
+      studentId: input.studentId,
+      id: { not: input.excludeScriptId },
+    },
+    select: { id: true },
+  });
+  if (duplicates.length === 0) return 0;
+  const scriptIds = duplicates.map((row) => row.id);
+  const demoted = await tx.result.updateMany({
+    where: { scriptId: { in: scriptIds }, status: "APPROVED" },
+    data: {
+      status: "PENDING",
+      reviewAcknowledgedAt: null,
+      version: { increment: 1 },
+    },
+  });
+  if (demoted.count > 0) {
+    await tx.script.updateMany({
+      where: { id: { in: scriptIds }, status: "GRADED" },
+      data: { status: "PROCESSED" },
+    });
+  }
+  return demoted.count;
+}

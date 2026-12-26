@@ -14,6 +14,10 @@ import { logActivity } from '@/lib/services/activity-log';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 import { lockExamRow } from '@/lib/exam-lock';
 import {
+  findLegacyDuplicateScript,
+  isContentHashUniqueViolation,
+} from '@/lib/upload-duplicate';
+import {
   SCRIPT_MAX_BYTES,
   isCanonicalScriptPath,
   isUuid,
@@ -134,10 +138,18 @@ export async function POST(request: NextRequest) {
     // repeated under the exam lock in the create transaction
     // below. A lookup failure fails closed instead of waving a
     // possible duplicate through.
-    const duplicate = await prisma.script.findFirst({
-      where: { examId: intent.examId, contentHash },
-      select: { id: true },
-    });
+    const duplicate =
+      (await prisma.script.findFirst({
+        where: { examId: intent.examId, contentHash },
+        select: { id: true },
+      })) ??
+      (await findLegacyDuplicateScript({
+        examId: intent.examId,
+        userId: session.userId!,
+        contentHash,
+        fileSize: intent.fileSize,
+        mimeType: intent.mimeType,
+      }));
     if (duplicate) {
       await prisma.uploadIntent.updateMany({
         where: { id: intent.id, consumedAt: null },
@@ -164,11 +176,19 @@ export async function POST(request: NextRequest) {
           scriptId: racedDuplicate.id,
         });
       }
+      // Expiry is rechecked inside the claim transaction: an
+      // intent that expired while the object was downloading
+      // cannot be confirmed.
       const claimed = await tx.uploadIntent.updateMany({
-        where: { id: intent.id, userId: session.userId, consumedAt: null },
+        where: {
+          id: intent.id,
+          userId: session.userId,
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+        },
         data: { consumedAt: new Date(), contentHash },
       });
-      if (claimed.count !== 1) throw new Error('INTENT_CONSUMED');
+      if (claimed.count !== 1) throw new Error('INTENT_CONSUMED_OR_EXPIRED');
       const created = await tx.script.create({
         data: {
           filename,
@@ -192,10 +212,10 @@ export async function POST(request: NextRequest) {
       });
       return created;
     }).catch(async (error) => {
-      if (error instanceof Error && error.message === 'INTENT_CONSUMED') return null;
+      if (error instanceof Error && error.message === 'INTENT_CONSUMED_OR_EXPIRED') return null;
       const isDuplicate =
         (error instanceof Error && error.message === 'DUPLICATE_CONTENT') ||
-        (error as { code?: unknown })?.code === 'P2002';
+        isContentHashUniqueViolation(error);
       if (isDuplicate) {
         // Concurrent identical upload won the exam lock: burn
         // this intent and remove its object, exactly like the
@@ -226,7 +246,7 @@ export async function POST(request: NextRequest) {
       throw error;
     });
     if (!script) {
-      return NextResponse.json({ error: 'Upload intent already used' }, { status: 409 });
+      return NextResponse.json({ error: 'Upload intent already used or expired. Please upload again.' }, { status: 409 });
     }
     if ('duplicateScriptId' in script) {
       return NextResponse.json(

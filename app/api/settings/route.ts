@@ -5,6 +5,7 @@ import { requireAuth } from "@/lib/session";
 import { z } from "zod";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 import { requireSameOrigin } from "@/lib/request-security";
+import { normalizeConfidenceThreshold } from "@/lib/finalisation";
 
 const updateSettingsSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(80),
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
       department: user.department || "",
       faculty: user.faculty || "",
       avatar: user.avatar,
-      confidenceThreshold: user.confidenceThreshold,
+      confidenceThreshold: normalizeConfidenceThreshold(user.confidenceThreshold),
       batchSize: user.batchSize,
       autoFlag: user.autoFlag,
       emailNotif: user.emailNotif,

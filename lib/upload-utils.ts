@@ -3,7 +3,7 @@ import { matchRosterMatric } from '@/lib/utils/roster-match';
 import { aiFetch, readAiJson } from '@/lib/ai-service';
 import { identityResponseSchema, parseAiResponse } from '@/lib/ai-schemas';
 import { isValidMatric, normalizeMatric } from '@/lib/utils/matric';
-import { lockExamRow } from '@/lib/exam-lock';
+import { demoteApprovedDuplicateResults, lockExamRow } from '@/lib/exam-lock';
 
 /**
  * Fire-and-forget identity extraction. The verified file bytes are
@@ -40,6 +40,8 @@ export async function extractAndSaveIdentity(
       identityResponseSchema,
       await readAiJson<unknown>(response, 100_000),
     );
+    // Truncated/incomplete identity OCR never becomes identity.
+    if (data?.needs_review || data?.truncated) return;
     if (!data?.matric || data.matric === 'UNKNOWN') return;
     // Incomplete identity is left for the lecturer, never saved as
     // fact: a matric without a confidence, or below the confidence
@@ -69,7 +71,7 @@ export async function extractAndSaveIdentity(
       if (!(await lockExamRow(tx, owner.examId, owner.exam.createdById))) {
         return;
       }
-      await tx.script.updateMany({
+      const filled = await tx.script.updateMany({
         where: {
           id: scriptId,
           status: 'UPLOADED',
@@ -82,6 +84,19 @@ export async function extractAndSaveIdentity(
         },
         data: { studentId },
       });
+      if (filled.count === 1) {
+        // Identity changed: bump any existing result version and
+        // demote a previously approved duplicate on another script.
+        await tx.result.updateMany({
+          where: { scriptId },
+          data: { version: { increment: 1 } },
+        });
+        await demoteApprovedDuplicateResults(tx, {
+          examId: owner.examId,
+          studentId,
+          excludeScriptId: scriptId,
+        });
+      }
     });
   } catch (error) {
     console.warn('[identity] extraction failed', {

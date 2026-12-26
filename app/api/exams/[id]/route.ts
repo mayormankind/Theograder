@@ -6,10 +6,11 @@ import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { ACTIVE_RUBRIC_ORDER } from '@/lib/rubric-ownership';
 import { deleteFileFromSupabase } from '@/lib/supabase';
-import { isCanonicalScriptPath, uploadsBucket } from '@/lib/file-validation';
+import { isSafeOwnedScriptPath, uploadsBucket } from '@/lib/file-validation';
 import { parseExamInstruction, validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { requiredDenominator, selectionInstructionError } from '@/lib/utils/answer-selector';
 import { withMissingColumnFallback } from '@/lib/db-compat';
+import { lockExamRow } from '@/lib/exam-lock';
 
 const updateExamSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
@@ -263,7 +264,14 @@ export async function PATCH(
     // is refused instead of clobbered. The selectionMaxScore
     // column may not exist pre-migration; retry without it.
     const casUpdate = async (includeSelectionMax: boolean) => {
-      const cas = await prisma.exam.updateMany({
+      // Exam lock (round 6): instruction/strategy edits serialise
+      // against override re-selection and grading saves, which
+      // re-read the rule under the same lock.
+      return prisma.$transaction(async (tx) => {
+      if (!(await lockExamRow(tx, id, session.userId!))) {
+        throw new Error('EXAM_NOT_FOUND');
+      }
+      const cas = await tx.exam.updateMany({
         where: {
           id: id, createdById: session.userId,
           updatedAt: existingExam.updatedAt,
@@ -279,17 +287,18 @@ export async function PATCH(
       });
       if (cas.count !== 1) throw new Error('EXAM_VERSION_CONFLICT');
       const row = includeSelectionMax
-        ? await prisma.exam.findFirst({
+        ? await tx.exam.findFirst({
             where: { id: id, createdById: session.userId },
             include: { createdBy: { select: { id: true, name: true } } },
           })
-        : await prisma.exam.findFirst({
+        : await tx.exam.findFirst({
             where: { id: id, createdById: session.userId },
             omit: { selectionMaxScore: true },
             include: { createdBy: { select: { id: true, name: true } } },
           }).then((r) => (r ? { ...r, selectionMaxScore: null } : r));
       if (!row) throw new Error('EXAM_NOT_FOUND');
       return row;
+      });
     };
     const updatedExam = await withMissingColumnFallback(
       () => casUpdate(true),
@@ -389,7 +398,7 @@ export async function DELETE(
     });
     let storageCleanupFailed = 0;
     for (const script of scripts) {
-      if (isCanonicalScriptPath(script.filePath, session.userId!, id)) {
+      if (isSafeOwnedScriptPath(script.filePath, session.userId!, id)) {
         const ok = await deleteFileFromSupabase(uploadsBucket(), script.filePath)
           .then(() => true)
           .catch(() => false);

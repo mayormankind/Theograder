@@ -12,15 +12,18 @@ import { downloadFileFromSupabase } from "@/lib/supabase";
 import { requireSameOrigin } from "@/lib/request-security";
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from "@/lib/ai-service";
 import { consumeRateLimits, rateLimitedResponse } from "@/lib/rate-limit";
-import { isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
+import { isSafeOwnedScriptPath, isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
+import { isValidContentHash } from "@/lib/upload-duplicate";
 import { notificationService } from "@/lib/services/notification-service";
 import { selectAnswers, selectionInstructionError, GradedQuestion } from '@/lib/utils/answer-selector';
 import {
   hasLowConfidenceCountedAnswer,
   initialResultStatus,
   isLowConfidenceCountedAnswer,
+  LOW_CONFIDENCE_REVIEW_REASON,
+  normalizeConfidenceThreshold,
 } from '@/lib/finalisation';
-import { lockExamRow } from '@/lib/exam-lock';
+import { demoteApprovedDuplicateResults, lockExamRow } from '@/lib/exam-lock';
 import { makeGradingPin, gradingPinMatches, type GradingPin } from '@/lib/grading-pin';
 import { validateParsedInstruction } from '@/lib/utils/instruction-parser';
 import { readJsonWithCap, JSON_BODY_CAPS } from '@/lib/body-cap';
@@ -388,7 +391,11 @@ export async function POST(
       where: { id: session.userId },
       select: { confidenceThreshold: true, autoFlag: true },
     });
-    const threshold = userSettings?.confidenceThreshold ?? 70;
+    // Round 6 (M3): clamp legacy stored thresholds into 50-95 at
+    // read time; an invalid legacy value must never disable flagging.
+    const threshold = normalizeConfidenceThreshold(
+      userSettings?.confidenceThreshold,
+    );
     const shouldAutoFlag = userSettings?.autoFlag ?? true;
 
     // Atomic processing claim with token + attempt id. Only this
@@ -477,9 +484,7 @@ export async function POST(
     let fileBuffer: Buffer;
     try {
       if (
-        script.filePath.includes("..") ||
-        script.filePath.includes("\\") ||
-        !script.filePath.startsWith(`${session.userId}/${script.examId}/`)
+        !isSafeOwnedScriptPath(script.filePath, session.userId!, script.examId)
       ) {
         throw new Error("Script file path is invalid");
       }
@@ -504,11 +509,15 @@ export async function POST(
         .createHash("sha256")
         .update(fileBuffer)
         .digest("hex");
-      if (script.contentHash && script.contentHash !== downloadedHash) {
+      if (
+        isValidContentHash(script.contentHash) &&
+        script.contentHash !== downloadedHash
+      ) {
         throw new Error("Script content hash mismatch");
       }
-      if (!script.contentHash) {
-        // Legacy script uploaded before content hashing (round 5):
+      if (!isValidContentHash(script.contentHash)) {
+        // Legacy script uploaded before content hashing, or with an
+        // empty/malformed stored hash (rounds 5-6):
         // the download above is verified (canonical owner path,
         // exact recorded size, magic-byte MIME), so backfill the
         // hash in place under the exam lock and process normally
@@ -518,6 +527,7 @@ export async function POST(
         // carries these exact bytes (duplicate content).
         const legacyExamId = script.examId;
         const legacyScriptId = script.id;
+        const legacyContentHash = script.contentHash ?? null;
         const backfilled = await prisma.$transaction(async (tx) => {
           if (!(await lockExamRow(tx, legacyExamId, session.userId!))) {
             return false;
@@ -537,7 +547,9 @@ export async function POST(
               exam: { createdById: session.userId },
               status: "PROCESSING",
               processClaimToken,
-              contentHash: null,
+              // CAS on exactly the legacy value read (null, empty or
+              // malformed), so a concurrent backfill cannot be clobbered.
+              contentHash: legacyContentHash,
             },
             data: { contentHash: downloadedHash },
           });
@@ -594,6 +606,10 @@ export async function POST(
       extraction_method: script.extractionMethod || "hybrid",
       confidence_flag: script.confidenceFlag || "acceptable",
     };
+    // Round 6: warnings from this run's /ocr call are forwarded to
+    // /grade as ocr_warnings so truncation/failure flags survive
+    // into the grade response and persisted needs-review flags.
+    let ocrWarnings: Array<{ code: string; page?: number | null; reason: string }> = [];
 
     if (needsOcr) {
       const ocrFormData = new FormData();
@@ -628,6 +644,20 @@ export async function POST(
         extraction_method: freshOcr.extraction_method,
         confidence_flag: freshOcr.confidence_flag,
       };
+      ocrWarnings = [...(freshOcr.warnings ?? [])];
+      if (
+        (freshOcr.needs_review || freshOcr.truncated) &&
+        ocrWarnings.length === 0
+      ) {
+        ocrWarnings = [
+          {
+            code: freshOcr.truncated ? "ocr_page_incomplete" : "ocr_low_quality",
+            page: null,
+            reason:
+              "Part of this script may not have been read completely. Please check it against the original script.",
+          },
+        ];
+      }
     }
 
     // Fallback Identity Extraction from the OCR'd text.
@@ -741,6 +771,13 @@ export async function POST(
         },
         data: dataToUpdate,
       });
+      if (updated.count === 1 && typeof dataToUpdate.studentId === "string") {
+        await demoteApprovedDuplicateResults(tx, {
+          examId: script.examId,
+          studentId: dataToUpdate.studentId,
+          excludeScriptId: script.id,
+        });
+      }
       return updated.count;
     });
     if (identityUpdateCount !== 1) {
@@ -822,6 +859,9 @@ export async function POST(
     formData.append("file", fileBlob, "script-upload");
     formData.append("rubric_str", JSON.stringify(rubricPayload));
     formData.append("extracted_text", extractedText);
+    if (ocrWarnings.length > 0) {
+      formData.append("ocr_warnings", JSON.stringify(ocrWarnings));
+    }
 
     const gradeResponse = await aiFetch("/grade", {
       method: "POST",
@@ -1176,7 +1216,16 @@ export async function POST(
             select: { id: true },
           });
           duplicateMatric = Boolean(duplicate);
-          if (duplicateMatric) resultStatus = "PENDING";
+          if (duplicateMatric) {
+            resultStatus = "PENDING";
+            // M4: identity filled during grading created the
+            // duplicate; the other script's APPROVED result demotes.
+            await demoteApprovedDuplicateResults(tx, {
+              examId: script.examId,
+              studentId: finalMatric,
+              excludeScriptId: script.id,
+            });
+          }
         }
         // Exactly one current result per script (unique index too).
         await tx.result.deleteMany({ where: { scriptId: script.id } });
@@ -1250,7 +1299,7 @@ export async function POST(
                     reviewReason:
                       segmentationFlag.reviewReason ??
                       (lowConfidence
-                        ? "Low AI confidence on a counted answer. Please check it against the original script."
+                        ? LOW_CONFIDENCE_REVIEW_REASON
                         : null),
                   }
                 : {}),

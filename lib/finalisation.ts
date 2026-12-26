@@ -107,6 +107,68 @@ export function isLowConfidenceCountedAnswer(
   return confidence * 100 < thresholdPct;
 }
 
+export const CONFIDENCE_THRESHOLD_MIN = 50;
+export const CONFIDENCE_THRESHOLD_MAX = 95;
+export const CONFIDENCE_THRESHOLD_DEFAULT = 70;
+
+/**
+ * Legacy rows can carry thresholds outside the Settings range
+ * (0, negative, 7, 100). Clamp them into the supported range at
+ * every read so an invalid stored value can never silently
+ * disable confidence flagging; non-finite/missing values use the
+ * default. The round-6 migration normalises stored rows and adds
+ * the matching database check constraint.
+ */
+export function normalizeConfidenceThreshold(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return CONFIDENCE_THRESHOLD_DEFAULT;
+  }
+  return Math.min(
+    CONFIDENCE_THRESHOLD_MAX,
+    Math.max(CONFIDENCE_THRESHOLD_MIN, Math.round(value)),
+  );
+}
+
+export interface NewlyCountedConfidenceRow {
+  id: string;
+  questionId: string;
+  confidence?: number | null;
+  countedBefore: boolean;
+  countedAfter: boolean;
+}
+
+/**
+ * Round 6 (M1): answers that become counted only because an
+ * override re-ran selection were never confidence-flagged at
+ * grading time (excluded answers do not gate). Evaluate exactly
+ * those newly counted answers against the lecturer's current
+ * validated threshold/auto-flag setting so the swap-in cannot
+ * ride into an approval unflagged.
+ */
+export function newlyCountedLowConfidenceIds(
+  rows: NewlyCountedConfidenceRow[],
+  input: { thresholdPct: number; autoFlag: boolean },
+): Set<string> {
+  const flagged = new Set<string>();
+  if (!input.autoFlag) return flagged;
+  const threshold = normalizeConfidenceThreshold(input.thresholdPct);
+  for (const row of rows) {
+    if (row.countedBefore || !row.countedAfter) continue;
+    if (
+      isLowConfidenceCountedAnswer(
+        { confidence: row.confidence, countedInTotal: true },
+        threshold,
+      )
+    ) {
+      flagged.add(row.id);
+    }
+  }
+  return flagged;
+}
+
+export const LOW_CONFIDENCE_REVIEW_REASON =
+  "Low AI confidence on a counted answer. Please check it against the original script.";
+
 export function hasLowConfidenceCountedAnswer(
   questions: Array<{ confidence?: number | null; countedInTotal: boolean }>,
   thresholdPct: number,

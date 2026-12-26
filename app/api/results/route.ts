@@ -396,7 +396,8 @@ export async function GET(request: NextRequest) {
           () =>
             prisma.result.findMany({
               where,
-              take: 1000,
+              // 1001st row proves the count raced past the cap.
+              take: 1001,
               include: {
             script: {
               select: {
@@ -432,7 +433,7 @@ export async function GET(request: NextRequest) {
           async () => {
             const rows = await prisma.result.findMany({
               where,
-              take: 1000,
+              take: 1001,
               include: {
             script: {
               select: {
@@ -488,6 +489,17 @@ export async function GET(request: NextRequest) {
             "question_results.needs_review, question_results.review_reason",
         );
 
+        if (results.length > 1000) {
+          return NextResponse.json(
+            {
+              error:
+                "This export now matches over the 1000-result export limit. Filter by exam or status and export again.",
+              code: "EXPORT_TOO_LARGE",
+              count: results.length,
+            },
+            { status: 413 },
+          );
+        }
         // Map the breakdown JSON for easier consumption in the frontend
         const mappedResults = results.map((result) => {
           const mappedQuestions = result.questions.map((q) => {
@@ -538,7 +550,7 @@ export async function GET(request: NextRequest) {
       const fetchExportResults = (includeReview: boolean) =>
         prisma.result.findMany({
         where,
-        take: 1000,
+        take: 1001,
         include: {
           script: {
             select: {
@@ -586,6 +598,17 @@ export async function GET(request: NextRequest) {
         "question_results.needs_review",
       );
 
+      if (results.length > 1000) {
+        return NextResponse.json(
+          {
+            error:
+              "This export now matches over the 1000-result export limit. Filter by exam or status and export again.",
+            code: "EXPORT_TOO_LARGE",
+            count: results.length,
+          },
+          { status: 413 },
+        );
+      }
       if (exportFormat === "csv") {
         return generateCSVExport(results);
       } else if (exportFormat === "pdf") {
@@ -683,7 +706,7 @@ function generateCSVExport(results: ExportResult[]) {
   ];
   const csvContent = buildCsv(
     headers,
-    results.slice(0, 1000).map((result) => [
+    results.map((result) => [
       result.script.studentId || "",
       result.exam.title,
       result.exam.courseCode || "",

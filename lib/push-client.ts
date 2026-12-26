@@ -234,31 +234,75 @@ export async function sendTestPush(): Promise<void> {
 
 export interface LogoutCleanupDeps {
   getSubscription: () => Promise<{ endpoint: string; unsubscribe: () => Promise<boolean> } | null>;
+  getStoredEndpoint?: () => string | null;
   fetchLogout: (pushEndpoint: string | undefined) => Promise<Response>;
   clearStoredEndpoint: () => void;
 }
 
 /**
- * Logout cleanup ordering (round 5): the browser subscription and
- * the stored endpoint are removed ONLY after the server confirms
- * logout (session revoked + server-side push row deleted). On any
- * failure — non-OK response or a thrown fetch — both are preserved
- * exactly as they were, so pressing logout again can retry the
- * whole cleanup instead of finding the subscription already gone
- * while the server still holds it.
+ * Logout cleanup ordering (rounds 5-6): the browser subscription
+ * and the stored endpoint are removed ONLY after the server
+ * confirms logout (session revoked + server-side push row
+ * deleted). On any failure — non-OK response, thrown fetch,
+ * getSubscription() throwing, or unsubscribe() returning
+ * false/throwing — the stored endpoint is preserved as retry
+ * evidence and a non-OK response surfaces the incomplete state,
+ * so pressing logout again can retry instead of the still-live
+ * browser subscription silently syncing to the next account on a
+ * shared device. When there is no browser subscription (or
+ * reading it throws), the stored endpoint is sent as fallback so
+ * the server row is still deleted.
  */
 export async function performLogoutCleanup(
   deps: LogoutCleanupDeps,
 ): Promise<Response> {
   let subscription: Awaited<ReturnType<LogoutCleanupDeps["getSubscription"]>> = null;
+  let subscriptionReadFailed = false;
   try {
     subscription = await deps.getSubscription();
   } catch {
     subscription = null;
+    subscriptionReadFailed = true;
   }
-  const response = await deps.fetchLogout(subscription?.endpoint);
+  let storedEndpoint: string | null = null;
+  try {
+    storedEndpoint = deps.getStoredEndpoint?.() ?? null;
+  } catch {
+    storedEndpoint = null;
+  }
+  const endpoint = subscription?.endpoint ?? storedEndpoint ?? undefined;
+  const response = await deps.fetchLogout(endpoint);
   if (!response.ok) return response;
-  await subscription?.unsubscribe().catch(() => false);
+  if (subscriptionReadFailed) {
+    // Server row deleted via the stored endpoint, but a browser
+    // subscription may still exist unread: keep the evidence and
+    // surface a retryable incomplete cleanup.
+    return new Response(
+      JSON.stringify({
+        error:
+          "You are logged out, but this device's notifications could not be checked. Please retry logout to finish cleanup.",
+        code: "PUSH_CLEANUP_INCOMPLETE",
+        loggedOut: true,
+      }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  if (subscription) {
+    const unsubscribed = await subscription
+      .unsubscribe()
+      .catch(() => false);
+    if (!unsubscribed) {
+      return new Response(
+        JSON.stringify({
+          error:
+            "You are logged out, but this device's notifications could not be removed. Please retry logout to finish cleanup.",
+          code: "PUSH_UNSUBSCRIBE_FAILED",
+          loggedOut: true,
+        }),
+        { status: 503, headers: { "Content-Type": "application/json" } },
+      );
+    }
+  }
   deps.clearStoredEndpoint();
   return response;
 }
@@ -266,6 +310,13 @@ export async function performLogoutCleanup(
 export async function logoutWithPushCleanup(): Promise<Response> {
   return performLogoutCleanup({
     getSubscription: getCurrentPushSubscription,
+    getStoredEndpoint: () => {
+      try {
+        return window.localStorage.getItem("theograder-push-endpoint");
+      } catch {
+        return null;
+      }
+    },
     fetchLogout: (pushEndpoint) =>
       fetch("/api/auth/logout", {
         method: "POST",

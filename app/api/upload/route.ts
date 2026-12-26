@@ -13,9 +13,13 @@ import { logActivity } from '@/lib/services/activity-log';
 import { consumeRateLimits, rateLimitedResponse } from '@/lib/rate-limit';
 import { lockExamRow } from '@/lib/exam-lock';
 import {
+  findLegacyDuplicateScript,
+  isContentHashUniqueViolation,
+} from '@/lib/upload-duplicate';
+import {
   SCRIPT_MAX_BYTES,
   extensionForMime,
-  isCanonicalScriptPath,
+  isSafeOwnedScriptPath,
   normalizeScriptMime,
   sniffMime,
   uploadsBucket,
@@ -128,72 +132,108 @@ export async function POST(request: NextRequest) {
       prepared.push({ file, mime, bytes, contentHash });
     }
 
-    const uploadedScripts = [];
-    for (const { file, mime, bytes, contentHash } of prepared) {
-      // Fast-fail duplicate pre-check; the authoritative check
-      // is repeated under the exam lock in the create
-      // transaction below, so concurrent identical uploads
-      // cannot both pass. A lookup failure fails closed.
-      const duplicate = await prisma.script.findFirst({
-        where: { examId, contentHash },
-        select: { id: true },
-      });
+    // Round 6: duplicate pre-check for EVERY file (including
+    // legacy pre-hash scripts, verified by same-size download)
+    // before anything is stored, then all objects upload, then
+    // all scripts are created in ONE exam-locked transaction.
+    // A later duplicate or failure therefore leaves no partial
+    // batch behind: uploaded is always 0 or the full set.
+    for (const { file, mime, contentHash } of prepared) {
+      const duplicate =
+        (await prisma.script.findFirst({
+          where: { examId, contentHash },
+          select: { id: true },
+        })) ??
+        (await findLegacyDuplicateScript({
+          examId,
+          userId: session.userId!,
+          contentHash,
+          fileSize: file.size,
+          mimeType: mime,
+        }));
       if (duplicate) {
         return NextResponse.json(
           {
             error: 'This exact file has already been uploaded to this exam.',
             code: 'DUPLICATE_CONTENT',
             scriptId: duplicate.id,
-            uploaded: uploadedScripts.length,
+            uploaded: 0,
           },
           { status: 409 },
         );
       }
-      const storagePath = `${session.userId}/${examId}/${crypto.randomUUID()}${extensionForMime(mime)}`;
-      const intent = await prisma.uploadIntent.create({
-        data: {
-          userId: session.userId!,
-          examId,
-          storagePath,
-          originalName: file.name.slice(0, 255),
-          fileSize: file.size,
-          mimeType: mime,
-          contentHash,
-          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-        },
-        select: { id: true },
-      });
-      try {
+    }
+
+    const staged: Array<{
+      file: File;
+      mime: string;
+      bytes: Uint8Array;
+      contentHash: string;
+      storagePath: string;
+      intentId: string;
+    }> = [];
+    const cleanupStaged = async () => {
+      for (const item of staged) {
+        await deleteFileFromSupabase(uploadsBucket(), item.storagePath).catch(() => {});
+        await prisma.uploadIntent.delete({ where: { id: item.intentId } }).catch(() => {});
+      }
+    };
+    let uploadedScripts;
+    try {
+      for (const { file, mime, bytes, contentHash } of prepared) {
+        const storagePath = `${session.userId}/${examId}/${crypto.randomUUID()}${extensionForMime(mime)}`;
+        const intent = await prisma.uploadIntent.create({
+          data: {
+            userId: session.userId!,
+            examId,
+            storagePath,
+            originalName: file.name.slice(0, 255),
+            fileSize: file.size,
+            mimeType: mime,
+            contentHash,
+            expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+          },
+          select: { id: true },
+        });
+        staged.push({ file, mime, bytes, contentHash, storagePath, intentId: intent.id });
         await uploadFileToSupabase(
           Buffer.from(bytes), uploadsBucket(), storagePath, mime,
         );
-        const script = await prisma.$transaction(async (tx) => {
-          if (!(await lockExamRow(tx, examId, session.userId!))) {
-            throw new Error('EXAM_NOT_FOUND');
-          }
+      }
+      uploadedScripts = await prisma.$transaction(async (tx) => {
+        if (!(await lockExamRow(tx, examId, session.userId!))) {
+          throw new Error('EXAM_NOT_FOUND');
+        }
+        const createdScripts = [];
+        for (const item of staged) {
           const racedDuplicate = await tx.script.findFirst({
-            where: { examId, contentHash },
+            where: { examId, contentHash: item.contentHash },
             select: { id: true },
           });
           if (racedDuplicate) {
             throw Object.assign(new Error('DUPLICATE_CONTENT'), {
               scriptId: racedDuplicate.id,
+              contentHash: item.contentHash,
             });
           }
           const claimed = await tx.uploadIntent.updateMany({
-            where: { id: intent.id, consumedAt: null },
-            data: { consumedAt: new Date(), contentHash },
+            where: {
+              id: item.intentId,
+              consumedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+            data: { consumedAt: new Date(), contentHash: item.contentHash },
           });
           if (claimed.count !== 1) throw new Error('INTENT_CONSUMED');
           const created = await tx.script.create({
             data: {
-              filename: storagePath.split('/').pop()!,
-              originalName: file.name.slice(0, 255),
-              fileSize: file.size,
-              mimeType: mime,
-              filePath: storagePath,
+              filename: item.storagePath.split('/').pop()!,
+              originalName: item.file.name.slice(0, 255),
+              fileSize: item.file.size,
+              mimeType: item.mime,
+              filePath: item.storagePath,
               examId,
-              contentHash,
+              contentHash: item.contentHash,
               status: 'UPLOADED',
             },
             select: {
@@ -202,48 +242,51 @@ export async function POST(request: NextRequest) {
             },
           });
           await tx.uploadIntent.update({
-            where: { id: intent.id },
+            where: { id: item.intentId },
             data: { scriptId: created.id },
             select: { id: true },
           });
-          return created;
-        });
-        uploadedScripts.push(script);
-        void extractAndSaveIdentity(script.id, {
-          bytes, mimeType: mime, filename: 'script-upload',
-        });
-      } catch (error) {
-        // Only ever delete the exact path this request issued.
-        await deleteFileFromSupabase(uploadsBucket(), storagePath).catch(() => {});
-        await prisma.uploadIntent.delete({ where: { id: intent.id } }).catch(() => {});
-        const isDuplicate =
-          (error instanceof Error && error.message === 'DUPLICATE_CONTENT') ||
-          (error as { code?: unknown })?.code === 'P2002';
-        if (isDuplicate) {
-          const existing = await prisma.script
-            .findFirst({
-              where: { examId, contentHash },
-              select: { id: true },
-            })
-            .catch(() => null);
-          return NextResponse.json(
-            {
-              error: 'This exact file has already been uploaded to this exam.',
-              code: 'DUPLICATE_CONTENT',
-              scriptId: existing?.id,
-              uploaded: uploadedScripts.length,
-            },
-            { status: 409 },
-          );
+          createdScripts.push(created);
         }
-        console.warn('[upload] direct upload failed', {
-          error: error instanceof Error ? error.name : 'unknown',
-        });
+        return createdScripts;
+      });
+    } catch (error) {
+      await cleanupStaged();
+      const isDuplicate =
+        (error instanceof Error && error.message === 'DUPLICATE_CONTENT') ||
+        isContentHashUniqueViolation(error);
+      if (isDuplicate) {
+        const hash = (error as { contentHash?: string })?.contentHash;
+        const existing = hash
+          ? await prisma.script
+              .findFirst({ where: { examId, contentHash: hash }, select: { id: true } })
+              .catch(() => null)
+          : null;
         return NextResponse.json(
-          { error: 'Failed to upload file to storage', uploaded: uploadedScripts.length },
-          { status: 500 },
+          {
+            error: 'This exact file has already been uploaded to this exam.',
+            code: 'DUPLICATE_CONTENT',
+            scriptId:
+              (error as { scriptId?: string })?.scriptId ?? existing?.id,
+            uploaded: 0,
+          },
+          { status: 409 },
         );
       }
+      console.warn('[upload] direct upload failed', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return NextResponse.json(
+        { error: 'Failed to upload file to storage', uploaded: 0 },
+        { status: 500 },
+      );
+    }
+    for (const [index, script] of uploadedScripts.entries()) {
+      void extractAndSaveIdentity(script.id, {
+        bytes: staged[index].bytes,
+        mimeType: staged[index].mime,
+        filename: 'script-upload',
+      });
     }
 
     void logActivity({
@@ -400,7 +443,7 @@ export async function DELETE(request: NextRequest) {
     }
     // Storage cleanup after DB commit, canonical issued paths only.
     for (const script of deletable) {
-      if (isCanonicalScriptPath(script.filePath, session.userId!, script.examId)) {
+      if (isSafeOwnedScriptPath(script.filePath, session.userId!, script.examId)) {
         await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
       }
     }

@@ -8,10 +8,22 @@ import { z } from "zod";
 
 const boundedString = (max: number) => z.string().max(max);
 
+export const ocrWarningSchema = z.object({
+  code: boundedString(64).min(1),
+  page: z.number().int().min(1).max(10000).nullable().optional(),
+  reason: boundedString(1000).min(1),
+});
+export type OcrWarning = z.infer<typeof ocrWarningSchema>;
+
 export const ocrResponseSchema = z.object({
   extracted_text: boundedString(500_000),
   extraction_method: boundedString(64).optional(),
   confidence_flag: boundedString(64).optional(),
+  // Round 6 / AI 278322a: truncation, failed-page and low-quality
+  // warnings must survive to /grade and to the persisted flags.
+  warnings: z.array(ocrWarningSchema).max(100).optional(),
+  needs_review: z.boolean().optional(),
+  truncated: z.boolean().optional(),
 });
 export type OcrResponse = z.infer<typeof ocrResponseSchema>;
 
@@ -59,6 +71,7 @@ export const gradeResponseSchema = z.object({
       z.union([
         boundedString(1000),
         z.object({
+          code: boundedString(64).optional(),
           question: boundedString(64).optional(),
           question_id: boundedString(64).optional(),
           questionId: boundedString(64).optional(),
@@ -73,12 +86,16 @@ export const gradeResponseSchema = z.object({
     )
     .max(200)
     .optional(),
+  ocr_warnings: z.array(ocrWarningSchema).max(100).optional(),
+  needs_review: z.boolean().optional(),
 });
 export type GradeResponse = z.infer<typeof gradeResponseSchema>;
 
 export const identityResponseSchema = z.object({
   matric: boundedString(64).nullable().optional(),
   confidence: z.number().finite().min(0).max(1).optional(),
+  needs_review: z.boolean().optional(),
+  truncated: z.boolean().optional(),
 });
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 

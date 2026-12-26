@@ -79,6 +79,10 @@ export function extractReviewFlags(gradeData: {
   questions?: unknown;
   segmentation_warnings?: unknown;
   segmentationWarnings?: unknown;
+  ocr_warnings?: unknown;
+  ocrWarnings?: unknown;
+  needs_review?: unknown;
+  needsReview?: unknown;
 }): { byLabel: Map<string, ReviewFlag>; forAll: ReviewFlag } {
   const byLabel = new Map<string, ReviewFlag>();
   let forAll: ReviewFlag = NO_REVIEW;
@@ -139,6 +143,41 @@ export function extractReviewFlags(gradeData: {
     }
   } else if (typeof topLevel === "string" && topLevel.trim()) {
     add(null, { needsReview: true, reviewReason: topLevel.trim() });
+  }
+
+  // Round 6: OCR warnings have no page-to-question mapping, so
+  // they flag every question. A top-level needs_review with no
+  // scoped flag is likewise never dropped.
+  const ocrWarnings = gradeData.ocr_warnings ?? gradeData.ocrWarnings;
+  if (Array.isArray(ocrWarnings)) {
+    for (const warning of ocrWarnings) {
+      if (typeof warning === "string" && warning.trim()) {
+        add(null, { needsReview: true, reviewReason: warning.trim() });
+      } else if (warning && typeof warning === "object") {
+        const rec = warning as Record<string, unknown>;
+        const reason =
+          asReason(rec.reason) ?? asReason(rec.message) ?? asReason(rec.warning);
+        add(null, {
+          needsReview: true,
+          reviewReason:
+            reason ??
+            "Part of this script may not have been read completely. Please check it against the original script.",
+        });
+      }
+    }
+  } else if (typeof ocrWarnings === "string" && ocrWarnings.trim()) {
+    add(null, { needsReview: true, reviewReason: ocrWarnings.trim() });
+  }
+  if (
+    (gradeData.needs_review === true || gradeData.needsReview === true) &&
+    !forAll.needsReview &&
+    ![...byLabel.values()].some((flag) => flag.needsReview)
+  ) {
+    add(null, {
+      needsReview: true,
+      reviewReason:
+        "This script needs lecturer review before finalising. Please check it against the original script.",
+    });
   }
 
   return { byLabel, forAll };

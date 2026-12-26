@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { normalizeMatric, isValidMatric } from '@/lib/utils/matric';
-import { duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
+import { demoteApprovedDuplicateResults, duplicateMatricExists, lockExamRow } from '@/lib/exam-lock';
 
 // GET /api/scripts/[scriptId] - Get a single script
 export async function GET(
@@ -160,12 +160,18 @@ export async function PATCH(
       // the old matric must not silently become an approved
       // result for the new one.
       if (oldStudentId !== studentId) {
+        // Any identity change bumps the result version (round 6):
+        // a pending result read under the old matric must not be
+        // approved under the new one on a stale CAS token.
+        await tx.result.updateMany({
+          where: { scriptId },
+          data: { version: { increment: 1 } },
+        });
         await tx.result.updateMany({
           where: { scriptId, status: 'APPROVED' },
           data: {
             status: 'PENDING',
             reviewAcknowledgedAt: null,
-            version: { increment: 1 },
           },
         });
         await tx.script.updateMany({
@@ -178,6 +184,15 @@ export async function PATCH(
         studentId,
         excludeScriptId: scriptId,
       });
+      if (duplicate && oldStudentId !== studentId) {
+        // M4: this correction created the duplicate, so the other
+        // script's previously APPROVED result demotes too.
+        await demoteApprovedDuplicateResults(tx, {
+          examId: script.examId,
+          studentId,
+          excludeScriptId: scriptId,
+        });
+      }
       return { id: scriptId, studentId, duplicate };
     }).catch((error: unknown) => {
       if (

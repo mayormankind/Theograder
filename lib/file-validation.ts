@@ -87,6 +87,29 @@ export function isCanonicalScriptPath(
   return Boolean(match && isUuid(match[1]));
 }
 
+/**
+ * Legacy-safe owned script path: exactly
+ * `<userId>/<examId>/<safe-basename>.<ext>` where the basename may
+ * predate UUID filenames but contains no traversal, encoding,
+ * backslash, empty/dot segments or unexpected characters. New
+ * uploads are always canonical UUID paths; this only stops a
+ * legacy row becoming ungradeable while still refusing any path
+ * outside the owner's exam prefix.
+ */
+export function isSafeOwnedScriptPath(
+  path: unknown,
+  userId: string,
+  examId: string,
+): path is string {
+  if (typeof path !== "string" || path.length > 300) return false;
+  if (path.includes("\\") || path.includes("%") || path.includes("\0")) return false;
+  const parts = path.split("/");
+  if (parts.length !== 3) return false;
+  if (parts[0] !== userId || parts[1] !== examId) return false;
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.(pdf|jpg|jpeg|png)$/i.test(parts[2]) &&
+    !parts[2].includes("..");
+}
+
 export function isCanonicalAvatarPath(path: unknown, userId: string): path is string {
   if (typeof path !== "string" || path.length > 300) return false;
   if (path.includes("\\") || path.includes("%") || path.includes("..")) return false;

@@ -6,7 +6,8 @@ re-audited. The migrations in
 `prisma/migrations/20261226173800_add_push_and_auth_sessions/`,
 `prisma/migrations/20261226210000_security_round3/`,
 `prisma/migrations/20261226230000_security_round4/` and
-`prisma/migrations/20261227000000_security_round5/` are **unapplied**;
+`prisma/migrations/20261227000000_security_round5/` and
+`prisma/migrations/20261228000000_security_round6/` are **unapplied**;
 several features fail closed (503/500) until they run.
 
 ## 1. Environment isolation (platform gate)
@@ -98,6 +99,11 @@ SELECT "pendingEmail", COUNT(*) FROM users
 -- Round 5: duplicate exact files per exam block the unique index:
 SELECT "examId", "contentHash", COUNT(*) FROM scripts
  WHERE "contentHash" IS NOT NULL GROUP BY 1, 2 HAVING COUNT(*) > 1;
+-- Round 6: legacy confidence thresholds outside 50-95 (normalised
+-- by the migration, then enforced by a check constraint):
+SELECT "confidenceThreshold", COUNT(*) FROM users
+ WHERE "confidenceThreshold" < 50 OR "confidenceThreshold" > 95
+ GROUP BY 1;
 -- Round 5: RLS policies naming closed roles (dropped by migration):
 SELECT schemaname, tablename, policyname, roles FROM pg_policies
  WHERE schemaname = 'public'
@@ -180,7 +186,23 @@ SELECT schemaname, tablename, policyname, roles FROM pg_policies
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 / round-3 / round-4 / round-5 notes
+## 8. Round-2 / round-3 / round-4 / round-5 / round-6 notes
+
+- Round 6: override re-selection confidence-flags any newly
+  counted low-confidence answer (persisted, noted, approval-gated);
+  logout falls back to the stored push endpoint and a failed
+  browser unsubscribe surfaces a retryable incomplete cleanup
+  instead of clearing the evidence; legacy confidence thresholds
+  clamp to 50-95 at read time and in the round-6 migration with a
+  database check constraint; creating a duplicate matric demotes
+  the other script's APPROVED result; OCR warnings from `/ocr` are
+  forwarded to `/grade` as `ocr_warnings` and top-level/per-question
+  `needs_review` is honoured; exports fetch 1001 rows and refuse
+  rather than silently truncate; legacy duplicate uploads are
+  verified by same-size download, direct multi-file upload is
+  all-or-nothing, confirm expiry is rechecked in the claim
+  transaction, and only the content-hash index counts as a
+  duplicate-content P2002.
 
 - Round 5: logout failure preserves the session cookie and the
   browser push subscription so retry can finish cleanup (cookie

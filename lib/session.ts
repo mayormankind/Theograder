@@ -1,9 +1,11 @@
 // lib/session.ts
+import crypto from "crypto";
 import { sealData } from "iron-session";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 import { deviceLabelFromUserAgent, truncatedUserAgent } from "@/lib/request-security";
+import { sha256Hex } from "@/lib/auth-tokens";
 import {
   createSessionTiming,
   remainingCookieMaxAge,
@@ -13,8 +15,7 @@ import {
   clearSessionCookie,
   cookieBase,
   getSessionData,
-  sessionOptions,
-  sessionPassword,
+  resolveSessionPassword,
   type SessionData,
 } from "@/lib/session-cookie";
 
@@ -22,8 +23,7 @@ export {
   clearSessionCookie,
   getSession,
   getSessionData,
-  sessionOptions,
-  sessionPassword,
+  resolveSessionPassword,
   type SessionData,
 } from "@/lib/session-cookie";
 
@@ -38,24 +38,52 @@ export function isAuthUnavailableError(error: unknown): boolean {
   return error instanceof AuthUnavailableError || isMissingMigrationObjectError(error);
 }
 
+const sessionSelect = {
+  id: true,
+  sessionIdHash: true,
+  userId: true,
+  rememberMe: true,
+  expiresAt: true,
+  revokedAt: true,
+  lastSeenAt: true,
+  user: {
+    select: { email: true, name: true, role: true, avatar: true, isActive: true },
+  },
+} as const;
+
 async function validateServerSession(session: SessionData): Promise<SessionData | null> {
   if (!session.sessionId || !session.userId) return null;
+  const hash = sha256Hex(session.sessionId);
   let row;
   try {
     row = await prisma.authSession.findUnique({
-      where: { id: session.sessionId },
-      select: {
-        id: true,
-        userId: true,
-        rememberMe: true,
-        expiresAt: true,
-        revokedAt: true,
-        lastSeenAt: true,
-        user: {
-          select: { email: true, name: true, role: true, avatar: true, isActive: true },
-        },
-      },
+      where: { sessionIdHash: hash },
+      select: sessionSelect,
     });
+    if (!row) {
+      // Legacy rows created before hashing stored the raw id as the PK.
+      // Accept once, then rotate the PK and store only the hash.
+      const legacy = await prisma.authSession.findUnique({
+        where: { id: session.sessionId },
+        select: sessionSelect,
+      });
+      if (legacy && !legacy.sessionIdHash) {
+        row = legacy;
+        if (
+          legacy.userId === session.userId &&
+          !legacy.revokedAt &&
+          legacy.expiresAt.getTime() > Date.now()
+        ) {
+          await prisma.authSession
+            .update({
+              where: { id: legacy.id },
+              data: { id: crypto.randomUUID(), sessionIdHash: hash },
+              select: { id: true },
+            })
+            .catch(() => {});
+        }
+      }
+    }
   } catch (error) {
     if (isMissingMigrationObjectError(error)) throw new AuthUnavailableError();
     throw error;
@@ -125,8 +153,11 @@ async function sealSession(
   ttlSeconds: number,
   cookieMaxAge: number | undefined,
 ): Promise<void> {
-  const sealed = await sealData(data, { password: sessionPassword, ttl: ttlSeconds });
-  response.cookies.set(sessionOptions.cookieName, sealed, {
+  const sealed = await sealData(data, {
+    password: resolveSessionPassword(),
+    ttl: ttlSeconds,
+  });
+  response.cookies.set("theograder-session", sealed, {
     ...cookieBase(),
     ...(cookieMaxAge !== undefined ? { maxAge: cookieMaxAge } : {}),
   });
@@ -140,19 +171,23 @@ export async function createAuthenticatedSession(
 ): Promise<SessionData> {
   const prior = await getSessionData(request);
   const timing = createSessionTiming(options.rememberMe);
-  const sessionId = globalThis.crypto.randomUUID();
+  // Raw id lives only in the sealed cookie; the DB stores its SHA-256.
+  const sessionId = crypto.randomBytes(32).toString("base64url");
   const userAgent = truncatedUserAgent(request);
   try {
     await prisma.$transaction(async (tx) => {
       if (prior?.sessionId) {
         await tx.authSession.updateMany({
-          where: { id: prior.sessionId, revokedAt: null },
+          where: {
+            OR: [{ sessionIdHash: sha256Hex(prior.sessionId) }, { id: prior.sessionId }],
+            revokedAt: null,
+          },
           data: { revokedAt: new Date() },
         });
       }
       await tx.authSession.create({
         data: {
-          id: sessionId,
+          sessionIdHash: sha256Hex(sessionId),
           userId: user.userId,
           rememberMe: options.rememberMe,
           authMethod: options.authMethod,
@@ -202,7 +237,10 @@ export async function revokeSessionById(sessionId: string | undefined): Promise<
   if (!sessionId) return;
   try {
     await prisma.authSession.updateMany({
-      where: { id: sessionId, revokedAt: null },
+      where: {
+        OR: [{ sessionIdHash: sha256Hex(sessionId) }, { id: sessionId }],
+        revokedAt: null,
+      },
       data: { revokedAt: new Date() },
     });
   } catch (error) {
@@ -214,18 +252,25 @@ export async function revokeSessionById(sessionId: string | undefined): Promise<
   }
 }
 
-export async function revokeAllSessions(userId: string): Promise<void> {
+/**
+ * Revoke every session. Throws when revocation cannot be confirmed so
+ * credential changes fail instead of reporting success while old
+ * sessions stay alive. Pass a transaction client to make the
+ * credential update + revocation atomic.
+ */
+export async function revokeAllSessions(
+  userId: string,
+  tx?: Pick<typeof prisma, "authSession">,
+): Promise<void> {
+  const client = tx ?? prisma;
   try {
-    await prisma.authSession.updateMany({
+    await client.authSession.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
   } catch (error) {
-    if (!isMissingMigrationObjectError(error)) {
-      console.warn("Revoke-all sessions failed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
-    }
+    if (isMissingMigrationObjectError(error)) throw new AuthUnavailableError();
+    throw error;
   }
 }
 

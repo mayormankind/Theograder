@@ -21,21 +21,38 @@ export interface SessionData {
   authMethod?: AuthMethod;
 }
 
-export const sessionPassword =
-  process.env.SESSION_PASSWORD ||
-  "complex_password_at_least_32_characters_long_for_dev";
+/**
+ * No fallback secret on deployed runtimes. Preview/Production with a
+ * missing or short SESSION_PASSWORD fails closed: unsealing returns
+ * no session and sealing throws, instead of using a known string.
+ * The placeholder below is reachable only outside deployed runtimes.
+ */
+export function resolveSessionPassword(): string {
+  const value = process.env.SESSION_PASSWORD?.trim() ?? "";
+  const deployed =
+    process.env.VERCEL_ENV === "preview" ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.NODE_ENV === "production";
+  if (deployed) {
+    if (value.length < 32) throw new Error("SESSION_PASSWORD is missing or too short");
+    return value;
+  }
+  return value.length >= 32 ? value : "dev-only-session-password-at-least-32-chars";
+}
 
-export const sessionOptions: SessionOptions = {
-  password: sessionPassword,
-  cookieName: "theograder-session",
-  ttl: REMEMBERED_SESSION_SECONDS,
-  cookieOptions: {
-    secure: process.env.NODE_ENV === "production",
-    httpOnly: true,
-    sameSite: "lax" as const,
-    path: "/",
-  },
-};
+export function getSessionOptions(): SessionOptions {
+  return {
+    password: resolveSessionPassword(),
+    cookieName: "theograder-session",
+    ttl: REMEMBERED_SESSION_SECONDS,
+    cookieOptions: {
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+      sameSite: "lax" as const,
+      path: "/",
+    },
+  };
+}
 
 export function cookieBase() {
   return {
@@ -47,14 +64,14 @@ export function cookieBase() {
 }
 
 export function clearSessionCookie(response: NextResponse): void {
-  response.cookies.set(sessionOptions.cookieName, "", { ...cookieBase(), maxAge: 0 });
+  response.cookies.set("theograder-session", "", { ...cookieBase(), maxAge: 0 });
 }
 
 export async function getRawSession(
   request: NextRequest,
 ): Promise<IronSession<SessionData>> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return getIronSession<SessionData>(request.cookies as any, sessionOptions);
+  return getIronSession<SessionData>(request.cookies as any, getSessionOptions());
 }
 
 export async function getSession(

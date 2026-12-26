@@ -7,6 +7,6 @@ export async function GET() {
   const config = getPushConfig();
   return NextResponse.json(
     { configured: config.configured, publicKey: config.publicKey },
-    { headers: { "Cache-Control": "public, max-age=300" } },
+    { headers: { "Cache-Control": "private, no-store, max-age=0" } },
   );
 }

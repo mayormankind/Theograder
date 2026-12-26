@@ -4,24 +4,26 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { rubricVisibleWhere } from '@/lib/rubric-ownership';
 
 const updateRubricSchema = z.object({
-  title: z.string().min(1, 'Title is required').optional(),
-  description: z.string().optional(),
-  examId: z.string().nullable().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(2000).nullable().optional(),
+  examId: z.string().max(64).nullable().optional(),
   isTemplate: z.boolean().optional(),
   questions: z.array(z.object({
-    id: z.string().optional(),
-    questionId: z.string().optional(),
-    question: z.string().min(1, 'Question text is required'),
-    maxScore: z.number().min(1, 'Max score must be greater than 0'),
+    id: z.string().max(64).optional(),
+    questionId: z.string().max(32).optional(),
+    question: z.string().min(1).max(5000),
+    maxScore: z.number().int().min(1).max(1000),
     points: z.array(z.object({
-      id: z.string().optional(),
-      point: z.string().min(1, 'Point text is required'),
-      weight: z.number().min(0).default(1.0),
-      maxScore: z.number().min(0),
-    })).optional().default([]),
-  })).optional(),
+      id: z.string().max(64).optional(),
+      point: z.string().min(1).max(2000),
+      weight: z.number().min(0).max(100).default(1.0),
+      maxScore: z.number().min(0).max(1000),
+    })).max(50).optional().default([]),
+  })).max(100).optional(),
 });
 
 // GET /api/rubrics/[id] - Get a single rubric
@@ -36,13 +38,7 @@ export async function GET(
     const { id } = await params;
 
     const rubric = await prisma.rubric.findFirst({
-      where: {
-        id: id,
-        OR: [
-          { createdById: session.userId },
-          { isTemplate: true },
-        ],
-      },
+      where: rubricVisibleWhere(session.userId!, id),
       include: {
         questions: {
           include: {
@@ -58,13 +54,7 @@ export async function GET(
             title: true,
             courseCode: true,
             courseName: true,
-          },
-        },
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
+            createdById: true,
           },
         },
         _count: {
@@ -81,10 +71,16 @@ export async function GET(
         { status: 404 }
       );
     }
-
-    return NextResponse.json(rubric);
+    // A template linked to someone else's exam must not disclose it.
+    const { exam, ...rest } = rubric;
+    return NextResponse.json({
+      ...rest,
+      exam: exam && exam.createdById === session.userId
+        ? { id: exam.id, title: exam.title, courseCode: exam.courseCode, courseName: exam.courseName }
+        : null,
+    });
   } catch (error) {
-    console.error('Error fetching rubric:', error);
+    console.warn('[rubrics] fetching rubric failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch rubric' },
       { status: 500 }
@@ -97,12 +93,12 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    
     const { id } = await params;
-
     // Check if rubric exists and belongs to user
     const existingRubric = await prisma.rubric.findFirst({
       where: {
@@ -120,12 +116,24 @@ export async function PUT(
 
     const body = await request.json();
     const validatedData = updateRubricSchema.parse(body);
+    if (validatedData.examId) {
+      const exam = await prisma.exam.findFirst({
+        where: { id: validatedData.examId, createdById: session.userId },
+        select: { id: true },
+      });
+      if (!exam) {
+        return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
+      }
+    }
 
     // Prepare update data
     const updateData: Prisma.RubricUpdateInput = {
       title: validatedData.title,
       description: validatedData.description,
       isTemplate: validatedData.isTemplate,
+      ...(validatedData.examId !== undefined
+        ? { isActive: Boolean(validatedData.examId) }
+        : {}),
       ...(validatedData.examId !== undefined && {
         exam: validatedData.examId
           ? { connect: { id: validatedData.examId } }
@@ -189,6 +197,12 @@ export async function PUT(
       });
     }
 
+    if (validatedData.examId) {
+      await prisma.rubric.updateMany({
+        where: { examId: validatedData.examId, isActive: true, id: { not: id } },
+        data: { isActive: false },
+      });
+    }
     const updatedRubric = await prisma.rubric.update({
       where: { id: id },
       data: updateData,
@@ -201,23 +215,16 @@ export async function PUT(
             questionId: 'asc',
           },
         },
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
       },
     });
 
     return NextResponse.json(updatedRubric);
   } catch (error) {
-    console.error('Error updating rubric:', error);
+    console.warn('[rubrics] updating rubric failed', { error: error instanceof Error ? error.name : 'unknown' });
     
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Validation failed', details: error.issues },
+        { error: 'Validation failed' },
         { status: 400 }
       );
     }
@@ -234,12 +241,12 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    
     const { id } = await params;
-
     // Check if rubric exists and belongs to user
     const existingRubric = await prisma.rubric.findFirst({
       where: {
@@ -272,7 +279,7 @@ export async function DELETE(
       message: 'Rubric deleted successfully',
     });
   } catch (error) {
-    console.error('Error deleting rubric:', error);
+    console.warn('[rubrics] deleting rubric failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to delete rubric' },
       { status: 500 }

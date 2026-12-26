@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 
 // GET /api/results/[id] - Get individual result details
@@ -35,8 +36,6 @@ export async function GET(
                 originalName: true,
                 studentId: true,
                 studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -77,8 +76,6 @@ export async function GET(
                 originalName: true,
                 studentId: true,
                 studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -158,7 +155,7 @@ export async function GET(
       questions: mappedQuestions
     });
   } catch (error) {
-    console.error('Error fetching result:', error);
+    console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch result' },
       { status: 500 }
@@ -171,17 +168,15 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-    
     const { id } = await params;
-
     const existingResult = await prisma.result.findFirst({
-      where: {
-        id: id,
-        gradedById: session.userId,
-      },
+      where: { id: id, gradedById: session.userId },
+      select: { id: true, scriptId: true },
     });
 
     if (!existingResult) {
@@ -191,7 +186,9 @@ export async function PUT(
       );
     }
 
-    const { status, overrides } = await request.json();
+    const body = await request.json().catch(() => null);
+    const status = body?.status;
+    const overrides = body?.overrides;
 
     if (!status || !['APPROVED', 'REJECTED'].includes(status)) {
       return NextResponse.json(
@@ -213,8 +210,9 @@ export async function PUT(
     const result = await prisma.$transaction(async (tx) => {
       // 1. Update result status
       const updated = await tx.result.update({
-        where: { id: id },
+        where: { id: id, gradedById: session.userId },
         data: { status },
+        select: { id: true, scriptId: true, status: true, totalScore: true, maxScore: true },
       });
 
       // 2. Update script status to GRADED if approved
@@ -233,7 +231,7 @@ export async function PUT(
       result,
     });
   } catch (error) {
-    console.error('Error updating result status:', error);
+    console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to update result status' },
       { status: 500 }

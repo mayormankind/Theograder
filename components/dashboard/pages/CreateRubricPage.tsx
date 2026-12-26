@@ -23,7 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { Page } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import type { ExtractedRubric, ExtractionResult } from '@/lib/services/ai-client';
+import type { ExtractedRubric, ExtractionResult } from '@/lib/rubric-extraction-types';
 import { rubricsApi } from '@/lib/api/rubrics';
 
 

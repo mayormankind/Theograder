@@ -2,150 +2,138 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
-import { requireSameOrigin } from '@/lib/request-security';
+import { clientIp, requireSameOrigin } from '@/lib/request-security';
+import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { clearCredentialArtifacts } from '@/lib/credential-change';
 
-export async function GET(request: NextRequest) {
-  try {
-    const { searchParams } = new URL(request.url);
-    const token = searchParams.get('token');
-
-    if (!token) {
-      return NextResponse.json(
-        { error: 'Verification token is required' },
-        { status: 400 }
-      );
-    }
-
-    // Hash the incoming token — only the hashed value is stored in the DB
-    const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
-
-    // Find verification token
-    const verificationToken = await prisma.verificationToken.findFirst({
-      where: {
-        token: hashedToken,
-        expires: {
-          gt: new Date()
-        }
-      },
-      select: { token: true, userId: true }
-    });
-
-    if (!verificationToken) {
-      return NextResponse.json(
-        { error: 'Invalid or expired verification token' },
-        { status: 400 }
-      );
-    }
-
-    // Update user as verified and active
-    const user = await prisma.user.update({
-      where: { id: verificationToken.userId! },
-      data: {
-        emailVerified: new Date(),
-        isActive: true
-      },
-      select: { id: true, email: true, name: true, role: true }
-    });
-
-    // Delete verification token
-    await prisma.verificationToken.delete({
-      where: { token: verificationToken.token }
-    });
-
-    // Send welcome email
-    await emailService.sendWelcomeEmail(user.email, user.name);
-
-    return NextResponse.json(
-      { 
-        message: 'Email verified successfully. Your account is now active.',
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role
-        }
-      },
-      { status: 200 }
-    );
-
-  } catch (error) {
-    console.error('Email verification error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
-  }
+/** Verification is POST-only so mail scanners / prefetchers cannot burn tokens. */
+export async function GET() {
+  return NextResponse.json({ error: 'Method not allowed' }, { status: 405 });
 }
 
 export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
-    const { email } = await request.json();
+    const body = await request.json().catch(() => null);
 
-    if (!email) {
-      return NextResponse.json(
-        { error: 'Email is required' },
-        { status: 400 }
-      );
-    }
-
-    // Find user
-    const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
-      select: { id: true, email: true, name: true, emailVerified: true }
-    });
-
-    if (!user || user.emailVerified) {
-      return NextResponse.json(
-        { message: 'If your email is registered and unverified, a verification link will be sent.' },
-        { status: 200 }
-      );
-    }
-
-    // Delete any existing verification tokens
-    await prisma.verificationToken.deleteMany({
-      where: { userId: user.id }
-    });
-
-    // Generate new verification token — plain text goes in the email link, hashed version is stored
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    const hashedVerificationToken = crypto.createHash('sha256').update(verificationToken).digest('hex');
-
-    // Create new verification token
-    await prisma.verificationToken.create({
-      data: {
-        identifier: user.email,
-        token: hashedVerificationToken,
-        userId: user.id,
-        expires: new Date(Date.now() + 24 * 60 * 60 * 1000) // 24 hours
+    // Token verification (signup or email change).
+    if (typeof body?.token === 'string' && body.token) {
+      const limited = await consumeRateLimit({
+        action: 'verify-token', identifiers: [`ip:${clientIp(request)}`],
+        limit: 20, windowSeconds: 15 * 60,
+      });
+      if (!limited.allowed) return rateLimitedResponse(limited);
+      const token = body.token;
+      if (token.length > 256) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
       }
-    });
-
-    // Send verification email
-    const emailSent = await emailService.sendVerificationEmail(
-      user.email,
-      user.name,
-      verificationToken
-    );
-
-    if (!emailSent) {
-      return NextResponse.json(
-        { error: 'Failed to send verification email. Please try again later.' },
-        { status: 500 }
-      );
+      const hashedToken = hashToken(token);
+      const record = await prisma.verificationToken.findFirst({
+        where: { token: hashedToken, expires: { gt: new Date() } },
+        select: { token: true, userId: true, identifier: true, purpose: true },
+      });
+      if (!record?.userId) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
+      const isEmailChange = record.purpose === 'EMAIL_CHANGE';
+      const user = await prisma.$transaction(async (tx) => {
+        // Atomic single-use consumption inside the same transaction.
+        const consumed = await tx.verificationToken.deleteMany({
+          where: { token: hashedToken, expires: { gt: new Date() } },
+        });
+        if (consumed.count !== 1) throw new Error('TOKEN_CONSUMED');
+        const current = await tx.user.findUnique({
+          where: { id: record.userId! },
+          select: { id: true, email: true, name: true, role: true, pendingEmail: true },
+        });
+        if (!current) throw new Error('TOKEN_CONSUMED');
+        if (isEmailChange && current.pendingEmail !== record.identifier) {
+          throw new Error('TOKEN_CONSUMED');
+        }
+        if (isEmailChange) {
+          await clearCredentialArtifacts(tx, current.id, {
+            email: record.identifier,
+            emailVerified: new Date(),
+            isActive: true,
+          });
+        } else {
+          await tx.user.update({
+            where: { id: current.id },
+            data: { emailVerified: new Date(), isActive: true },
+            select: { id: true },
+          });
+          await tx.verificationToken.deleteMany({ where: { userId: current.id } });
+        }
+        return {
+          id: current.id,
+          email: isEmailChange ? record.identifier : current.email,
+          name: current.name,
+          role: current.role,
+        };
+      }).catch((error) => {
+        if (error instanceof Error && error.message === 'TOKEN_CONSUMED') return null;
+        throw error;
+      });
+      if (!user) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
+      if (!isEmailChange) {
+        await emailService.sendWelcomeEmail(user.email, user.name).catch(() => false);
+      }
+      return NextResponse.json({
+        message: isEmailChange
+          ? 'Email changed successfully. Please log in again.'
+          : 'Email verified successfully. Your account is now active.',
+        user,
+      });
     }
 
-    return NextResponse.json(
-      { message: 'Verification email sent successfully' },
-      { status: 200 }
-    );
+    // Resend verification.
+    const email = normalizeEmail(body?.email);
+    if (!email) {
+      return NextResponse.json({ error: 'Email is required' }, { status: 400 });
+    }
+    const byEmail = await consumeRateLimit({
+      action: 'verify-resend', identifiers: [`email:${email}`], limit: 3, windowSeconds: 24 * 60 * 60,
+    });
+    if (!byEmail.allowed) return rateLimitedResponse(byEmail);
+    const byIp = await consumeRateLimit({
+      action: 'verify-resend', identifiers: [`ip:${clientIp(request)}`], limit: 10, windowSeconds: 60 * 60,
+    });
+    if (!byIp.allowed) return rateLimitedResponse(byIp);
 
+    const generic = NextResponse.json({
+      message: 'If your email is registered and unverified, a verification link will be sent.',
+    });
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, name: true, emailVerified: true },
+    });
+    if (!user || user.emailVerified) return generic;
+
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    await prisma.$transaction(async (tx) => {
+      await tx.verificationToken.deleteMany({
+        where: { userId: user.id, purpose: 'EMAIL_VERIFY' },
+      });
+      await tx.verificationToken.create({
+        data: {
+          identifier: user.email,
+          token: hashToken(verificationToken),
+          purpose: 'EMAIL_VERIFY',
+          userId: user.id,
+          expires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      });
+    });
+    await emailService.sendVerificationEmail(user.email, user.name, verificationToken);
+    return generic;
   } catch (error) {
-    console.error('Resend verification error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    console.error('Email verification failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

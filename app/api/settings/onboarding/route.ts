@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
+import { requireSameOrigin } from "@/lib/request-security";
 
 // GET /api/settings/onboarding - whether the user has dismissed the
 // first-time onboarding tour. The tour only auto-opens when this is false.
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
     ) {
       return NextResponse.json({ dismissed: true, persisted: false });
     }
-    console.error("Error fetching onboarding state:", error);
+    console.warn("[onboarding] fetch failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch onboarding state" },
       { status: 500 },
@@ -40,6 +41,8 @@ export async function GET(request: NextRequest) {
 // POST /api/settings/onboarding - save whether the user has dismissed the
 // tour. Body: { dismissed: boolean }. Pass false to show the tour again.
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -50,6 +53,7 @@ export async function POST(request: NextRequest) {
     await prisma.user.update({
       where: { id: session.userId },
       data: { onboardingDismissed: dismissed },
+      select: { id: true },
     });
 
     return NextResponse.json({ dismissed });
@@ -61,7 +65,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json({ dismissed: true, persisted: false });
     }
-    console.error("Error saving onboarding state:", error);
+    console.warn("[onboarding] save failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to save onboarding state" },
       { status: 500 },

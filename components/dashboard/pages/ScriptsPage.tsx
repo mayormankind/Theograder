@@ -390,7 +390,21 @@ export default function ScriptsPage({ onNavigate }: ScriptsPageProps) {
       isDestructive: false,
       onConfirm: async () => {
         setBatchGrading(true);
-        const batchId = crypto.randomUUID();
+        const batchResponse = await fetch("/api/grading/batches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            examId: selectedExamId,
+            scriptIds: ungradedScripts.map((script) => script.id),
+          }),
+        });
+        const batchData = await batchResponse.json().catch(() => ({}));
+        if (!batchResponse.ok || !batchData.batchId) {
+          toast.error(batchData.error || "Could not start the grading batch");
+          setBatchGrading(false);
+          return;
+        }
+        const batchId = batchData.batchId as string;
         let successCount = 0;
         let failCount = 0;
 

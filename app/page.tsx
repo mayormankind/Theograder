@@ -89,7 +89,7 @@ export default function LandingPage() {
       <div className="landing-root">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd).replace(/</g, "\\u003c") }}
         />
         <a href="#main-content" className="skip-link">
           Skip to main content

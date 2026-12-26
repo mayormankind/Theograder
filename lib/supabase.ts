@@ -9,9 +9,7 @@ function getClient(): SupabaseClient {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
-    throw new Error(
-      'Missing Supabase environment variables: NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY'
-    );
+    throw new Error('Storage is not configured');
   }
   _client = createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -29,19 +27,21 @@ export const supabase = new Proxy({} as SupabaseClient, {
 
 // Helper function to upload file to Supabase Storage
 export async function uploadFileToSupabase(
-  file: File,
+  file: File | Blob | Buffer,
   bucket: string,
-  path: string
+  path: string,
+  contentType?: string,
 ) {
   const { data, error } = await supabase.storage
     .from(bucket)
     .upload(path, file, {
       cacheControl: '3600',
       upsert: false,
+      ...(contentType ? { contentType } : {}),
     });
 
   if (error) {
-    throw new Error(`Failed to upload file: ${error.message}`);
+    throw new Error('Failed to upload file to storage');
   }
 
   return data;
@@ -67,7 +67,7 @@ export async function getSignedUrl(
     .createSignedUrl(path, expiresInSeconds);
 
   if (error || !data?.signedUrl) {
-    throw new Error(`Failed to create signed URL: ${error?.message}`);
+    throw new Error('Failed to create signed URL');
   }
 
   return data.signedUrl;
@@ -80,7 +80,7 @@ export async function deleteFileFromSupabase(bucket: string, path: string) {
     .remove([path]);
 
   if (error) {
-    throw new Error(`Failed to delete file: ${error.message}`);
+    throw new Error('Failed to delete file from storage');
   }
 }
 
@@ -91,10 +91,28 @@ export async function downloadFileFromSupabase(bucket: string, path: string): Pr
     .download(path);
 
   if (error) {
-    throw new Error(`Failed to download file: ${error.message}`);
+    throw new Error('Failed to download file from storage');
   }
 
   // Convert Blob to Buffer
   const arrayBuffer = await data.arrayBuffer();
   return Buffer.from(arrayBuffer);
+}
+
+/**
+ * Download an object for verification (size / MIME / magic bytes).
+ * Returns null when the object does not exist.
+ */
+export async function downloadObjectForVerification(
+  bucket: string,
+  path: string,
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array; contentType: string | null } | null> {
+  const { data, error } = await supabase.storage.from(bucket).download(path);
+  if (error || !data) return null;
+  if (data.size > maxBytes) {
+    throw new Error('Stored object exceeds the authorised size');
+  }
+  const bytes = new Uint8Array(await data.arrayBuffer());
+  return { bytes, contentType: data.type || null };
 }

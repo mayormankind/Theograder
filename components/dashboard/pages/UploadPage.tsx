@@ -102,14 +102,14 @@ async function runWithConcurrency<T, R>(
   limit: number,
   worker: (item: T) => Promise<R>,
 ): Promise<R[]> {
-  const queue = [...items];
-  const results: R[] = [];
+  const queue = items.map((item, index) => ({ item, index }));
+  const results: R[] = new Array(items.length);
   const runners = Array.from(
     { length: Math.min(limit, queue.length) },
     async () => {
       while (queue.length) {
         const next = queue.shift();
-        if (next !== undefined) results.push(await worker(next));
+        if (next !== undefined) results[next.index] = await worker(next.item);
       }
     },
   );
@@ -228,7 +228,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
 
   // Upload (and optionally grade) a single file. Idempotent on retry: if it
   // already has a scriptId the upload phase is skipped.
-  const processOne = async (item: FileItem, batchId?: string): Promise<{ scriptId?: string; gradingAttempted: boolean }> => {
+  const processOne = async (item: FileItem, batchId?: string, phase: 'upload' | 'grade' | 'both' = 'both'): Promise<{ scriptId?: string; gradingAttempted: boolean }> => {
     let scriptId = item.scriptId;
 
     if (!scriptId) {
@@ -258,6 +258,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            intentId: presigned.intentId,
             examId: selectedExamId,
             originalName: presigned.originalName,
             fileSize: presigned.fileSize,
@@ -282,7 +283,7 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
       }
     }
 
-    if (gradeNowRef.current && !rubricMissing && scriptId) {
+    if (phase !== 'upload' && gradeNowRef.current && !rubricMissing && scriptId) {
       try {
         updateFile(item.id, { status: 'grading', errorMessage: undefined, stage: undefined });
         const res = await fetch(`/api/scripts/${scriptId}/process`, {
@@ -331,12 +332,42 @@ export default function UploadPage({ onNavigate }: UploadPageProps) {
     setShowSummary(false);
     setRunning(true);
     try {
-      const batchId = canGradeNow ? crypto.randomUUID() : undefined;
-      const results = await runWithConcurrency(
+      // Phase 1: upload everything. Phase 2: the server issues a
+      // batch for the exact uploaded script set, then grading runs.
+      const uploaded = await runWithConcurrency(
         pending,
         UPLOAD_CONCURRENCY,
-        (item) => processOne(item, batchId),
+        (item) => processOne(item, undefined, canGradeNow ? 'upload' : 'both'),
       );
+      let batchId: string | undefined;
+      let results = uploaded;
+      if (canGradeNow) {
+        const uploadedIds = uploaded
+          .filter((result) => result.scriptId)
+          .map((result) => result.scriptId as string);
+        if (uploadedIds.length > 0) {
+          const batchResponse = await fetch('/api/grading/batches', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ examId: selectedExamId, scriptIds: uploadedIds }),
+          });
+          const batchData = await batchResponse.json().catch(() => ({}));
+          if (!batchResponse.ok || !batchData.batchId) {
+            setError(batchData.error || 'Could not start the grading batch');
+          } else {
+            batchId = batchData.batchId as string;
+            const gradeItems = pending
+              .map((item, index) => ({ item, scriptId: uploaded[index]?.scriptId }))
+              .filter((entry) => entry.scriptId)
+              .map((entry) => ({ ...entry.item, scriptId: entry.scriptId }));
+            results = await runWithConcurrency(
+              gradeItems,
+              UPLOAD_CONCURRENCY,
+              (item) => processOne(item, batchId, 'grade'),
+            );
+          }
+        }
+      }
       const gradedScriptIds = results
         .filter((result) => result.gradingAttempted && result.scriptId)
         .map((result) => result.scriptId as string);

@@ -1,10 +1,24 @@
 import nodemailer from 'nodemailer';
+import { escapeHtml } from '@/lib/security-text';
 
 export interface EmailOptions {
   to: string;
   subject: string;
   html: string;
   text?: string;
+}
+
+function appBaseUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_APP_URL?.trim() || 'http://localhost:3000';
+  try {
+    const url = new URL(raw);
+    if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') {
+      return 'https://theograder.vercel.app';
+    }
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return 'https://theograder.vercel.app';
+  }
 }
 
 class EmailService {
@@ -28,23 +42,23 @@ class EmailService {
       const mailOptions = {
         from: process.env.SMTP_FROM || `"TheoGrader" <${process.env.SMTP_USER}>`,
         to: options.to,
-        subject: options.subject,
+        subject: options.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
         html: options.html,
         text: options.text,
       };
 
       const result = await transporter.sendMail(mailOptions);
-      console.log('Email sent successfully:', result.messageId);
+      void result;
       return true;
     } catch (error) {
-      console.error('Failed to send email:', error);
+      console.error('Failed to send email', { error: error instanceof Error ? error.name : 'unknown' });
       return false;
     }
   }
 
   // Email templates
   sendVerificationEmail(email: string, name: string, verificationToken: string): Promise<boolean> {
-    const verificationUrl = `${process.env.NEXT_PUBLIC_APP_URL}/auth/verify-email?token=${verificationToken}`;
+    const verificationUrl = `${appBaseUrl()}/auth/verify-email?token=${verificationToken}`;
     
     const html = `
       <!DOCTYPE html>
@@ -70,7 +84,7 @@ class EmailService {
           </div>
           <div class="content">
             <h2>Verify Your Email Address</h2>
-            <p>Hi ${name},</p>
+            <p>Hi ${escapeHtml(name)},</p>
             <p>Thank you for signing up for TheoGrader. To complete your registration, please verify your email address by clicking the button below:</p>
             <div style="text-align: center;">
               <a href="${verificationUrl}" class="button">Verify Email Address</a>
@@ -97,7 +111,7 @@ class EmailService {
   }
 
   sendPasswordResetEmail(email: string, name: string, resetToken: string): Promise<boolean> {
-    const resetUrl = `${process.env.NEXT_PUBLIC_APP_URL}/auth/reset-password?token=${resetToken}`;
+    const resetUrl = `${appBaseUrl()}/auth/reset-password?token=${resetToken}`;
     
     const html = `
       <!DOCTYPE html>
@@ -123,7 +137,7 @@ class EmailService {
           </div>
           <div class="content">
             <h2>Reset Your Password</h2>
-            <p>Hi ${name},</p>
+            <p>Hi ${escapeHtml(name)},</p>
             <p>We received a request to reset your password for your TheoGrader account. Click the button below to reset your password:</p>
             <div style="text-align: center;">
               <a href="${resetUrl}" class="button">Reset Password</a>
@@ -174,7 +188,7 @@ class EmailService {
           </div>
           <div class="content">
             <h2>Your Verification Code</h2>
-            <p>Hi ${name},</p>
+            <p>Hi ${escapeHtml(name)},</p>
             <p>Use the following one-time password to complete your action:</p>
             <div class="otp">${otp}</div>
             <p><strong>This code will expire in 10 minutes.</strong></p>
@@ -221,10 +235,10 @@ class EmailService {
           </div>
           <div class="content">
             <h2>Get Started with Intelligent Grading</h2>
-            <p>Hi ${name},</p>
+            <p>Hi ${escapeHtml(name)},</p>
             <p>Congratulations! Your TheoGrader account has been successfully created and verified. You're now ready to experience the future of automated grading.</p>
             <div style="text-align: center;">
-              <a href="${process.env.NEXT_PUBLIC_APP_URL}/dashboard" class="button">Go to Dashboard</a>
+              <a href="${appBaseUrl()}/dashboard" class="button">Go to Dashboard</a>
             </div>
             <h3>What's Next?</h3>
             <ul>
@@ -247,7 +261,23 @@ class EmailService {
       to: email,
       subject: 'Welcome to TheoGrader! 🎉',
       html,
-      text: `Hi ${name},\n\nWelcome to TheoGrader! Your account is now active.\n\nVisit your dashboard to get started: ${process.env.NEXT_PUBLIC_APP_URL}/dashboard\n\nTheoGrader Team`,
+      text: `Hi ${name},\n\nWelcome to TheoGrader! Your account is now active.\n\nVisit your dashboard to get started: ${appBaseUrl()}/dashboard\n\nTheoGrader Team`,
+    });
+  }
+
+  sendEmailChangeNotice(oldEmail: string, name: string, newEmail: string): Promise<boolean> {
+    const html = `<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;">
+      <h2>Email change requested</h2>
+      <p>Hi ${escapeHtml(name)},</p>
+      <p>A request was made to change your TheoGrader email to ${escapeHtml(newEmail)}.
+      The change only takes effect after that address is verified, and all sessions
+      will be signed out then. If you did not request this, change your password now.</p>
+    </div>`;
+    return this.sendEmail({
+      to: oldEmail,
+      subject: 'Email change requested - TheoGrader',
+      html,
+      text: `Hi ${name},\n\nA request was made to change your TheoGrader email to ${newEmail}. If you did not request this, change your password now.`,
     });
   }
 
@@ -269,7 +299,7 @@ class EmailService {
       firstScriptId?: string
     }
   ): Promise<boolean> {
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+    const appUrl = appBaseUrl();
     const resultsUrl = summary.firstScriptId
       ? `${appUrl}/dashboard/results?scriptId=${summary.firstScriptId}`
       : `${appUrl}/dashboard/results`;
@@ -278,10 +308,10 @@ class EmailService {
       ? summary.flagged.map(f => `
           <tr>
             <td style="padding:6px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;">
-              ${f.studentId || 'Unknown'}
+              ${escapeHtml(f.studentId || 'Unknown')}
             </td>
             <td style="padding:6px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#d97706;">
-              ${f.reason}
+              ${escapeHtml(f.reason)}
             </td>
           </tr>`).join('')
       : `<tr><td colspan="2" style="padding:12px;text-align:center;color:#94a3b8;font-size:13px;">
@@ -295,9 +325,9 @@ class EmailService {
           <p style="color:#94a3b8;margin:4px 0 0;font-size:13px;">Grading Complete</p>
         </div>
         <div style="background:#f8fafc;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 12px 12px;">
-          <p style="color:#334155;font-size:15px;">Hi ${lecturerName},</p>
+          <p style="color:#334155;font-size:15px;">Hi ${escapeHtml(lecturerName)},</p>
           <p style="color:#334155;font-size:14px;">
-            Batch grading for <strong>${summary.examTitle}</strong> has completed.
+            Batch grading for <strong>${escapeHtml(summary.examTitle)}</strong> has completed.
           </p>
 
           <div style="display:flex;gap:12px;margin:20px 0;">

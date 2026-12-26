@@ -1,196 +1,209 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
+import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
-import { v4 as uuidv4 } from 'uuid';
-import { uploadFileToSupabase, deleteFileFromSupabase, getSignedUrl } from '@/lib/supabase';
+import { requireSameOrigin } from '@/lib/request-security';
+import {
+  deleteFileFromSupabase,
+  uploadFileToSupabase,
+} from '@/lib/supabase';
 import { extractAndSaveIdentity } from '@/lib/upload-utils';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import {
+  SCRIPT_MAX_BYTES,
+  extensionForMime,
+  isCanonicalScriptPath,
+  normalizeScriptMime,
+  sniffMime,
+  uploadsBucket,
+} from '@/lib/file-validation';
 
-const uploadSchema = z.object({
-  examId: z.string().min(1, 'Exam ID is required'),
-});
+const MAX_FILES_PER_REQUEST = 10;
+const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+const SCRIPT_STATUSES = new Set(['UPLOADED', 'PROCESSING', 'PROCESSED', 'FAILED', 'GRADED', 'ARCHIVED']);
 
-// POST /api/upload - Upload exam scripts
+// POST /api/upload - Direct upload (server-issued intent per file)
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
     const formData = await request.formData();
-    let files = formData.getAll('files') as File[];
-    const singleFile = formData.get('file') as File;
-    
-    if (files.length === 0 && singleFile) {
-      files = [singleFile];
+    let files = formData.getAll('files').filter((f): f is File => f instanceof File);
+    const singleFile = formData.get('file');
+    if (files.length === 0 && singleFile instanceof File) files = [singleFile];
+    const examId = formData.get('examId');
+    if (typeof examId !== 'string' || !examId || examId.length > 64) {
+      return NextResponse.json({ error: 'Exam ID is required' }, { status: 400 });
     }
-
-    const examId = formData.get('examId') as string;
-
-    // Validate input
-    if (!files || files.length === 0) {
-      return NextResponse.json({ error: 'No files provided' }, { status: 400 });
+    if (files.length === 0 || files.length > MAX_FILES_PER_REQUEST) {
+      return NextResponse.json(
+        { error: `Provide between 1 and ${MAX_FILES_PER_REQUEST} files` },
+        { status: 400 },
+      );
     }
-
-    const validatedData = uploadSchema.parse({ examId });
-
-    // Verify exam exists and belongs to user
-    const exam = await prisma.exam.findFirst({
-      where: {
-        id: validatedData.examId,
-        createdById: session.userId,
-      },
+    if (files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) {
+      return NextResponse.json({ error: 'Total upload size is too large' }, { status: 400 });
+    }
+    const hourly = await consumeRateLimit({
+      action: 'upload-direct', identifiers: [`user:${session.userId}`],
+      limit: 30, windowSeconds: 60 * 60,
     });
+    if (!hourly.allowed) return rateLimitedResponse(hourly);
+    for (let i = 0; i < files.length; i++) {
+      const daily = await consumeRateLimit({
+        action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+        limit: 200, windowSeconds: 24 * 60 * 60,
+      });
+      if (!daily.allowed) return rateLimitedResponse(daily);
+    }
 
+    const exam = await prisma.exam.findFirst({
+      where: { id: examId, createdById: session.userId },
+      select: { id: true },
+    });
     if (!exam) {
       return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
     }
 
-    const uploadedScripts = [];
-
+    // Validate every file (size, declared type, magic bytes) before
+    // anything is stored, so a bad file cannot leave partial uploads.
+    const prepared = [];
     for (const file of files) {
-      const fileId = uuidv4();
-      const fileExtension = '.' + file.name.split('.').pop()?.toLowerCase();
-      const fileName = `${fileId}${fileExtension}`;
-      
-      // Path in Supabase bucket
-      const storagePath = `${session.userId}/${validatedData.examId}/${fileName}`;
-
-      // Validate file
-      const maxSize = 20 * 1024 * 1024; // 20MB
-      const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-      const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png'];
-
-      if (file.size > maxSize) {
+      const mime = normalizeScriptMime(file.type, file.name);
+      if (!mime || file.size === 0 || file.size > SCRIPT_MAX_BYTES) {
         return NextResponse.json(
-          { error: `File ${file.name} exceeds maximum size of 20MB` },
-          { status: 400 }
+          { error: 'Only PDF, JPG and PNG scripts up to 20MB are supported' },
+          { status: 400 },
         );
       }
-
-      if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(fileExtension)) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length !== file.size || sniffMime(bytes) !== mime) {
         return NextResponse.json(
-          { error: `File ${file.name} is not a supported format` },
-          { status: 400 }
+          { error: 'File content does not match its type' },
+          { status: 400 },
         );
       }
-
-      // Upload to Supabase Storage
-      try {
-        await uploadFileToSupabase(file, 'uploads', storagePath);
-      } catch (uploadError) {
-        console.error('Supabase upload error:', uploadError);
-        return NextResponse.json(
-          { error: `Failed to upload ${file.name} to storage` },
-          { status: 500 }
-        );
-      }
-
-      // Create script record in database
-      const script = await prisma.script.create({
-        data: {
-          filename: fileName,
-          originalName: file.name,
-          fileSize: file.size,
-          mimeType: file.type,
-          filePath: storagePath, // Store Supabase path
-          examId: validatedData.examId,
-          status: 'UPLOADED',
-        },
-      });
-
-      // Fire and forget identity extraction
-      getSignedUrl('uploads', storagePath, 120).then(signedUrl => {
-        extractAndSaveIdentity(
-          script.id, 
-          signedUrl, 
-          process.env.AI_SERVICE_URL || 'http://localhost:8000'
-        ).catch(err => console.error('[Upload] Identity extraction failed:', err));
-      }).catch(err => console.error('[Upload] Failed to get signed URL for identity extraction:', err));
-
-      uploadedScripts.push({
-        id: script.id,
-        filename: script.filename,
-        originalName: script.originalName,
-        fileSize: script.fileSize,
-        mimeType: script.mimeType,
-        status: script.status,
-        examId: script.examId,
-        createdAt: script.createdAt,
-      });
+      prepared.push({ file, mime, bytes });
     }
 
-    // Log recent activity
+    const uploadedScripts = [];
+    for (const { file, mime, bytes } of prepared) {
+      const storagePath = `${session.userId}/${examId}/${crypto.randomUUID()}${extensionForMime(mime)}`;
+      const intent = await prisma.uploadIntent.create({
+        data: {
+          userId: session.userId!,
+          examId,
+          storagePath,
+          originalName: file.name.slice(0, 255),
+          fileSize: file.size,
+          mimeType: mime,
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        },
+        select: { id: true },
+      });
+      try {
+        await uploadFileToSupabase(
+          Buffer.from(bytes), uploadsBucket(), storagePath, mime,
+        );
+        const script = await prisma.$transaction(async (tx) => {
+          const claimed = await tx.uploadIntent.updateMany({
+            where: { id: intent.id, consumedAt: null },
+            data: { consumedAt: new Date() },
+          });
+          if (claimed.count !== 1) throw new Error('INTENT_CONSUMED');
+          const created = await tx.script.create({
+            data: {
+              filename: storagePath.split('/').pop()!,
+              originalName: file.name.slice(0, 255),
+              fileSize: file.size,
+              mimeType: mime,
+              filePath: storagePath,
+              examId,
+              status: 'UPLOADED',
+            },
+            select: {
+              id: true, filename: true, originalName: true, fileSize: true,
+              mimeType: true, status: true, examId: true, createdAt: true,
+            },
+          });
+          await tx.uploadIntent.update({
+            where: { id: intent.id },
+            data: { scriptId: created.id },
+            select: { id: true },
+          });
+          return created;
+        });
+        uploadedScripts.push(script);
+        void extractAndSaveIdentity(script.id, {
+          bytes, mimeType: mime, filename: file.name.slice(0, 255),
+        });
+      } catch (error) {
+        // Only ever delete the exact path this request issued.
+        await deleteFileFromSupabase(uploadsBucket(), storagePath).catch(() => {});
+        await prisma.uploadIntent.delete({ where: { id: intent.id } }).catch(() => {});
+        console.warn('[upload] direct upload failed', {
+          error: error instanceof Error ? error.name : 'unknown',
+        });
+        return NextResponse.json(
+          { error: 'Failed to upload file to storage', uploaded: uploadedScripts.length },
+          { status: 500 },
+        );
+      }
+    }
+
     await prisma.activityLog.create({
       data: {
         userId: session.userId,
         action: 'UPLOAD',
         resource: 'SCRIPT',
-        resourceId: validatedData.examId,
-        metadata: { examId: validatedData.examId, count: files.length },
+        resourceId: examId,
+        metadata: { examId, count: files.length },
       },
-    }).catch(err => console.error('Failed to log upload activity:', err));
-
-    return NextResponse.json({
-      message: 'Files uploaded successfully',
-      scripts: uploadedScripts,
-    }, { status: 201 });
-
-  } catch (error) {
-    console.error('Error uploading files:', error);
-    
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Validation failed', details: error.issues },
-        { status: 400 }
-      );
-    }
+    }).catch(() => {});
 
     return NextResponse.json(
-      { error: 'Failed to upload files' },
-      { status: 500 }
+      { message: 'Files uploaded successfully', scripts: uploadedScripts },
+      { status: 201 },
     );
+  } catch (error) {
+    console.warn('[upload] direct upload unavailable', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return NextResponse.json({ error: 'Failed to upload files' }, { status: 500 });
   }
 }
 
-// GET /api/upload - List uploaded scripts
+// GET /api/upload - List uploaded scripts (no file paths / extracted text)
 export async function GET(request: NextRequest) {
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-
     const { searchParams } = new URL(request.url);
     const examId = searchParams.get('examId');
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '50'); // Increased default limit
+    const page = Math.min(Math.max(parseInt(searchParams.get('page') || '1') || 1, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '50') || 50, 1), 100);
     const status = searchParams.get('status');
-
+    if (status && status !== 'ALL' && !SCRIPT_STATUSES.has(status)) {
+      return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+    }
     const skip = (page - 1) * limit;
-
-    // Build where clause
     const where: Record<string, unknown> = {};
-
     if (examId) {
-      where.examId = examId;
-      // Also verify exam belongs to user if filtering by exam
       const exam = await prisma.exam.findFirst({
-        where: {
-          id: examId,
-          createdById: session.userId,
-        },
+        where: { id: examId, createdById: session.userId },
+        select: { id: true },
       });
       if (!exam) {
         return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
       }
+      where.examId = examId;
     } else {
-      // Fetch scripts for all user's exams
-      where.exam = {
-        createdById: session.userId
-      };
+      where.exam = { createdById: session.userId };
     }
-
-    if (status && status !== 'ALL') {
-      where.status = status;
-    }
+    if (status && status !== 'ALL') where.status = status;
 
     const [scriptsData, total] = await Promise.all([
       prisma.script.findMany({
@@ -198,46 +211,28 @@ export async function GET(request: NextRequest) {
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
-        include: {
-          exam: {
-            select: {
-              title: true,
-              totalMarks: true,
-            }
-          },
+        select: {
+          id: true, originalName: true, studentId: true, examId: true,
+          status: true, createdAt: true,
+          exam: { select: { title: true, totalMarks: true } },
           results: {
             orderBy: { gradedAt: 'desc' },
             take: 1,
-            select: {
-              totalScore: true,
-              maxScore: true,
-              confidence: true,
-              status: true,
-            }
-          }
-        }
+            select: { totalScore: true, maxScore: true, confidence: true, status: true },
+          },
+        },
       }),
       prisma.script.count({ where }),
     ]);
 
-    // Map to frontend format
-    const scripts = scriptsData.map(s => {
+    const scripts = scriptsData.map((s) => {
       const result = s.results[0];
-      
-      // Determine frontend status
       let frontendStatus: 'UPLOADED' | 'PROCESSING' | 'PENDING_REVIEW' | 'GRADED' = 'UPLOADED';
       if (result) {
-        if (result.status === 'PENDING') {
-          frontendStatus = 'PENDING_REVIEW';
-        } else {
-          frontendStatus = 'GRADED';
-        }
+        frontendStatus = result.status === 'PENDING' ? 'PENDING_REVIEW' : 'GRADED';
       } else if (s.status === 'PROCESSING') {
         frontendStatus = 'PROCESSING';
-      } else {
-        frontendStatus = 'UPLOADED';
       }
-
       return {
         id: s.id,
         fileName: s.originalName,
@@ -254,90 +249,62 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       scripts,
-      pagination: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit),
-      },
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     });
-
   } catch (error) {
-    console.error('Error fetching uploaded files:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch uploaded files' },
-      { status: 500 }
-    );
+    console.warn('[upload] list failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return NextResponse.json({ error: 'Failed to fetch uploaded files' }, { status: 500 });
   }
 }
 
-// DELETE /api/upload - Bulk delete scripts
+// DELETE /api/upload - Bulk delete owned scripts
 export async function DELETE(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-
-    const body = await request.json();
-    const { scriptIds } = body;
-
-    if (!scriptIds || !Array.isArray(scriptIds) || scriptIds.length === 0) {
+    const body = await request.json().catch(() => null);
+    const scriptIds: string[] = Array.isArray(body?.scriptIds)
+      ? [...new Set<string>(body.scriptIds.filter((id: unknown): id is string =>
+          typeof id === 'string' && id.length <= 64))]
+      : [];
+    if (scriptIds.length === 0 || scriptIds.length > 100) {
       return NextResponse.json(
-        { error: 'Script IDs are required and must be a non-empty array' },
-        { status: 400 }
+        { error: 'Provide between 1 and 100 script IDs' },
+        { status: 400 },
       );
     }
-
-    // Find all scripts that exist and belong to the user
     const scripts = await prisma.script.findMany({
-      where: {
-        id: { in: scriptIds },
-        exam: {
-          createdById: session.userId,
-        },
-      },
-      select: {
-        id: true,
-        filePath: true,
-      },
+      where: { id: { in: scriptIds }, exam: { createdById: session.userId } },
+      select: { id: true, filePath: true, examId: true },
     });
-
     if (scripts.length === 0) {
       return NextResponse.json({ error: 'No scripts found or access denied' }, { status: 404 });
     }
-
     const foundIds = scripts.map((s) => s.id);
-
-    // Delete files from Supabase Storage
-    for (const script of scripts) {
-      try {
-        await deleteFileFromSupabase('uploads', script.filePath);
-      } catch (error) {
-        console.error(`Error deleting file ${script.filePath} from Supabase:`, error);
-      }
-    }
-
-    // Perform database deletion in transaction
     await prisma.$transaction(async (tx) => {
-      // 1. Delete associated results (which cascades to QuestionResult)
-      await tx.result.deleteMany({
-        where: { scriptId: { in: foundIds } },
-      });
-      // 2. Delete the scripts themselves
+      await tx.result.deleteMany({ where: { scriptId: { in: foundIds } } });
       await tx.script.deleteMany({
-        where: { id: { in: foundIds } },
+        where: { id: { in: foundIds }, exam: { createdById: session.userId } },
       });
     });
-
+    // Storage cleanup after DB commit, canonical issued paths only.
+    for (const script of scripts) {
+      if (isCanonicalScriptPath(script.filePath, session.userId!, script.examId)) {
+        await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
+      }
+    }
     return NextResponse.json({
       message: `Successfully deleted ${foundIds.length} scripts`,
       deletedCount: foundIds.length,
     });
   } catch (error) {
-    console.error('Error bulk deleting scripts:', error);
-    return NextResponse.json(
-      { error: 'Failed to delete scripts' },
-      { status: 500 }
-    );
+    console.warn('[upload] bulk delete failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
+    return NextResponse.json({ error: 'Failed to delete scripts' }, { status: 500 });
   }
 }
-

@@ -9,6 +9,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { downloadFileFromSupabase } from "@/lib/supabase";
+import { requireSameOrigin } from "@/lib/request-security";
+import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from "@/lib/ai-service";
+import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
+import { isUuid, sniffMime, uploadsBucket } from "@/lib/file-validation";
+import { ACTIVE_RUBRIC_ORDER } from "@/lib/rubric-ownership";
 import { notificationService } from "@/lib/services/notification-service";
 import { selectAnswers, GradedQuestion } from '@/lib/utils/answer-selector';
 import { ParsedInstruction } from '@/lib/utils/instruction-parser';
@@ -39,19 +44,19 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ scriptId: string }> },
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   const { scriptId } = await params;
-  const AI_SERVICE_URL = process.env.AI_SERVICE_URL;
 
   // `force` only overrides the catastrophic-drop guard, after the
   // lecturer has seen the old and new scores and chosen to replace.
   // It never overrides segmentation/grade sanity checks.
   const requestBody = await request.json().catch(() => ({}));
   const forceRegrade = requestBody?.force === true;
-  const batchId =
-    typeof requestBody?.batchId === "string" &&
-    /^[A-Za-z0-9_-]{8,100}$/.test(requestBody.batchId)
-      ? requestBody.batchId
-      : null;
+  const batchId = isUuid(requestBody?.batchId) ? requestBody.batchId : null;
+  if (requestBody?.batchId !== undefined && !batchId) {
+    return NextResponse.json({ error: "Invalid batch" }, { status: 400 });
+  }
   const attemptId = crypto.randomUUID();
   let previousResult: { totalScore: number; maxScore: number } | null = null;
   let authenticatedUserId: string | null = null;
@@ -64,18 +69,9 @@ export async function POST(
   ) => {
     if (!batchId || !authenticatedUserId || !authenticatedExamId) return;
     try {
-      await prisma.gradingBatchAttempt.upsert({
-        where: { batchId_scriptId: { batchId, scriptId } },
-        create: {
-          batchId,
-          scriptId,
-          userId: authenticatedUserId,
-          examId: authenticatedExamId,
-          status,
-          needsReview,
-          resultId,
-        },
-        update: { status, needsReview, resultId },
+      await prisma.gradingBatchAttempt.updateMany({
+        where: { batchId, scriptId, userId: authenticatedUserId },
+        data: { status, needsReview, resultId },
       });
     } catch (error) {
       if (!isMissingMigrationObjectError(error)) {
@@ -149,6 +145,16 @@ export async function POST(
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
+    const hourly = await consumeRateLimit({
+      action: "ai-process", identifiers: [`user:${session.userId}`],
+      limit: 300, windowSeconds: 60 * 60,
+    });
+    if (!hourly.allowed) return rateLimitedResponse(hourly);
+    const daily = await consumeRateLimit({
+      action: "ai-process-daily", identifiers: [`user:${session.userId}`],
+      limit: 500, windowSeconds: 24 * 60 * 60,
+    });
+    if (!daily.allowed) return rateLimitedResponse(daily);
 
     // Fetch script and its exam's rubric
     const script = await prisma.script.findFirst({
@@ -162,6 +168,8 @@ export async function POST(
         exam: {
           include: {
             rubrics: {
+              where: { createdById: session.userId },
+              orderBy: [...ACTIVE_RUBRIC_ORDER],
               include: {
                 questions: {
                   include: {
@@ -180,6 +188,64 @@ export async function POST(
     }
     authenticatedUserId = session.userId!;
     authenticatedExamId = script.examId;
+
+    if (batchId) {
+      const batch = await prisma.gradingBatch.findFirst({
+        where: { id: batchId, userId: session.userId, examId: script.examId },
+        select: { id: true, state: true, expiresAt: true, expectedScriptIds: true },
+      });
+      if (
+        !batch ||
+        batch.state !== "OPEN" ||
+        batch.expiresAt.getTime() <= Date.now() ||
+        !batch.expectedScriptIds.includes(scriptId)
+      ) {
+        return NextResponse.json(
+          { error: "This script is not part of an open grading batch" },
+          { status: 409 },
+        );
+      }
+      // Atomic attempt claim: one in-flight attempt per batch/script.
+      try {
+        await prisma.gradingBatchAttempt.create({
+          data: {
+            batchId, scriptId, userId: session.userId!, examId: script.examId,
+            status: "PROCESSING", attemptCount: 1,
+          },
+          select: { id: true },
+        });
+      } catch (error) {
+        const code = (error as { code?: unknown })?.code;
+        if (code !== "P2002") throw error;
+        const existing = await prisma.gradingBatchAttempt.findFirst({
+          where: { batchId, scriptId, userId: session.userId },
+          select: { status: true, updatedAt: true },
+        });
+        const stale =
+          existing?.status === "PROCESSING" &&
+          Date.now() - existing.updatedAt.getTime() > 20 * 60 * 1000;
+        if (!stale) {
+          return NextResponse.json(
+            { error: "This script was already processed in this batch" },
+            { status: 409 },
+          );
+        }
+        const reclaimed = await prisma.gradingBatchAttempt.updateMany({
+          where: {
+            batchId, scriptId, userId: session.userId,
+            status: "PROCESSING",
+            updatedAt: { lt: new Date(Date.now() - 20 * 60 * 1000) },
+          },
+          data: { attemptCount: { increment: 1 } },
+        });
+        if (reclaimed.count !== 1) {
+          return NextResponse.json(
+            { error: "This script is already being processed" },
+            { status: 409 },
+          );
+        }
+      }
+    }
 
     previousResult = await prisma.result.findFirst({
       where: { scriptId: script.id },
@@ -214,18 +280,49 @@ export async function POST(
     const threshold = userSettings?.confidenceThreshold ?? 70;
     const shouldAutoFlag = userSettings?.autoFlag ?? true;
 
-    // Update status to PROCESSING
-    await prisma.script.update({
-      where: { id: scriptId },
+    // Atomic processing claim (stale PROCESSING rows can be reclaimed).
+    const claim = await prisma.script.updateMany({
+      where: {
+        id: scriptId,
+        exam: { createdById: session.userId },
+        OR: [
+          { status: { not: "PROCESSING" } },
+          { updatedAt: { lt: new Date(Date.now() - 20 * 60 * 1000) } },
+        ],
+      },
       data: { status: "PROCESSING" },
     });
+    if (claim.count !== 1) {
+      await recordBatchAttempt("FAILED");
+      return NextResponse.json(
+        { error: "This script is already being processed" },
+        { status: 409 },
+      );
+    }
 
     // ── STAGE 1: DOWNLOAD & OCR ───────────────────────────
     let fileBuffer: Buffer;
     try {
-      fileBuffer = await downloadFileFromSupabase("uploads", script.filePath);
+      if (
+        script.filePath.includes("..") ||
+        script.filePath.includes("\\") ||
+        !script.filePath.startsWith(`${session.userId}/${script.examId}/`)
+      ) {
+        throw new Error("Script file path is invalid");
+      }
+      fileBuffer = await downloadFileFromSupabase(uploadsBucket(), script.filePath);
+      if (
+        fileBuffer.length === 0 ||
+        fileBuffer.length > 20 * 1024 * 1024 ||
+        sniffMime(new Uint8Array(fileBuffer)) !==
+          (script.mimeType === "image/jpg" ? "image/jpeg" : script.mimeType)
+      ) {
+        throw new Error("Script file failed verification");
+      }
     } catch (downloadError) {
-      console.error("Failed to download file from Supabase:", downloadError);
+      console.warn("[process] script download failed", {
+        error: downloadError instanceof Error ? downloadError.name : "unknown",
+      });
       throw new Error("Failed to download script file from storage");
     }
 
@@ -251,18 +348,23 @@ export async function POST(
       const ocrFormData = new FormData();
       ocrFormData.append("file", fileBlob, script.originalName);
 
-      const ocrResponse = await fetch(`${AI_SERVICE_URL}/ocr`, {
+      const ocrResponse = await aiFetch("/ocr", {
         method: "POST",
         body: ocrFormData,
-      });
+      }, 120_000);
 
       if (!ocrResponse.ok) {
-        const errorText = await ocrResponse.text();
-        throw new Error(`OCR failed: ${errorText}`);
+        console.warn("[ai] ocr failed", { status: ocrResponse.status });
+        throw aiUpstreamError(ocrResponse.status);
       }
 
-      const freshOcr = await ocrResponse.json();
-      extractedText = freshOcr.extracted_text;
+      const freshOcr = await readAiJson<{
+        extracted_text?: string; extraction_method?: string; confidence_flag?: string;
+      }>(ocrResponse, 2_000_000);
+      extractedText = freshOcr.extracted_text ?? "";
+      if (extractedText.length > 500_000) {
+        throw new Error("Extracted text is too large to grade safely");
+      }
 
       if (!extractedText) {
         throw new Error("OCR returned no text");
@@ -342,7 +444,7 @@ export async function POST(
               },
             })
             .catch((err) =>
-              console.error("Failed to log matric review flag:", err),
+              console.warn("[process] matric flag log failed", { error: err instanceof Error ? err.name : "unknown" }),
             );
         } else if (fallbackMatric && fallbackMatric !== storedMatric) {
           dataToUpdate.studentId = fallbackMatric;
@@ -368,7 +470,7 @@ export async function POST(
               },
             })
             .catch((err) =>
-              console.error("Failed to log matric review flag:", err),
+              console.warn("[process] matric flag log failed", { error: err instanceof Error ? err.name : "unknown" }),
             );
         }
       }
@@ -387,17 +489,24 @@ export async function POST(
       normalizeQuestionLabel(q.questionId),
     );
 
-    const segmentResponse = await fetch(`${AI_SERVICE_URL}/segment`, {
+    if (extractedText.length > 500_000) {
+      throw new Error("Extracted text is too large to grade safely");
+    }
+    const segmentResponse = await aiFetch("/segment", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         raw_text: extractedText,
         expected_labels: expectedLabels,
       }),
-    });
+    }, 60_000);
 
     if (!segmentResponse.ok) {
-      const detail = await segmentResponse.text().catch(() => "");
+      // 429/504 retryable later; 401/503 configuration. Either way the
+      // script is not graded and no zero result is persisted.
+      if ([429, 504].includes(segmentResponse.status)) {
+        throw aiUpstreamError(segmentResponse.status);
+      }
       if (segmentResponse.status === 503 || segmentResponse.status === 422) {
         return guardrailResponse({
           code: "SEGMENTATION_SERVICE_FAILED",
@@ -407,10 +516,10 @@ export async function POST(
           transient: segmentResponse.status === 503,
         }, { notifyFailure: true });
       }
-      throw new Error(`Segmentation failed: ${detail || segmentResponse.statusText}`);
+      throw aiUpstreamError(segmentResponse.status);
     }
 
-    const segments = (await segmentResponse.json()) as Record<string, string>;
+    const segments = await readAiJson<Record<string, string>>(segmentResponse, 2_000_000);
 
     // An "Uncategorized" blob or zero recognised answers on a
     // substantial script grades everything 0. Fail here, before the
@@ -445,18 +554,20 @@ export async function POST(
     formData.append("rubric_str", JSON.stringify(rubricPayload));
     formData.append("extracted_text", extractedText);
 
-    const gradeResponse = await fetch(`${AI_SERVICE_URL}/grade`, {
+    const gradeResponse = await aiFetch("/grade", {
       method: "POST",
       body: formData,
-    });
+    }, 180_000);
 
     if (!gradeResponse.ok) {
-      const errorText = await gradeResponse.text();
       // A 503 from the AI service means the embedding/OCR provider is
       // temporarily unavailable. Crucially, the grade transaction below is
       // never reached, so NO zero-score result is persisted — the script
       // stays retryable. Surface this as transient so the UI can say
       // "try again" rather than implying the script itself is bad.
+      if ([429, 504].includes(gradeResponse.status)) {
+        throw aiUpstreamError(gradeResponse.status);
+      }
       if (gradeResponse.status === 503) {
         const transientErr = new Error(
           "AI grading service is temporarily unavailable. The script was NOT graded — please retry in a moment.",
@@ -473,10 +584,25 @@ export async function POST(
           transient: false,
         }, { notifyFailure: true });
       }
-      throw new Error(`Grading failed: ${errorText}`);
+      throw aiUpstreamError(gradeResponse.status);
     }
 
-    const gradeData = await gradeResponse.json();
+    interface AiGradeQuestion {
+      question: string;
+      score: number;
+      maxScore?: number;
+      confidence?: number;
+      feedback?: string;
+      answer?: string;
+      [key: string]: unknown;
+    }
+    const gradeData = await readAiJson<{
+      questions?: AiGradeQuestion[];
+      [key: string]: unknown;
+    }>(gradeResponse, 2_000_000);
+    if (gradeData.questions && gradeData.questions.length > 200) {
+      throw new Error("Grading response is too large to save safely");
+    }
 
     if (!gradeData.questions || gradeData.questions.length === 0) {
       return guardrailResponse({
@@ -552,7 +678,7 @@ export async function POST(
             selectedQuestionIds.has(q.question as string)
           )
           .reduce(
-            (sum: number, q: Record<string, unknown>) => sum + (q.confidence as number || 0),
+            (sum: number, q) => sum + (q.confidence || 0),
             0
           ) / Math.max(selectionResult.selected.length, 1)
       : 0.5;
@@ -819,10 +945,17 @@ export async function POST(
       selectionApplied: selectionResult.selectionApplied,
       selectedCount: selectionResult.selected.length,
       excludedCount: selectionResult.excluded.length,
-      grades: gradeData.questions,
+      grades: (gradeData.questions ?? []).map((q) => ({
+        question: q.question,
+        score: q.score,
+        maxScore: q.maxScore,
+        confidence: q.confidence,
+      })),
     });
   } catch (error: unknown) {
-    console.error(`Processing failed for script ${scriptId}:`, error);
+    console.warn("[process] grading failed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
 
     // Mark script retryable. We deliberately do NOT persist a zero-score
     // Result on failure — an ungraded script must never look like a
@@ -837,10 +970,30 @@ export async function POST(
 
     await recordBatchAttempt("FAILED");
     scheduleFailureNotification();
-    const isTransient = (error as { transient?: boolean })?.transient === true;
-    const errorMessage = error instanceof Error ? error.message : "Processing failed";
+    const isTransient =
+      (error as { transient?: boolean })?.transient === true ||
+      error instanceof AiUnavailableError;
+    const knownSafe = [
+      "Failed to download script file from storage",
+      "Extracted text is too large to grade safely",
+      "Grading response is too large to save safely",
+      "OCR returned no text",
+    ];
+    const errorMessage =
+      error instanceof AiUnavailableError
+        ? error.message
+        : error instanceof Error && knownSafe.includes(error.message)
+          ? error.message
+          : "Processing failed. Any previous result is unchanged; please retry.";
     return NextResponse.json(
-      { error: errorMessage, transient: isTransient },
+      {
+        error: errorMessage,
+        transient: isTransient,
+        retryable:
+          error instanceof AiUnavailableError ? error.retryable : isTransient,
+        configError:
+          error instanceof AiUnavailableError ? error.configError : false,
+      },
       { status: isTransient ? 503 : 500 },
     );
   }

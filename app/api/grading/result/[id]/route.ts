@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 import { logActivity } from '@/lib/services/activity-log';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 import { selectAnswers } from '@/lib/utils/answer-selector';
@@ -63,8 +64,6 @@ export async function GET(
                   originalName: true,
                   studentId: true,
                   studentName: true,
-                  extractedText: true,
-                  filePath: true,
                 },
               },
               exam: {
@@ -105,8 +104,6 @@ export async function GET(
                       originalName: true,
                       studentId: true,
                       studentName: true,
-                      extractedText: true,
-                      filePath: true,
                     },
                   },
                   exam: {
@@ -163,7 +160,7 @@ export async function GET(
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error('Error fetching result:', error);
+    console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch result' },
       { status: 500 }
@@ -176,6 +173,8 @@ export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -573,11 +572,11 @@ export async function PUT(
         resourceId: id,
         metadata: { status: validatedData.status || existingResult.status },
       },
-    }).catch(err => console.error('Failed to log script reviewed activity:', err));
+    }).catch(err => console.warn('[results] activity log failed', { error: err instanceof Error ? err.name : 'unknown' }));
 
     return NextResponse.json({ ...updatedResult, selectionNote });
   } catch (error) {
-    console.error('Error updating result:', error);
+    console.warn('[results] operation failed', { error: error instanceof Error ? error.name : 'unknown' });
     
     if (error instanceof z.ZodError) {
       return NextResponse.json(

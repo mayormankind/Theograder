@@ -5,10 +5,10 @@ import { requireSameOrigin } from "@/lib/request-security";
 import { buildPushPayload, isAllowedPushEndpoint } from "@/lib/push-policy";
 import { getPushConfig, sendPushToUser } from "@/lib/services/push-service";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
+import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
-const lastTestByUserDevice = new Map<string, number>();
 
 export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
@@ -36,15 +36,17 @@ export async function POST(request: NextRequest) {
     if (!user?.pushNotif || !subscription) {
       return NextResponse.json({ error: "Enable push on this device first." }, { status: 409 });
     }
-    const rateKey = `${session.userId}:${subscription.id}`;
-    const last = lastTestByUserDevice.get(rateKey) ?? 0;
-    if (Date.now() - last < 60_000) {
-      return NextResponse.json(
-        { error: "Please wait a minute before sending another test." },
-        { status: 429, headers: { "Retry-After": "60" } },
-      );
-    }
-    lastTestByUserDevice.set(rateKey, Date.now());
+    const limited = await consumeRateLimit({
+      action: "push-test",
+      identifiers: [`user:${session.userId}`, `device:${subscription.id}`],
+      limit: 1, windowSeconds: 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
+    const daily = await consumeRateLimit({
+      action: "push-test-daily", identifiers: [`user:${session.userId}`],
+      limit: 10, windowSeconds: 24 * 60 * 60,
+    });
+    if (!daily.allowed) return rateLimitedResponse(daily);
     const result = await sendPushToUser({
       userId: session.userId!,
       onlySubscriptionId: subscription.id,

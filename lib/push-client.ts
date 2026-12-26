@@ -90,11 +90,30 @@ export async function enablePushOnThisDevice(): Promise<PushSubscription> {
   }
   const registration = await getRegistration();
   let subscription = await registration.pushManager.getSubscription();
+  let createdHere = false;
+  if (subscription) {
+    // VAPID key rotation: a subscription bound to an old server key
+    // can never receive pushes from the new key, so resubscribe.
+    const existingKey = subscription.options?.applicationServerKey;
+    const expected = urlBase64ToUint8Array(config.publicKey);
+    const matches =
+      existingKey !== null &&
+      existingKey !== undefined &&
+      new Uint8Array(existingKey as ArrayBuffer).length === expected.length &&
+      new Uint8Array(existingKey as ArrayBuffer).every(
+        (byte, index) => byte === expected[index],
+      );
+    if (!matches) {
+      await subscription.unsubscribe().catch(() => false);
+      subscription = null;
+    }
+  }
   if (!subscription) {
     subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(config.publicKey) as BufferSource,
     });
+    createdHere = true;
   }
   const response = await fetch("/api/push/subscriptions", {
     method: "POST",
@@ -102,7 +121,9 @@ export async function enablePushOnThisDevice(): Promise<PushSubscription> {
     body: JSON.stringify({ ...subscriptionPayload(subscription), enable: true }),
   });
   if (!response.ok) {
-    await subscription.unsubscribe().catch(() => false);
+    // A failed enable must not destroy a subscription that already
+    // existed; only roll back one created by this attempt.
+    if (createdHere) await subscription.unsubscribe().catch(() => false);
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || "Could not finish enabling notifications.");
   }

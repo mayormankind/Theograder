@@ -50,6 +50,8 @@ export function isAllowedPushEndpoint(endpoint: unknown): endpoint is string {
   }
   if (url.protocol !== "https:") return false;
   if (url.username || url.password) return false;
+  if (url.port && url.port !== "443") return false;
+  if (url.pathname.length < 2 || url.pathname.includes("..")) return false;
   const hostname = url.hostname.toLowerCase();
   if (
     hostname === "localhost" ||
@@ -59,10 +61,25 @@ export function isAllowedPushEndpoint(endpoint: unknown): endpoint is string {
   ) {
     return false;
   }
-  return (
+  const knownHost =
     PUSH_HOSTS.has(hostname) ||
-    PUSH_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
-  );
+    PUSH_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
+  if (!knownHost) return false;
+  // Provider path shapes, so an allowlisted host cannot be used as a
+  // generic HTTPS request target.
+  if (hostname === "fcm.googleapis.com" || hostname === "android.googleapis.com") {
+    return url.pathname.startsWith("/fcm/send/");
+  }
+  if (hostname.endsWith("push.services.mozilla.com")) {
+    return url.pathname.startsWith("/wpush/");
+  }
+  if (hostname.endsWith(".notify.windows.com")) {
+    return url.pathname.length > 8;
+  }
+  if (hostname === "web.push.apple.com") {
+    return url.pathname.length > 8;
+  }
+  return false;
 }
 
 export function base64UrlByteLength(value: unknown): number | null {
@@ -79,6 +96,65 @@ export function base64UrlByteLength(value: unknown): number | null {
   }
 }
 
+
+function base64UrlBytes(value: unknown): Uint8Array | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) return null;
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const binary = atob(padded);
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+const P256_P = BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+const P256_B = BigInt("0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+
+function bytesToBigInt(bytes: Uint8Array): bigint {
+  let value = 0n;
+  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
+  return value;
+}
+
+/** Uncompressed P-256 point on the curve (not just 65 random bytes). */
+export function isValidP256PublicKey(value: unknown): boolean {
+  const bytes = base64UrlBytes(value);
+  if (!bytes || bytes.length !== 65 || bytes[0] !== 0x04) return false;
+  const x = bytesToBigInt(bytes.slice(1, 33));
+  const y = bytesToBigInt(bytes.slice(33, 65));
+  if (x >= P256_P || y >= P256_P) return false;
+  const left = (y * y) % P256_P;
+  const right = (x * x * x - 3n * x + P256_B) % P256_P;
+  return left === ((right + P256_P) % P256_P);
+}
+
+export function isValidVapidPrivateKey(value: unknown): boolean {
+  const bytes = base64UrlBytes(value);
+  return Boolean(bytes && bytes.length === 32 && bytes.some((byte) => byte !== 0));
+}
+
+export function isValidVapidSubject(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 256) return false;
+  if (value.startsWith("mailto:")) {
+    return /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** Web Push topic: <=32 chars from the RFC 8030 token alphabet. */
+export function sanitizePushTopic(tag: string): string {
+  const cleaned = tag.replace(/[^A-Za-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
+  return (cleaned || "theograder").slice(0, 32);
+}
+
 export function validatePushSubscriptionInput(
   input: unknown,
 ): ValidatedPushSubscription | null {
@@ -93,16 +169,26 @@ export function validatePushSubscriptionInput(
       ? (subscription.keys as Record<string, unknown>)
       : null;
   if (!isAllowedPushEndpoint(subscription.endpoint) || !keys) return null;
-  const p256dhLength = base64UrlByteLength(keys.p256dh);
+  if (!isValidP256PublicKey(keys.p256dh)) return null;
   const authLength = base64UrlByteLength(keys.auth);
-  if (p256dhLength !== 65 || authLength === null || authLength < 12 || authLength > 32) {
-    return null;
+  if (authLength !== 16) return null;
+  let expirationTime: number | null = null;
+  if (subscription.expirationTime !== null && subscription.expirationTime !== undefined) {
+    if (
+      typeof subscription.expirationTime !== "number" ||
+      !Number.isFinite(subscription.expirationTime)
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    if (
+      subscription.expirationTime <= now ||
+      subscription.expirationTime > now + 366 * 24 * 60 * 60 * 1000
+    ) {
+      return null;
+    }
+    expirationTime = subscription.expirationTime;
   }
-  const expirationTime =
-    typeof subscription.expirationTime === "number" &&
-    Number.isFinite(subscription.expirationTime)
-      ? subscription.expirationTime
-      : null;
   const rawLabel =
     typeof record.deviceLabel === "string" ? record.deviceLabel : undefined;
   return {
@@ -137,10 +223,14 @@ export function validatePushDeepLink(value: unknown): string {
   if (url.origin !== "https://theograder.invalid") return "/dashboard";
   if (!ALLOWED_PUSH_PATHS.has(url.pathname)) return "/dashboard";
   const allowedParams = new Set(["scriptId", "examId", "tab"]);
-  for (const key of url.searchParams.keys()) {
+  const clean = new URLSearchParams();
+  for (const [key, paramValue] of url.searchParams.entries()) {
     if (!allowedParams.has(key)) return url.pathname;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(paramValue)) return url.pathname;
+    clean.set(key, paramValue);
   }
-  return `${url.pathname}${url.search}`;
+  const query = clean.toString();
+  return query ? `${url.pathname}?${query}` : url.pathname;
 }
 
 export function buildPushPayload(input: {

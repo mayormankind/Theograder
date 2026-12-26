@@ -14,14 +14,29 @@ function base64Url(bytes: number): string {
   return Buffer.alloc(bytes, 7).toString("base64url");
 }
 
+// A real P-256 point (the generator), not 65 arbitrary bytes.
+const VALID_P256DH = Buffer.concat([
+  Buffer.from([0x04]),
+  Buffer.from(
+    "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    "hex",
+  ),
+  Buffer.from(
+    "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+    "hex",
+  ),
+]).toString("base64url");
+
 describe("push endpoint validation", () => {
   test("allows known push services only", () => {
     expect(isAllowedPushEndpoint("https://fcm.googleapis.com/fcm/send/abc")).toBe(true);
     expect(
       isAllowedPushEndpoint("https://updates.push.services.mozilla.com/wpush/v2/abc"),
     ).toBe(true);
-    expect(isAllowedPushEndpoint("https://web.push.apple.com/abc")).toBe(true);
+    expect(isAllowedPushEndpoint("https://web.push.apple.com/QAbCdEfGhIjKlMnOpQrStUv")).toBe(true);
     expect(isAllowedPushEndpoint("https://example.com/push")).toBe(false);
+    expect(isAllowedPushEndpoint("https://fcm.googleapis.com:8443/fcm/send/abc")).toBe(false);
+    expect(isAllowedPushEndpoint("https://fcm.googleapis.com/other/abc")).toBe(false);
     expect(isAllowedPushEndpoint("http://fcm.googleapis.com/fcm/send/abc")).toBe(false);
     expect(isAllowedPushEndpoint("https://127.0.0.1/push")).toBe(false);
     expect(isAllowedPushEndpoint("https://user:pass@fcm.googleapis.com/push")).toBe(false);
@@ -30,7 +45,7 @@ describe("push endpoint validation", () => {
   test("validates subscription keys", () => {
     const valid = validatePushSubscriptionInput({
       endpoint: "https://fcm.googleapis.com/fcm/send/abc",
-      keys: { p256dh: base64Url(65), auth: base64Url(16) },
+      keys: { p256dh: VALID_P256DH, auth: base64Url(16) },
       deviceLabel: "Lecturer phone",
     });
     expect(valid?.deviceLabel).toBe("Lecturer phone");

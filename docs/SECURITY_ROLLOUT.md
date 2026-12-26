@@ -1,0 +1,116 @@
+# TheoGrader security rollout checklist
+
+This branch is a **preview** change. Do not merge or deploy it to
+production until every gate below is done and the branch has been
+re-audited. The migration in
+`prisma/migrations/20261226173800_add_push_and_auth_sessions/` is
+**unapplied**; several features fail closed (503/500) until it runs.
+
+## 1. Environment isolation (platform gate)
+
+Preview currently shares the Production database and secrets. Before
+any further preview testing with signed-in accounts:
+
+- [ ] Create a separate Preview Supabase project (database + storage),
+      or at minimum a separate database and buckets.
+- [ ] Vercel Preview env: distinct `DATABASE_URL`, `DIRECT_URL`,
+      `SESSION_PASSWORD`, `AUTH_PEPPER`, `SUPABASE_SERVICE_ROLE_KEY`,
+      VAPID pair, SMTP credentials (or a mail catcher), and AI pair.
+- [ ] `SESSION_PASSWORD` and `AUTH_PEPPER` are each at least 32
+      characters and differ between Preview and Production. The app
+      fails closed in deployed runtimes if either is missing/short
+      (`AUTH_PEPPER` may be omitted only if `SESSION_PASSWORD` is set;
+      a dedicated pepper is preferred).
+- [ ] Rotate any secret that was ever shared between Preview and
+      Production or exposed in a preview deployment.
+
+## 2. AI service shared secret (coordinated rollout)
+
+- [ ] Generate a random secret of at least 32 characters per
+      environment (Preview pair and Production pair are different).
+- [ ] Set `AI_SERVICE_SHARED_SECRET` to the same value on the AI
+      service (Render) and the frontend (Vercel) **before** deploying
+      either side, or deploy both inside one coordinated window.
+      The AI service fails closed in production without it; the
+      frontend refuses to call the AI service without it.
+- [ ] If any real secret value was ever committed inline (for
+      example in a docker-compose file on either service), rotate it
+      everywhere before rollout; removal from the file is not enough.
+- [ ] `AI_SERVICE_URL` is HTTPS, server-side only, and never a
+      `NEXT_PUBLIC_` variable. The secret is sent only in the
+      `x-theograder-ai-secret` header from the server.
+
+## 3. Supabase storage buckets (platform gate)
+
+- [ ] `uploads` bucket: **private**. No public read, no anon or
+      authenticated policies. Access is service-role only, through
+      short-lived signed URLs issued after ownership checks.
+      Object paths are canonical `<userId>/<examId>/<uuid>.<ext>`.
+- [ ] Create a separate `avatars` bucket for re-encoded profile
+      images (`<userId>/<uuid>.webp`). Public read is acceptable only
+      because contents are validated, re-encoded 512px WebP images;
+      no anon/authenticated write policies. If public read is not
+      wanted, keep it private and serve signed URLs instead (code
+      change required).
+- [ ] Remove legacy avatars from `uploads/avatars/...` after users
+      re-upload, or migrate them into `avatars` and update
+      `users.avatar` URLs.
+- [ ] Confirm no other bucket grants anon/authenticated access.
+- [ ] Schedule orphan cleanup: expired unconsumed `upload_intents`
+      rows and their storage objects, and expired `grading_batches`
+      / `rate_limit_buckets` rows.
+
+## 4. Database migration (platform gate)
+
+Preflight (read-only) before applying:
+
+```sql
+-- Duplicate script paths would block the unique index:
+SELECT "filePath", COUNT(*) FROM scripts GROUP BY 1 HAVING COUNT(*) > 1;
+-- Case-variant duplicate emails would block normalisation:
+SELECT lower("email"), COUNT(*) FROM users GROUP BY 1 HAVING COUNT(*) > 1;
+-- Multiple rubrics per exam (backfill picks earliest created):
+SELECT "examId", COUNT(*) FROM rubrics
+ WHERE "examId" IS NOT NULL GROUP BY 1 HAVING COUNT(*) > 1;
+```
+
+- [ ] Take a backup / confirm PITR restore point.
+- [ ] Apply the migration to the Preview database first, run the
+      full signed-in test pass there, then schedule Production.
+- [ ] Effects to communicate: outstanding OTPs, verification and
+      reset tokens are invalidated; existing sessions keep working
+      and upgrade to hashed ids on first use; emails are lowercased;
+      existing verified users skip onboarding; one active rubric per
+      exam is backfilled deterministically (earliest created).
+- [ ] Verify RLS: every table in `public` has RLS enabled, no
+      policies for `anon`/`authenticated`, and grants revoked.
+      Prisma (table owner) and the service role bypass RLS by design.
+- [ ] Rollback = restore the backup/PITR point. Dropping the new
+      tables/columns instead loses sessions, push subscriptions,
+      intents, batches and rate-limit state; everyone signs in again.
+
+## 5. Push / VAPID (platform gate)
+
+- [ ] Validate the production VAPID pair (P-256 public key, 32-byte
+      private key, `mailto:` or HTTPS `VAPID_SUBJECT`). Invalid
+      configuration disables push cleanly instead of erroring.
+- [ ] If keys rotate, clients detect the application-server-key
+      mismatch and resubscribe; expect a one-time re-enable prompt.
+- [ ] Per-user cap is 10 subscriptions; failing endpoints are
+      quarantined after 5 failures and expired ones are removed.
+
+## 6. Keep-alive workflow
+
+- [ ] Add the `SUPABASE_ANON_KEY` repository secret (publishable key),
+      confirm the workflow passes, then delete the
+      `SUPABASE_SERVICE_ROLE_KEY` repository secret. The workflow no
+      longer reads any table.
+
+## 7. Before merge
+
+- [ ] Re-audit this branch (IDOR, CSRF, upload, auth, batch, push).
+- [ ] Signed-in end-to-end pass on an isolated Preview database:
+      signup/verify, login + OTP, Remember Me, email change,
+      password reset, upload (presigned + direct), grading batch,
+      push enable/test/rotate/logout, exports.
+- [ ] Mobile-width check of upload, scripts and settings pages.

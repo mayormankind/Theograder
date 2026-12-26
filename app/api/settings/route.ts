@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ settings });
   } catch (error) {
-    console.error("Error fetching settings:", error);
+    console.warn("[settings] fetch failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch settings" },
       { status: 500 },
@@ -142,10 +142,19 @@ export async function POST(request: NextRequest) {
       systemNotif,
     };
     let pushAvailable = true;
+    // Push preference can only be on with a registered device;
+    // enabling happens explicitly per device in Settings.
+    let effectivePushNotif = pushNotif;
+    if (pushNotif) {
+      const devices = await prisma.pushSubscription.count({
+        where: { userId: session.userId, quarantinedAt: null },
+      }).catch(() => 0);
+      if (devices === 0) effectivePushNotif = false;
+    }
     try {
       await prisma.user.update({
         where: { id: session.userId },
-        data: { ...data, pushNotif },
+        data: { ...data, pushNotif: effectivePushNotif },
         select: { id: true },
       });
     } catch (error) {
@@ -166,7 +175,7 @@ export async function POST(request: NextRequest) {
         : { warning: "Push notifications are unavailable until the migration is applied." }),
     });
   } catch (error) {
-    console.error("Error saving settings:", error);
+    console.warn("[settings] save failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to save settings" },
       { status: 500 },

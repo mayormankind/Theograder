@@ -44,7 +44,7 @@ export async function logActivity(opts: LogActivityOptions): Promise<void> {
       },
     });
   } catch (err) {
-    console.error("[ActivityLog] Failed to write log entry:", err);
+    console.warn("[activity] log failed", { error: err instanceof Error ? err.name : "unknown" });
   }
 }
 
@@ -58,6 +58,6 @@ export function getClientMeta(request: Request): {
       headers.get("x-forwarded-for")?.split(",")[0].trim() ??
       headers.get("x-real-ip") ??
       undefined,
-    userAgent: headers.get("user-agent") ?? undefined,
+    userAgent: headers.get("user-agent")?.slice(0, 240) ?? undefined,
   };
 }

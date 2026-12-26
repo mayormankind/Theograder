@@ -57,7 +57,7 @@ export default function ContactPage() {
     >
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(contactJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(contactJsonLd).replace(/</g, "\\u003c") }}
       />
       <nav style={{ marginBottom: "2rem" }}>
         <Link href="/" style={{ color: "#0f766e", textDecoration: "none", fontSize: "0.875rem" }}>

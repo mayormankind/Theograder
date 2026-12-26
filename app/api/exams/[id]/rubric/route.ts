@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { withMissingColumnFallback } from '@/lib/db-compat';
+import { ACTIVE_RUBRIC_ORDER } from '@/lib/rubric-ownership';
 
 // GET /api/exams/[id]/rubric - Get the rubric for an exam
 export async function GET(
@@ -45,7 +46,9 @@ export async function GET(
     const rubric = await prisma.rubric.findFirst({
       where: {
         examId: id,
+        createdById: session.userId,
       },
+      orderBy: [...ACTIVE_RUBRIC_ORDER],
       include: {
         questions: {
           include: {
@@ -62,7 +65,7 @@ export async function GET(
 
     return NextResponse.json(rubric);
   } catch (error) {
-    console.error('Error fetching rubric:', error);
+    console.warn('[exams] rubric fetch failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch rubric' },
       { status: 500 }

@@ -25,9 +25,12 @@ model User {
   isActive     Boolean @default(false)
   lastLoginAt  DateTime?
   
-  // OTP fields
+  // OTP fields (HMAC hash only, never the plain code)
   otpCode      String?
   otpExpiresAt DateTime?
+  otpAttempts  Int @default(0)
+  otpLastSentAt DateTime?
+  pendingEmail String?
   
   // Password reset fields
   resetToken   String?
@@ -46,6 +49,8 @@ model User {
   pushSubscriptions PushSubscription[]
   pushDeliveries PushDelivery[]
   gradingBatchAttempts GradingBatchAttempt[]
+  gradingBatches GradingBatch[]
+  uploadIntents UploadIntent[]
 
   // User profile and system settings (stored in DB instead of stubbed defaults)
   title               String?  @default("Dr.")
@@ -95,6 +100,8 @@ model Exam {
   rubrics     Rubric[]
   scripts     Script[]
   results     Result[]
+  gradingBatches GradingBatch[]
+  uploadIntents UploadIntent[]
 
   @@index([createdById])
   @@index([status])
@@ -115,6 +122,8 @@ model Rubric {
   description String?
   totalMarks  Int
   isTemplate  Boolean  @default(false)
+  // Exactly one active rubric per exam (partial unique index in migration).
+  isActive    Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -167,7 +176,7 @@ model Script {
   originalName String
   fileSize    Int
   mimeType    String
-  filePath    String
+  filePath    String   @unique
   studentId   String?      // Student identifier if extracted
   studentName String?      // Student name if extracted
   extractedText String?    // OCR extracted text
@@ -307,6 +316,7 @@ model VerificationToken {
   token      String   @unique
   expires    DateTime
   userId     String?
+  purpose    String   @default("EMAIL_VERIFY")
 
   user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -364,6 +374,9 @@ model BatchJobMeta {
 // session id plus display/expiry fields; this row is the revocation authority.
 model AuthSession {
   id          String    @id @default(cuid())
+  // SHA-256 of the random cookie session id. The raw id is never stored
+  // for new sessions and never returned by any API.
+  sessionIdHash String? @unique
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   rememberMe  Boolean   @default(false)
@@ -396,6 +409,8 @@ model PushSubscription {
   lastSeenAt     DateTime  @default(now())
   lastSuccessAt  DateTime?
   failureCount   Int       @default(0)
+  lastFailureAt  DateTime?
+  quarantinedAt  DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -410,7 +425,7 @@ model PushDelivery {
   userId     String
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   eventType  String
-  dedupeKey  String    @unique
+  dedupeKey  String
   scriptId   String?
   examId     String?
   batchId    String?
@@ -421,6 +436,7 @@ model PushDelivery {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
+  @@unique([userId, dedupeKey])
   @@index([userId, eventType, createdAt])
   @@index([scriptId, eventType, createdAt])
   @@index([batchId])
@@ -439,11 +455,73 @@ model GradingBatchAttempt {
   status      String
   needsReview Boolean  @default(false)
   resultId    String?
+  attemptCount Int     @default(1)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  @@unique([batchId, scriptId])
+  @@unique([userId, batchId, scriptId])
   @@index([userId, batchId])
   @@index([examId, batchId])
   @@map("grading_batch_attempts")
+}
+
+// Server-issued, single-use upload intent. Confirm can only create the
+// exact script this row authorised (user + exam + path + size + type).
+model UploadIntent {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId       String
+  exam         Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  storagePath  String    @unique
+  originalName String
+  fileSize     Int
+  mimeType     String
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  scriptId     String?   @unique
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@index([expiresAt])
+  @@map("upload_intents")
+}
+
+// Server-created grading batch: the expected script set is fixed at
+// creation, so a client cannot invent a batch or add scripts to one.
+model GradingBatch {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId            String
+  exam              Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  expectedScriptIds String[]
+  state             String    @default("OPEN")
+  expiresAt         DateTime
+  closedAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@index([expiresAt])
+  @@map("grading_batches")
+}
+
+// Durable fixed-window rate-limit buckets. keyHash is an HMAC of the
+// identifier (account / IP / device), never the identifier itself.
+model RateLimitBucket {
+  id          String   @id @default(cuid())
+  action      String
+  keyHash     String
+  windowStart DateTime
+  count       Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([action, keyHash, windowStart])
+  @@index([expiresAt])
+  @@map("rate_limit_buckets")
 }

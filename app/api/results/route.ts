@@ -6,6 +6,8 @@ import { requireAuth } from "@/lib/session";
 import { sumCountedScores } from "@/lib/utils/result-totals";
 import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
 import { withMissingColumnFallback } from "@/lib/db-compat";
+import { requireSameOrigin, PRIVATE_NO_STORE } from "@/lib/request-security";
+import { buildCsv } from "@/lib/security-text";
 // GET /api/results - List results with filtering and pagination
 
 // Split a raw AI question label into its question number (digits) and part
@@ -35,13 +37,13 @@ export async function GET(request: NextRequest) {
     if (session instanceof NextResponse) return session;
 
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "10");
+    const page = Math.min(Math.max(parseInt(searchParams.get("page") || "1") || 1, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "10") || 10, 1), 100);
     const examId = searchParams.get("examId");
     const status = searchParams.get("status");
     const scoreMin = searchParams.get("scoreMin");
     const scoreMax = searchParams.get("scoreMax");
-    const studentId = searchParams.get("studentId");
+    const studentId = searchParams.get("studentId")?.slice(0, 64);
     const scriptId = searchParams.get("scriptId");
     const exportFormat = searchParams.get("export"); // 'csv' or 'pdf'
 
@@ -163,7 +165,7 @@ export async function GET(request: NextRequest) {
       } catch (error) {
         if (!isMissingReviewColumnError(error)) throw error;
         console.warn(
-          "needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
+          "[results] needs_review columns missing (migration 20261211100000_add_needs_review not applied); " +
             "returning results without segmentation-warning flags",
         );
         try {
@@ -306,6 +308,9 @@ export async function GET(request: NextRequest) {
     }
 
     if (status && status !== "ALL") {
+      if (!["PENDING", "REVIEWED", "APPROVED", "REJECTED"].includes(status)) {
+        return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+      }
       where.status = status as Prisma.EnumResultStatusFilter;
     }
 
@@ -332,6 +337,7 @@ export async function GET(request: NextRequest) {
           () =>
             prisma.result.findMany({
               where,
+              take: 1000,
               include: {
             script: {
               select: {
@@ -340,8 +346,6 @@ export async function GET(request: NextRequest) {
                 originalName: true,
                 studentId: true,
                 studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -372,6 +376,7 @@ export async function GET(request: NextRequest) {
           async () => {
             const rows = await prisma.result.findMany({
               where,
+              take: 1000,
               include: {
             script: {
               select: {
@@ -380,8 +385,6 @@ export async function GET(request: NextRequest) {
                 originalName: true,
                 studentId: true,
                 studentName: true,
-                extractedText: true,
-                filePath: true,
                 status: true,
               },
             },
@@ -462,6 +465,7 @@ export async function GET(request: NextRequest) {
       const fetchExportResults = (includeReview: boolean) =>
         prisma.result.findMany({
         where,
+        take: 1000,
         include: {
           script: {
             select: {
@@ -563,7 +567,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("Error fetching results:", error);
+    console.warn("[results] fetch failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to fetch results" },
       { status: 500 },
@@ -603,40 +607,30 @@ interface ExportResult {
 // Helper function to generate CSV export
 function generateCSVExport(results: ExportResult[]) {
   const headers = [
-    "Matric Number",
-    "Exam Title",
-    "Course Code",
-    "Total Score",
-    "Max Score",
-    "Percentage",
-    "Confidence",
-    "Status",
-    "Graded Date",
+    "Matric Number", "Exam Title", "Course Code", "Total Score",
+    "Max Score", "Percentage", "Confidence", "Status", "Graded Date",
   ];
-
-  const csvRows = [
-    headers.join(","),
-    ...results.map((result) =>
-      [
-        `"${result.script.studentId || ""}"`,
-        `"${result.exam.title}"`,
-        `"${result.exam.courseCode || ""}"`,
-        result.totalScore,
-        result.maxScore,
-        `${((result.totalScore / result.maxScore) * 100).toFixed(2)}%`,
-        result.confidence?.toFixed(3) || "",
-        result.status,
-        `"${result.gradedAt.toISOString()}"`,
-      ].join(","),
-    ),
-  ];
-
-  const csvContent = csvRows.join("\n");
-
+  const csvContent = buildCsv(
+    headers,
+    results.slice(0, 1000).map((result) => [
+      result.script.studentId || "",
+      result.exam.title,
+      result.exam.courseCode || "",
+      result.totalScore,
+      result.maxScore,
+      result.maxScore > 0
+        ? `${((result.totalScore / result.maxScore) * 100).toFixed(2)}%`
+        : "",
+      result.confidence?.toFixed(3) || "",
+      result.status,
+      result.gradedAt.toISOString(),
+    ]),
+  );
   return new NextResponse(csvContent, {
     headers: {
-      "Content-Type": "text/csv",
+      "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="results-export-${new Date().toISOString().split("T")[0]}.csv"`,
+      ...PRIVATE_NO_STORE,
     },
   });
 }
@@ -692,19 +686,26 @@ async function generatePDFExport(results: ExportResult[]) {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename="theograder-results-summary-${new Date().toISOString().split("T")[0]}.pdf"`,
+      ...PRIVATE_NO_STORE,
     },
   });
 }
 
 // PUT /api/results - Bulk approve results
 export async function PUT(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
-    const { resultIds, status } = await request.json();
-
-    if (!resultIds || !Array.isArray(resultIds) || resultIds.length === 0) {
+    const body = await request.json().catch(() => null);
+    const resultIds: string[] = Array.isArray(body?.resultIds)
+      ? [...new Set<string>(body.resultIds.filter((id: unknown): id is string =>
+          typeof id === "string" && id.length <= 64))]
+      : [];
+    const status = body?.status;
+    if (resultIds.length === 0 || resultIds.length > 200) {
       return NextResponse.json(
         { error: "Result IDs are required" },
         { status: 400 },
@@ -734,7 +735,7 @@ export async function PUT(request: NextRequest) {
       updatedCount: updatedResults.count,
     });
   } catch (error) {
-    console.error("Error updating results:", error);
+    console.warn("[results] update failed", { error: error instanceof Error ? error.name : "unknown" });
     return NextResponse.json(
       { error: "Failed to update results" },
       { status: 500 },

@@ -3,97 +3,102 @@ import { requireAuth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { notificationService } from "@/lib/services/notification-service";
 import { requireSameOrigin } from "@/lib/request-security";
-import { batchSummaryDedupeKey, summarizeBatchAttempts } from "@/lib/push-policy";
-import { isMissingMigrationObjectError } from "@/lib/migration-compat";
+import { summarizeBatchAttempts } from "@/lib/push-policy";
+import { isUuid } from "@/lib/file-validation";
 
 export const runtime = "nodejs";
 
+/**
+ * Close a server-issued batch and send its summary exactly once.
+ * Counts derive from recorded attempts for the expected script set;
+ * client-supplied counts/scripts are never trusted. A batch with
+ * non-terminal attempts stays open (409) until they finish or it
+ * expires.
+ */
 export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
   if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-
     const body = await request.json().catch(() => ({}));
-    const examId = typeof body.examId === "string" ? body.examId : "";
     const batchId = typeof body.batchId === "string" ? body.batchId : "";
-    const scriptIds: string[] = Array.isArray(body.scriptIds)
-      ? [...new Set<string>(body.scriptIds.filter((id: unknown): id is string => typeof id === "string"))]
-      : [];
-
-    if (!examId || !/^[A-Za-z0-9_-]{8,100}$/.test(batchId) || scriptIds.length === 0 || scriptIds.length > 200) {
+    if (!isUuid(batchId)) {
+      return NextResponse.json({ error: "A valid batchId is required" }, { status: 400 });
+    }
+    const batch = await prisma.gradingBatch.findFirst({
+      where: { id: batchId, userId: session.userId },
+    });
+    if (!batch) return NextResponse.json({ error: "Batch not found" }, { status: 404 });
+    if (body.examId !== undefined && body.examId !== batch.examId) {
+      return NextResponse.json({ error: "Batch does not match this exam" }, { status: 400 });
+    }
+    const expected = batch.expectedScriptIds;
+    const attempts = await prisma.gradingBatchAttempt.findMany({
+      where: {
+        userId: session.userId,
+        examId: batch.examId,
+        batchId,
+        scriptId: { in: expected },
+      },
+      select: { scriptId: true, status: true, needsReview: true },
+    });
+    const terminal = attempts.filter(
+      (attempt) => attempt.status === "SUCCESS" || attempt.status === "FAILED",
+    );
+    const summary = summarizeBatchAttempts(expected.length, terminal);
+    const expired = batch.expiresAt.getTime() <= Date.now();
+    if (batch.state === "CLOSED") {
+      return NextResponse.json({ success: true, summary, deduped: true });
+    }
+    if (terminal.length < expected.length && !expired) {
       return NextResponse.json(
-        { error: "examId, batchId and scriptIds are required" },
-        { status: 400 },
+        { success: false, summary, pending: expected.length - terminal.length },
+        { status: 409 },
       );
     }
-
+    // Atomic close: only the caller that flips OPEN -> CLOSED notifies.
+    const closed = await prisma.gradingBatch.updateMany({
+      where: { id: batchId, userId: session.userId, state: "OPEN" },
+      data: { state: "CLOSED", closedAt: new Date() },
+    });
+    if (closed.count !== 1) {
+      return NextResponse.json({ success: true, summary, deduped: true });
+    }
     const exam = await prisma.exam.findFirst({
-      where: { id: examId, createdById: session.userId },
+      where: { id: batch.examId, createdById: session.userId },
       select: { id: true, title: true },
     });
-    if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
-    }
-
-    const scripts = await prisma.script.findMany({
-      where: { id: { in: scriptIds }, examId },
-      select: { id: true, studentId: true },
-    });
-    if (scripts.length !== scriptIds.length) {
-      return NextResponse.json(
-        { error: "One or more scripts do not belong to this exam" },
-        { status: 400 },
-      );
-    }
-
-    let attempts: Array<{ scriptId: string; status: string; needsReview: boolean }> = [];
-    try {
-      attempts = await prisma.gradingBatchAttempt.findMany({
-        where: {
-          userId: session.userId,
-          examId,
-          batchId,
-          scriptId: { in: scriptIds },
-        },
-        select: { scriptId: true, status: true, needsReview: true },
-      });
-    } catch (error) {
-      if (!isMissingMigrationObjectError(error)) throw error;
-      // Pre-migration preview: do not trust client counts. Report the batch
-      // as recorded only in-app/email with zero server-verified successes.
-      attempts = [];
-    }
-
-    const summary = summarizeBatchAttempts(scriptIds.length, attempts);
+    if (!exam) return NextResponse.json({ success: true, summary });
     const flaggedIds = new Set(
-      attempts
+      terminal
         .filter((attempt) => attempt.status === "SUCCESS" && attempt.needsReview)
         .map((attempt) => attempt.scriptId),
     );
-    const flagged = scripts
-      .filter((script) => flaggedIds.has(script.id))
-      .map((script) => ({
-        scriptId: script.id,
-        studentId: script.studentId || "Unknown",
-        reason: "Flagged for manual review",
-      }));
-    const firstFlaggedId = flagged[0]?.scriptId;
-    const link = firstFlaggedId
-      ? `/dashboard/results?scriptId=${firstFlaggedId}`
+    const flaggedScripts = flaggedIds.size
+      ? await prisma.script.findMany({
+          where: { id: { in: [...flaggedIds] }, examId: batch.examId },
+          select: { id: true, studentId: true },
+        })
+      : [];
+    const flagged = flaggedScripts.map((script) => ({
+      scriptId: script.id,
+      studentId: script.studentId || "Unknown",
+      reason: "Flagged for manual review",
+    }));
+    const link = flagged[0]
+      ? `/dashboard/results?scriptId=${flagged[0].scriptId}`
       : "/dashboard/results";
-
-    const notify = () =>
-      notificationService.notify({
+    after(async () => {
+      await notificationService.notify({
         userId: session.userId!,
         type: "GRADING_COMPLETE",
         title: "Batch Grading Complete",
         message: `Batch grading for ${exam.title} finished. Processed: ${summary.total}, Succeeded: ${summary.successful}, Failed: ${summary.failed}. Flagged scripts: ${summary.needsReview}.`,
         link,
-        examId,
+        examId: batch.examId,
         batchId,
-        dedupeKey: batchSummaryDedupeKey(batchId),
+        dedupeKey: `batch:${session.userId}:${batchId}:summary`,
         channels: { inApp: true, email: true, push: true },
         push: {
           eventType: "batch_summary",
@@ -103,7 +108,7 @@ export async function POST(request: NextRequest) {
           tag: `batch:${batchId}`,
         },
         metadata: {
-          examId,
+          examId: batch.examId,
           examTitle: exam.title,
           batchId,
           total: summary.total,
@@ -111,17 +116,11 @@ export async function POST(request: NextRequest) {
           failed: summary.failed,
           flagged,
         },
-      });
-
-    // The dedupe claim inside notify makes a retried summary safe. Run it
-    // after the response so push/email latency does not hold the batch UI.
-    after(async () => {
-      await notify().catch(() => {});
+      }).catch(() => {});
     });
-
     return NextResponse.json({ success: true, summary });
   } catch (error) {
-    console.error("Batch summary notification failed", {
+    console.warn("[batch] summary failed", {
       error: error instanceof Error ? error.name : "unknown",
     });
     return NextResponse.json({ error: "Failed to process" }, { status: 500 });

@@ -1,26 +1,65 @@
 import { NextRequest, NextResponse } from "next/server";
 
+/** True on Vercel Preview/Production or any production Node runtime. */
+export function isDeployedRuntime(): boolean {
+  return (
+    process.env.VERCEL_ENV === "preview" ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.NODE_ENV === "production"
+  );
+}
+
+/** Pure predicate behind requireSameOrigin, unit-tested directly. */
+export function isExactSameOrigin(input: {
+  origin: string | null;
+  host: string | null;
+  deployed: boolean;
+  fetchSite?: string | null;
+}): boolean {
+  const { origin, host, deployed, fetchSite } = input;
+  if (!origin || !host) return false;
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    return false;
+  }
+  if (url.host !== host) return false;
+  if (deployed ? url.protocol !== "https:" : url.protocol !== "https:" && url.protocol !== "http:") {
+    return false;
+  }
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
+  return true;
+}
+
 /**
- * Defence in depth for cookie-authenticated mutations. SameSite=Lax already
- * blocks ordinary cross-site POST cookies; this also rejects a present Origin
- * or Referer that does not match the request host. Requests with neither
- * header (some same-origin clients) are allowed and still need auth.
+ * Exact same-origin check for every cookie-authenticated (and every
+ * credential-accepting) mutation. Origin is required: browsers always
+ * send it on same-origin POST/PUT/PATCH/DELETE fetches. On deployed
+ * runtimes the Origin must be HTTPS and its host must equal the Host
+ * header exactly. Localhost HTTP is allowed only outside deployed
+ * runtimes.
  */
 export function requireSameOrigin(request: NextRequest): NextResponse | null {
-  const host = request.headers.get("host");
-  const origin = request.headers.get("origin");
-  const referer = request.headers.get("referer");
-  const candidate = origin || referer;
-  if (!candidate) return null;
-  try {
-    const url = new URL(candidate);
-    if (!host || url.host !== host) {
-      return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
-    }
-  } catch {
-    return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
-  }
-  return null;
+  const ok = isExactSameOrigin({
+    origin: request.headers.get("origin"),
+    host: request.headers.get("host"),
+    deployed: isDeployedRuntime(),
+    fetchSite: request.headers.get("sec-fetch-site"),
+  });
+  return ok
+    ? null
+    : NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+}
+
+/** Best-effort client IP from platform headers; bounded and shape-checked. */
+export function clientIp(request: NextRequest): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const candidate = forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+  return /^[0-9a-fA-F:.]{1,64}$/.test(candidate) ? candidate : "unknown";
 }
 
 export function truncatedUserAgent(request: NextRequest): string | undefined {
@@ -35,4 +74,20 @@ export function deviceLabelFromUserAgent(userAgent: string | undefined): string 
   if (/Macintosh|Mac OS/i.test(ua)) return "Mac";
   if (/Linux/i.test(ua)) return "Linux computer";
   return "This device";
+}
+
+/** Private, no-store cache headers for authenticated API/export responses. */
+export const PRIVATE_NO_STORE = {
+  "Cache-Control": "private, no-store, max-age=0",
+  Pragma: "no-cache",
+} as const;
+
+export function privateJson(
+  data: unknown,
+  init: { status?: number; headers?: Record<string, string> } = {},
+): NextResponse {
+  return NextResponse.json(data, {
+    status: init.status ?? 200,
+    headers: { ...PRIVATE_NO_STORE, ...(init.headers ?? {}) },
+  });
 }

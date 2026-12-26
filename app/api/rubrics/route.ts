@@ -1,26 +1,27 @@
 // app/api/rubrics/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { rubricListWhere } from '@/lib/rubric-ownership';
 
 // Validation schemas
 const createRubricSchema = z.object({
-  title: z.string().min(1, 'Title is required'),
-  description: z.string().optional(),
-  examId: z.string().optional(),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional(),
+  examId: z.string().max(64).optional(),
   isTemplate: z.boolean().optional().default(false),
   questions: z.array(z.object({
-    questionId: z.string().optional(),
-    question: z.string().min(1, 'Question text is required'),
-    maxScore: z.number().min(1, 'Max score must be greater than 0'),
+    questionId: z.string().max(32).optional(),
+    question: z.string().min(1).max(5000),
+    maxScore: z.number().int().min(1).max(1000),
     points: z.array(z.object({
-      point: z.string().min(1, 'Point text is required'),
-      weight: z.number().min(0).default(1.0),
-      maxScore: z.number().min(0),
-    })).optional().default([]),
-  })).min(1, 'At least one question is required'),
+      point: z.string().min(1).max(2000),
+      weight: z.number().min(0).max(100).default(1.0),
+      maxScore: z.number().min(0).max(1000),
+    })).max(50).optional().default([]),
+  })).min(1).max(100),
 });
 
 // GET /api/rubrics - List rubrics for the authenticated user
@@ -30,36 +31,26 @@ export async function GET(request: NextRequest) {
     if (session instanceof NextResponse) return session;
 
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '10');
+    const page = Math.min(Math.max(parseInt(searchParams.get('page') || '1') || 1, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '10') || 10, 1), 100);
     const includeTemplates = searchParams.get('templates') === 'true';
     const examId = searchParams.get('examId');
     const search = searchParams.get('search');
 
     const skip = (page - 1) * limit;
 
-    // Build where clause
-    const where: Prisma.RubricWhereInput = {};
-
-    if (includeTemplates) {
-      where.OR = [
-        { createdById: session.userId },
-        { isTemplate: true },
-      ];
-    } else {
-      where.createdById = session.userId;
-    }
-
     if (examId) {
-      where.examId = examId;
+      const exam = await prisma.exam.findFirst({
+        where: { id: examId, createdById: session.userId },
+        select: { id: true },
+      });
+      if (!exam) {
+        return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
+      }
     }
-
-    if (search) {
-      where.OR = [
-        { title: { contains: search, mode: 'insensitive' } },
-        { description: { contains: search, mode: 'insensitive' } },
-      ];
-    }
+    const where = rubricListWhere(session.userId!, {
+      includeTemplates, examId, search,
+    });
 
     const [rubrics, total] = await Promise.all([
       prisma.rubric.findMany({
@@ -81,13 +72,6 @@ export async function GET(request: NextRequest) {
               courseName: true,
             },
           },
-          createdBy: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-            },
-          },
         },
       }),
       prisma.rubric.count({ where }),
@@ -103,7 +87,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error('Error fetching rubrics:', error);
+    console.warn('[rubrics] fetch failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch rubrics' },
       { status: 500 }
@@ -113,6 +97,8 @@ export async function GET(request: NextRequest) {
 
 // POST /api/rubrics - Create a new rubric
 export async function POST(request: NextRequest) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -126,12 +112,29 @@ export async function POST(request: NextRequest) {
       0
     );
 
-    const rubric = await prisma.rubric.create({
+    if (validatedData.examId) {
+      const exam = await prisma.exam.findFirst({
+        where: { id: validatedData.examId, createdById: session.userId },
+        select: { id: true },
+      });
+      if (!exam) {
+        return NextResponse.json({ error: 'Exam not found or access denied' }, { status: 404 });
+      }
+    }
+    const rubric = await prisma.$transaction(async (tx) => {
+      if (validatedData.examId) {
+        await tx.rubric.updateMany({
+          where: { examId: validatedData.examId, isActive: true },
+          data: { isActive: false },
+        });
+      }
+      return tx.rubric.create({
       data: {
         title: validatedData.title,
         description: validatedData.description,
         totalMarks,
         isTemplate: validatedData.isTemplate,
+        isActive: Boolean(validatedData.examId),
         examId: validatedData.examId,
         createdById: session.userId!,
         questions: {
@@ -155,23 +158,17 @@ export async function POST(request: NextRequest) {
             points: true,
           },
         },
-        createdBy: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
       },
+      });
     });
 
     return NextResponse.json(rubric, { status: 201 });
   } catch (error) {
-    console.error('Error creating rubric:', error);
+    console.warn('[rubrics] create failed', { error: error instanceof Error ? error.name : 'unknown' });
     
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Validation failed', details: error.issues },
+        { error: 'Validation failed' },
         { status: 400 }
       );
     }

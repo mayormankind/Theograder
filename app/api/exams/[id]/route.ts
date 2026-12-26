@@ -2,19 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
+import { ACTIVE_RUBRIC_ORDER } from '@/lib/rubric-ownership';
+import { deleteFileFromSupabase } from '@/lib/supabase';
+import { isCanonicalScriptPath, uploadsBucket } from '@/lib/file-validation';
 import { parseExamInstruction } from '@/lib/utils/instruction-parser';
 import { withMissingColumnFallback } from '@/lib/db-compat';
 
 const updateExamSchema = z.object({
-  title: z.string().min(1, 'Title is required').optional(),
-  description: z.string().optional(),
-  courseCode: z.string().optional(),
-  courseName: z.string().optional(),
-  totalMarks: z.number().min(1, 'Total marks must be greater than 0').optional(),
-  duration: z.number().optional(),
-  examDate: z.string().optional().transform(val => val ? new Date(val) : undefined),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(2000).nullable().optional(),
+  courseCode: z.string().max(32).nullable().optional(),
+  courseName: z.string().max(200).nullable().optional(),
+  totalMarks: z.number().int().min(1).max(10000).optional(),
+  duration: z.number().int().min(1).max(1440).nullable().optional(),
+  examDate: z.string().max(64).nullable().optional().transform(val => val ? new Date(val) : undefined),
   status: z.enum(['DRAFT', 'ACTIVE', 'COMPLETED', 'ARCHIVED']).optional(),
-  examInstructions: z.string().optional(),
+  examInstructions: z.string().max(5000).nullable().optional(),
   selectionStrategy: z.enum(['BEST_SCORE', 'FIRST_N']).optional(),
 });
 
@@ -47,10 +51,11 @@ export async function GET(
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
             rubrics: {
+              where: { createdById: session.userId },
+              orderBy: [...ACTIVE_RUBRIC_ORDER],
               include: {
                 questions: {
                   include: {
@@ -86,10 +91,11 @@ export async function GET(
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
             rubrics: {
+              where: { createdById: session.userId },
+              orderBy: [...ACTIVE_RUBRIC_ORDER],
               include: {
                 questions: {
                   include: {
@@ -137,7 +143,7 @@ export async function GET(
 
     return NextResponse.json(mappedExam);
   } catch (error) {
-    console.error('Error fetching exam:', error);
+    console.warn('[exams] fetching exam failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch exam' },
       { status: 500 }
@@ -150,6 +156,8 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -203,7 +211,7 @@ export async function PATCH(
     const updatedExam = await withMissingColumnFallback(
       () =>
         prisma.exam.update({
-          where: { id: id },
+          where: { id: id, createdById: session.userId },
           data: {
             ...rest,
             ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
@@ -215,14 +223,13 @@ export async function PATCH(
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
           },
         }),
       async () => {
         const row = await prisma.exam.update({
-          where: { id: id },
+          where: { id: id, createdById: session.userId },
           data: {
             ...rest,
             ...(examInstructions !== undefined && { examInstructions: examInstructions || null }),
@@ -235,7 +242,6 @@ export async function PATCH(
               select: {
                 id: true,
                 name: true,
-                email: true,
               },
             },
           },
@@ -247,11 +253,11 @@ export async function PATCH(
 
     return NextResponse.json(updatedExam);
   } catch (error) {
-    console.error('Error updating exam:', error);
+    console.warn('[exams] updating exam failed', { error: error instanceof Error ? error.name : 'unknown' });
     
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: 'Validation failed', details: error.issues },
+        { error: 'Validation failed' },
         { status: 400 }
       );
     }
@@ -268,6 +274,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
@@ -306,27 +314,26 @@ export async function DELETE(
       );
     }
 
-    // Hard delete the exam. The delete reads the deleted row back, so it
-    // also fails on the unmigrated live DB; retry without the column.
-    // The returned row is unused.
-    await withMissingColumnFallback(
-      () =>
-        prisma.exam.delete({
-          where: { id: id },
-        }),
-      () =>
-        prisma.exam.delete({
-          where: { id: id },
-          omit: { selectionMaxScore: true },
-        }),
-      "exams.selectionMaxScore",
-    );
-
+    const scripts = await prisma.script.findMany({
+      where: { examId: id },
+      select: { filePath: true },
+    });
+    await prisma.$transaction(async (tx) => {
+      await tx.result.deleteMany({ where: { examId: id } });
+      await tx.script.deleteMany({ where: { examId: id } });
+      await tx.rubric.deleteMany({ where: { examId: id, createdById: session.userId } });
+      await tx.exam.deleteMany({ where: { id, createdById: session.userId } });
+    });
+    for (const script of scripts) {
+      if (isCanonicalScriptPath(script.filePath, session.userId!, id)) {
+        await deleteFileFromSupabase(uploadsBucket(), script.filePath).catch(() => {});
+      }
+    }
     return NextResponse.json({
       message: 'Exam deleted successfully',
     });
   } catch (error) {
-    console.error('Error deleting exam:', error);
+    console.warn('[exams] deleting exam failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to delete exam' },
       { status: 500 }

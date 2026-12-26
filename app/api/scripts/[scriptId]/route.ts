@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
+import { requireSameOrigin } from '@/lib/request-security';
 import { normalizeMatric, isValidMatric } from '@/lib/utils/matric';
 
 // GET /api/scripts/[scriptId] - Get a single script
@@ -22,18 +23,17 @@ export async function GET(
           createdById: session.userId,
         },
       },
-      include: {
-        exam: {
-          select: {
-            title: true,
-            totalMarks: true,
-          },
-        },
+      select: {
+        id: true, filename: true, originalName: true, fileSize: true,
+        mimeType: true, studentId: true, studentName: true, status: true,
+        examId: true, createdAt: true, updatedAt: true,
+        exam: { select: { title: true, totalMarks: true } },
         results: {
           orderBy: { gradedAt: 'desc' },
           take: 1,
-          include: {
-            questions: true,
+          select: {
+            id: true, totalScore: true, maxScore: true, confidence: true,
+            status: true, gradedAt: true,
           },
         },
       },
@@ -48,7 +48,7 @@ export async function GET(
 
     return NextResponse.json(script);
   } catch (error) {
-    console.error('Error fetching script:', error);
+    console.warn('[scripts] fetch failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to fetch script' },
       { status: 500 }
@@ -61,16 +61,16 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ scriptId: string }> }
 ) {
+  const originError = requireSameOrigin(request);
+  if (originError) return originError;
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
-
     const { scriptId } = await params;
-
     const body = await request.json().catch(() => ({}));
     const rawStudentId = body?.studentId;
 
-    if (typeof rawStudentId !== 'string' || rawStudentId.trim().length === 0) {
+    if (typeof rawStudentId !== 'string' || rawStudentId.trim().length === 0 || rawStudentId.length > 64) {
       return NextResponse.json(
         { error: 'A valid matric number is required' },
         { status: 400 }
@@ -114,7 +114,7 @@ export async function PATCH(
     const oldStudentId = script.studentId ?? null;
 
     const updated = await prisma.script.update({
-      where: { id: scriptId },
+      where: { id: scriptId, exam: { createdById: session.userId } },
       data: { studentId },
       select: { id: true, studentId: true },
     });
@@ -132,7 +132,7 @@ export async function PATCH(
           newValue: studentId,
         },
       },
-    }).catch((err) => console.error('Failed to log matric update:', err));
+    }).catch((err) => console.warn('[scripts] matric log failed', { error: err instanceof Error ? err.name : 'unknown' }));
 
     // A corrected matric supersedes any flag raised for this script's
     // identity: mark its SCRIPT_FLAGGED notification resolved and rewrite
@@ -152,12 +152,12 @@ export async function PATCH(
         },
       })
       .catch((err) =>
-        console.error('Failed to resolve flagged notification:', err)
+        console.warn('[scripts] notification resolve failed', { error: err instanceof Error ? err.name : 'unknown' })
       );
 
     return NextResponse.json(updated);
   } catch (error) {
-    console.error('Error updating script:', error);
+    console.warn('[scripts] update failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to update script' },
       { status: 500 }

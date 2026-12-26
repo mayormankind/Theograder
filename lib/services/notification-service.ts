@@ -4,6 +4,7 @@ import { NotificationType } from '@prisma/client';
 import { isMissingMigrationObjectError } from '@/lib/migration-compat';
 import { buildPushPayload, type PushEventType } from '@/lib/push-policy';
 import { sendPushToUser } from '@/lib/services/push-service';
+import { escapeHtml } from '@/lib/security-text';
 
 export interface CreateNotificationParams {
   userId: string;
@@ -82,7 +83,7 @@ class NotificationService {
       }
 
       if (!user) {
-        console.error(`[NotificationService] User ${userId} not found.`);
+        console.error('[NotificationService] User not found.');
         return { inAppSaved, emailSent, pushSent };
       }
 
@@ -223,10 +224,10 @@ class NotificationService {
                 <div style="background:#0f1f3d;padding:16px 20px;border-radius:8px;color:white;margin-bottom:20px;">
                   <h2 style="margin:0;font-size:18px;">TheoGrader Notification</h2>
                 </div>
-                <p style="font-size:15px;color:#334155;line-height:1.5;">Hi ${name},</p>
+                <p style="font-size:15px;color:#334155;line-height:1.5;">Hi ${escapeHtml(name)},</p>
                 <p style="font-size:14px;color:#334155;line-height:1.5;font-weight:bold;">${title}</p>
                 <p style="font-size:14px;color:#475569;line-height:1.5;background:white;padding:16px;border-radius:8px;border:1px solid #e2e8f0;">
-                  ${message}
+                  ${escapeHtml(message)}
                 </p>
                 <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;">
                 <p style="font-size:12px;color:#94a3b8;text-align:center;margin:0;">
@@ -237,7 +238,7 @@ class NotificationService {
           });
       }
     } catch (err) {
-      console.error('[NotificationService] Email dispatch fail:', err);
+      console.error('[NotificationService] Email dispatch failed', { error: err instanceof Error ? err.name : 'unknown' });
     }
     return false;
   }

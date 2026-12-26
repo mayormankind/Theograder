@@ -17,13 +17,14 @@ export async function POST(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { title } = await request.json();
+    const body = await request.json().catch(() => ({}));
+    const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '';
     const { id } = await params;
 
     const originalRubric = await prisma.rubric.findFirst({
       where: {
         id: id,
-        createdById: userId,
+        OR: [{ createdById: userId }, { isTemplate: true }],
       },
       include: {
         questions: {
@@ -44,7 +45,10 @@ export async function POST(
         description: originalRubric.description,
         totalMarks: originalRubric.totalMarks,
         createdById: userId,
-        examId: originalRubric.examId,
+        // A copy never steals the exam's active-rubric slot.
+        examId: null,
+        isActive: false,
+        isTemplate: false,
         questions: {
           create: originalRubric.questions.map((q: { questionId: string; question: string; maxScore: number; points: { point: string; weight: number; maxScore: number }[] }) => ({
             questionId: q.questionId,
@@ -71,7 +75,7 @@ export async function POST(
 
     return NextResponse.json(duplicatedRubric, { status: 201 });
   } catch (error) {
-    console.error('Error duplicating rubric:', error);
+    console.warn('[rubrics] duplicate failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json(
       { error: 'Failed to duplicate rubric' },
       { status: 500 }

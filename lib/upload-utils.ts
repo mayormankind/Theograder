@@ -1,63 +1,55 @@
 import { prisma } from '@/lib/prisma';
 import { matchRosterMatric } from '@/lib/utils/roster-match';
+import { aiFetch, readAiJson } from '@/lib/ai-service';
 
 /**
- * Fire-and-forget helper: calls the AI service to extract a student's
- * matric number from an uploaded script, then persists the result.
- *
- * Extracted here from both /api/upload/route.ts and /api/upload/confirm/route.ts
- * to keep the logic in one place.
- *
- * Options:
- * - roster: an optional class list of expected matric numbers. When
- *   supplied, the extracted matric is fuzzy-matched against it and the
- *   roster spelling wins when it matches exactly or within 2 edits, which
- *   corrects OCR slips against a known-good list. No roster is plumbed
- *   through the upload flow today (there is no class-list upload UI), so
- *   callers omit it and extraction behaves as before; a future class-list
- *   upload only needs to pass its list here.
+ * Fire-and-forget identity extraction. The verified file bytes are
+ * sent to the AI service as multipart form data, server-side with
+ * the shared secret; no signed URL is shared and the AI URL/secret
+ * never reach the browser. Response contract is exactly
+ * { matric, confidence }. Extracted matric values are not logged.
+ * 429/504 are retryable later (left for a later pass); 401/503 are
+ * configuration errors and are not retried.
  */
 export async function extractAndSaveIdentity(
   scriptId: string,
-  fileUrl: string,
-  aiServiceUrl: string,
+  file: { bytes: Uint8Array; mimeType: string; filename?: string },
   options?: { roster?: string[] },
 ): Promise<void> {
   try {
-    const response = await fetch(`${aiServiceUrl}/extract-identity`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: fileUrl }),
-    });
-
-    if (!response.ok) return;
-
-    const data = await response.json();
-
-    if (data.matric && data.matric !== 'UNKNOWN') {
+    const formData = new FormData();
+    formData.append(
+      'file',
+      new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }),
+      file.filename ?? 'script-upload',
+    );
+    const response = await aiFetch(
+      '/extract-identity',
+      { method: 'POST', body: formData },
+      60_000,
+    );
+    if (!response.ok) {
+      console.warn('[identity] extraction unavailable', { status: response.status });
+      return;
+    }
+    const data = await readAiJson<{ matric?: string; confidence?: number }>(
+      response, 100_000,
+    );
+    if (data.matric && data.matric !== 'UNKNOWN' && data.matric.length <= 64) {
       let studentId: string = data.matric;
-
       if (options?.roster && options.roster.length > 0) {
         const rosterHit = matchRosterMatric(data.matric, options.roster);
-        if (rosterHit) {
-          console.log(
-            `[Identity] Roster match for script ${scriptId}:`,
-            `${data.matric} -> ${rosterHit.match}`,
-            `(confidence ${rosterHit.confidence.toFixed(2)})`,
-          );
-          studentId = rosterHit.match;
-        }
+        if (rosterHit) studentId = rosterHit.match;
       }
-
       await prisma.script.update({
         where: { id: scriptId },
-        data: {
-          studentId,
-        },
+        data: { studentId },
+        select: { id: true },
       });
-      console.log(`[Identity] Extracted for script ${scriptId}:`, studentId);
     }
-  } catch (err) {
-    console.error('[Identity] extractAndSaveIdentity error:', err);
+  } catch (error) {
+    console.warn('[identity] extraction failed', {
+      error: error instanceof Error ? error.name : 'unknown',
+    });
   }
 }

@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin, truncatedUserAgent } from "@/lib/request-security";
 import { isAllowedPushEndpoint, validatePushSubscriptionInput } from "@/lib/push-policy";
-import { getPushConfig, upsertPushSubscription } from "@/lib/services/push-service";
+import { getPushConfig, PushCapError, PushOwnershipError, upsertPushSubscription } from "@/lib/services/push-service";
+import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 
 export const runtime = "nodejs";
@@ -21,12 +22,31 @@ export async function POST(request: NextRequest) {
   const session = await requireAuth(request);
   if (session instanceof NextResponse) return session;
   if (!getPushConfig().configured) return unavailable();
+  const limited = await consumeRateLimit({
+    action: "push-subscribe", identifiers: [`user:${session.userId}`],
+    limit: 30, windowSeconds: 60 * 60,
+  });
+  if (!limited.allowed) return rateLimitedResponse(limited);
   const body = await request.json().catch(() => null);
   const validated = validatePushSubscriptionInput(body);
   if (!validated) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
   }
   try {
+    // Background sync never re-enables or reassigns: preference must
+    // already be on unless this is an explicit enable action.
+    if (body?.enable !== true) {
+      const user = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { pushNotif: true },
+      });
+      if (!user?.pushNotif) {
+        return NextResponse.json(
+          { error: "Push notifications are not enabled for this account." },
+          { status: 409 },
+        );
+      }
+    }
     const subscription = await upsertPushSubscription({
       userId: session.userId!,
       endpoint: validated.endpoint,
@@ -40,6 +60,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ subscribed: true, subscriptionId: subscription.id });
   } catch (error) {
     if (isMissingMigrationObjectError(error)) return unavailable();
+    if (error instanceof PushOwnershipError) {
+      return NextResponse.json(
+        { error: "This device is registered to another account. Enable notifications explicitly to move it." },
+        { status: 409 },
+      );
+    }
+    if (error instanceof PushCapError) {
+      return NextResponse.json(
+        { error: "Too many devices registered for notifications." },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: "Failed to save push subscription" }, { status: 500 });
   }
 }

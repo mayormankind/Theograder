@@ -120,7 +120,14 @@ function safePushUrl(value) {
     if (url.origin !== self.location.origin || !PUSH_ALLOWED_PATHS.has(url.pathname)) {
       return "/dashboard";
     }
-    return `${url.pathname}${url.search}`;
+    const clean = new URLSearchParams();
+    for (const [key, value] of url.searchParams.entries()) {
+      if (!["scriptId", "examId", "tab"].includes(key)) return url.pathname;
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) return url.pathname;
+      clean.set(key, value);
+    }
+    const query = clean.toString();
+    return query ? `${url.pathname}?${query}` : url.pathname;
   } catch {
     return "/dashboard";
   }
@@ -144,7 +151,7 @@ self.addEventListener("push", (event) => {
   const url = safePushUrl(payload.url);
   const tag =
     typeof payload.tag === "string" && payload.tag.trim()
-      ? payload.tag.slice(0, 120)
+      ? payload.tag.replace(/[^A-Za-z0-9:_-]/g, "-").slice(0, 120)
       : "theograder-update";
   event.waitUntil(
     self.registration.showNotification(title, {

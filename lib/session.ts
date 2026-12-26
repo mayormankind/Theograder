@@ -19,6 +19,7 @@ import {
   resolveSessionPassword,
   type SessionData,
 } from "@/lib/session-cookie";
+import { clearLogoutCleanupCookie } from "@/lib/logout-cleanup";
 
 export {
   clearSessionCookie,
@@ -105,9 +106,15 @@ export async function requireAuth(
   try {
     const validated = await validateServerSession(session);
     if (!validated) {
-      const response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      clearSessionCookie(response);
-      return response;
+      // Round 8: do NOT clear a validly sealed cookie here. The
+      // server session is revoked/expired so this still 401s every
+      // normal API, but clearing it on an intervening dashboard
+      // poll destroyed the identity a pending logout retry needs
+      // to delete the actual push row. The sealed payload alone
+      // authorises nothing except that logout cleanup path (and
+      // the dedicated cleanup cookie is the primary retry
+      // identity); it dies with its seal expiry or on logout/login.
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     return validated;
   } catch (error) {
@@ -321,5 +328,8 @@ export async function createAuthResponse(
 ): Promise<NextResponse> {
   const response = NextResponse.json(responseData || { success: true }, { status });
   await createAuthenticatedSession(request, response, data, options);
+  // A fresh sign-in supersedes any pending logout cleanup left on
+  // this browser; it must not outlive into the new session.
+  clearLogoutCleanupCookie(response);
   return response;
 }

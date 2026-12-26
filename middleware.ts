@@ -230,6 +230,13 @@ export default async function middleware(request: NextRequest) {
     // Direct upload accepts 40MB total (app/api/upload); the
     // multipart cap must cover that plus form overhead, or
     // legitimate multi-file uploads die here at 22MB.
+    // Documented low (round 8): this is a Content-Length check
+    // only. A chunked/absent-length body bypasses it, so the real
+    // bounds are downstream: the upload route re-checks multipart
+    // length (41MB), buffers formData up to that cap, enforces the
+    // 40MB total and per-file caps, and the platform request-size
+    // limit applies before either. Raising this cap further would
+    // not raise any downstream limit.
     const bodyCap = contentType.includes('multipart/form-data')
       ? 42 * 1024 * 1024
       : 1024 * 1024;

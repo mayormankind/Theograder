@@ -102,13 +102,12 @@ describe("segment include_warnings contract", () => {
     expect(reviewFlagFor(flags, "Q1").needsReview).toBe(true);
   });
 
-  test("bare dict stays backward compatible; grade warnings accept null question", () => {
+  test("bare dict is fail-safe needs-review (round 8); grade warnings accept null question", () => {
     const bare = parseAiResponse(segmentResponseSchema, { "1": "answer" });
-    expect(normalizeSegmentResponse(bare!)).toEqual({
-      segments: { "1": "answer" },
-      segmentationWarnings: [],
-      needsReview: false,
-    });
+    const normalizedBare = normalizeSegmentResponse(bare!);
+    expect(normalizedBare.segments).toEqual({ "1": "answer" });
+    expect(normalizedBare.needsReview).toBe(true);
+    expect(normalizedBare.segmentationWarnings).toHaveLength(1);
     const grade = parseAiResponse(gradeResponseSchema, {
       questions: [{ question: "Q1", score: 5 }],
       segmentation_warnings: [
@@ -121,7 +120,7 @@ describe("segment include_warnings contract", () => {
   });
 });
 
-describe("logout both endpoints + retained cleanup identity", () => {
+describe("logout both endpoints + cleanup identity", () => {
   test("distinct current and stored endpoints are both sent, then confirmed", async () => {
     const calls: unknown[] = [];
     let cleared = 0;
@@ -167,8 +166,8 @@ describe("logout both endpoints + retained cleanup identity", () => {
       clearStoredEndpoint: () => { cleared += 1; },
     });
     expect(response.ok).toBe(false);
-    // Only the pending call happened: server retained the cookie,
-    // so retry can delete the actual row under the sealed identity.
+    // Only the pending call happened: server set the bounded
+    // cleanup cookie, so retry can delete the actual row.
     expect(calls).toEqual([
       {
         pushEndpoints: ["https://push.example/current", "https://push.example/stale"],
@@ -199,12 +198,13 @@ describe("logout both endpoints + retained cleanup identity", () => {
     expect(cleared).toBe(0);
   });
 
-  test("server deletes every endpoint and clears cookie only when not pending", () => {
+  test("server deletes every endpoint; pending sets cleanup cookie, confirm clears both", () => {
     const source = read("app/api/auth/logout/route.ts");
     expect(source).toContain("body?.pushEndpoints");
     expect(source).toContain("for (const endpoint of endpoints)");
     expect(source).toContain("browserCleanupPending");
-    expect(source).toContain("if (!browserCleanupPending) clearSessionCookie(response)");
+    expect(source).toContain("applyLogoutCookies");
+    expect(source).toContain("getLogoutCleanupIdentity(request)");
   });
 });
 

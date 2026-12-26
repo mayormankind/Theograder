@@ -53,7 +53,10 @@ export type SegmentationWarning = z.infer<typeof segmentationWarningSchema>;
 
 // /segment contract (AI 19f54ec): include_warnings:true returns
 // {segments, segmentation_warnings, needs_review}; the bare
-// {label: answer} dict remains accepted for older services.
+// {label: answer} dict remains accepted for older services, but
+// round 8 treats it as fail-safe needs-review (below): a bare dict
+// carries no warning channel, so excess/merged headings would be
+// silently invisible if it were trusted as clean.
 export const segmentResponseSchema = z.union([
   z.object({
     segments: segmentMapSchema,
@@ -85,8 +88,15 @@ export function normalizeSegmentResponse(value: SegmentResponse): {
   }
   return {
     segments: value as Record<string, string>,
-    segmentationWarnings: [],
-    needsReview: false,
+    segmentationWarnings: [
+      {
+        code: "segmentation_warnings_unavailable",
+        question: null,
+        reason:
+          "Segmentation warnings were unavailable for this script; check each answer against the original script.",
+      },
+    ],
+    needsReview: true,
   };
 }
 

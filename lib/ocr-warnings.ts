@@ -41,8 +41,11 @@ export function canonicalOcrWarning(input: {
   code?: unknown;
   page?: unknown;
 }): CanonicalOcrWarning {
+  // Object.hasOwn, not `in`: prototype keys such as "toString" or
+  // "constructor" must canonicalise to ocr_low_quality, never pass
+  // through as a code the AI service would reject (or worse, echo).
   const code =
-    typeof input.code === "string" && input.code in REASON_TEMPLATES
+    typeof input.code === "string" && Object.hasOwn(REASON_TEMPLATES, input.code)
       ? input.code
       : "ocr_low_quality";
   const page = canonicalPage(input.page);
@@ -78,6 +81,17 @@ export function parsePersistedOcrWarnings(
   value: unknown,
 ): CanonicalOcrWarning[] | null {
   if (!Array.isArray(value)) return null;
+  // A persisted array containing non-object entries is malformed
+  // state, not known-clean: canonicalising would silently drop
+  // them and could parse as [] (clean). Treat as unknown so the
+  // caller re-OCRs once instead of grading cached text as clean.
+  if (
+    value.some(
+      (entry) => !entry || typeof entry !== "object" || Array.isArray(entry),
+    )
+  ) {
+    return null;
+  }
   return canonicalOcrWarnings(value);
 }
 

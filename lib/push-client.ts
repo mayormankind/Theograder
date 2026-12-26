@@ -237,10 +237,12 @@ export interface LogoutFetchOptions {
   pushEndpoints: string[];
   /**
    * True while browser cleanup is not yet confirmed (subscription
-   * unread or not yet unsubscribed): the server revokes and
-   * deletes both owned rows but must NOT clear the sealed cookie,
-   * so a retry still carries the identity needed to delete the
-   * actual row. False is the confirm call that clears it.
+   * unread or not yet unsubscribed): the server revokes, deletes
+   * both owned rows, clears the session cookie and sets a bounded
+   * dedicated cleanup cookie, so a retry still carries the
+   * identity needed to delete the actual row even if dashboard
+   * polling 401s in between. False is the confirm call that
+   * clears both cookies.
    */
   browserCleanupPending: boolean;
 }
@@ -263,11 +265,12 @@ function cleanupIncomplete(code: string, error: string): Response {
  * Logout cleanup ordering (rounds 5-7): BOTH the current browser
  * endpoint and any distinct stored endpoint are sent, so a stale
  * stored endpoint can never shadow the actual subscription row.
- * While browser cleanup is unconfirmed the server is told to
- * retain the sealed cookie (browserCleanupPending): revocation
- * and row deletion happen, but the identity a retry needs is not
- * destroyed. Only after unsubscribe succeeds (or there is provably
- * no subscription) does a confirm call clear the cookie and the
+ * While browser cleanup is unconfirmed the server is told
+ * cleanup is pending (browserCleanupPending): revocation and row
+ * deletion happen, the session cookie is cleared, and a bounded
+ * cleanup-only cookie retains the identity a retry needs. Only
+ * after unsubscribe succeeds (or there is provably no
+ * subscription) does a confirm call clear the cookies and the
  * stored endpoint. Any failure preserves the stored endpoint and
  * surfaces a retryable incomplete state, so the still-live
  * browser subscription cannot silently sync to the next account
@@ -323,8 +326,8 @@ export async function performLogoutCleanup(
     );
   }
   // Browser cleanup confirmed: second call deletes both rows again
-  // (idempotent) under the retained sealed identity and clears
-  // the cookie. A failure here preserves evidence for retry.
+  // (idempotent) under the retained cleanup identity and clears
+  // both cookies. A failure here preserves evidence for retry.
   let confirm: Response;
   try {
     confirm = await deps.fetchLogout({

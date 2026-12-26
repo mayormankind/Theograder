@@ -187,7 +187,38 @@ SELECT schemaname, tablename, policyname, roles FROM pg_policies
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
 
-## 8. Round-2 / round-3 / round-4 / round-5 / round-6 / round-7 notes
+## 8. Round-2 to round-8 notes (round 8 = final code round)
+
+- Round 8: pending logout no longer relies on retaining the
+  sealed session cookie, which dashboard notification polling
+  (401 on the revoked session) cleared before a retry, stranding
+  the actual push row. Pending/failed logout clears the session
+  cookie and sets a dedicated sealed cleanup cookie (15 minutes,
+  httpOnly, __Host- on deployed runtimes) accepted only by the
+  logout route, only to confirm that session is revoked and
+  delete push rows owned by that user; it cannot authenticate
+  any normal API, a fresh sign-in clears it, and the confirm call
+  clears both cookies. requireAuth also no longer clears a
+  validly sealed cookie on a revoked/expired server session
+  (still 401 everywhere), and TopNavbar stops polling on 401 or
+  a logged-out-but-cleanup-pending response. OCR warning codes
+  canonicalise via Object.hasOwn (toString/constructor become
+  ocr_low_quality); a persisted warning array containing
+  non-objects is unknown state (re-OCR), never known-clean; a
+  bare-dict /segment response is fail-safe whole-script
+  needs-review instead of trusted clean.
+- Remaining documented lows (not chased in the final code round):
+  a shaped /segment response that omits segmentation_warnings
+  despite include_warnings is still trusted as no-warnings;
+  middleware's 42MB multipart cap is a Content-Length check only
+  (chunked bodies are bounded downstream by the upload route's
+  41MB multipart check, 40MB total/per-file caps, formData
+  buffering up to that cap, and the platform request limit);
+  if the 15-minute cleanup cookie expires before a retry, or no
+  identity cookie exists at all, an owned push row cannot be
+  proven and is left to expired-endpoint cleanup rather than
+  deleted on endpoint knowledge alone.
+
 
 - Round 7: canonical OCR warnings persist on the script beside
   `extractedText` (round-7 migration, migration-before-code);

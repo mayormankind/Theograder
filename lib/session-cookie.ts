@@ -21,7 +21,7 @@ export interface SessionData {
   authMethod?: AuthMethod;
 }
 
-const sessionPassword =
+export const sessionPassword =
   process.env.SESSION_PASSWORD ||
   "complex_password_at_least_32_characters_long_for_dev";
 

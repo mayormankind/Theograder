@@ -14,6 +14,7 @@ import {
   cookieBase,
   getSessionData,
   sessionOptions,
+  sessionPassword,
   type SessionData,
 } from "@/lib/session-cookie";
 
@@ -22,6 +23,7 @@ export {
   getSession,
   getSessionData,
   sessionOptions,
+  sessionPassword,
   type SessionData,
 } from "@/lib/session-cookie";
 

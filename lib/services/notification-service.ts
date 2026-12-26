@@ -1,10 +1,17 @@
-import { prisma } from '@/lib/prisma';
-import { emailService } from '@/lib/services/email-service';
-import { NotificationType } from '@prisma/client';
-import { isMissingMigrationObjectError } from '@/lib/migration-compat';
-import { buildPushPayload, type PushEventType } from '@/lib/push-policy';
-import { sendPushToUser } from '@/lib/services/push-service';
-import { escapeHtml } from '@/lib/security-text';
+import crypto from "crypto";
+import { prisma } from "@/lib/prisma";
+import { emailService } from "@/lib/services/email-service";
+import { NotificationType, type Prisma } from "@prisma/client";
+import { isMissingMigrationObjectError } from "@/lib/migration-compat";
+import { buildPushPayload, type PushEventType } from "@/lib/push-policy";
+import { sendPushToUser } from "@/lib/services/push-service";
+import { escapeHtml } from "@/lib/security-text";
+import {
+  MAX_CHANNEL_ATTEMPTS,
+  retryDelayMs,
+  statusAfterFailure,
+  type OutboxChannel,
+} from "@/lib/outbox-policy";
 
 export interface CreateNotificationParams {
   userId: string;
@@ -13,11 +20,6 @@ export interface CreateNotificationParams {
   message: string;
   link?: string;
   metadata?: Record<string, unknown>;
-  /**
-   * Dedupe key: when set (or present as metadata.scriptId), a notification
-   * of the same type for the same script updates the existing row instead of
-   * inserting a duplicate (e.g. re-grading must not re-fire SCRIPT_FLAGGED).
-   */
   scriptId?: string;
   examId?: string;
   batchId?: string;
@@ -33,18 +35,18 @@ export interface CreateNotificationParams {
 }
 
 function metadataScriptId(metadata: unknown): string | undefined {
-  if (!metadata || typeof metadata !== 'object') return undefined;
+  if (!metadata || typeof metadata !== "object") return undefined;
   const scriptId = (metadata as Record<string, unknown>).scriptId;
-  return typeof scriptId === 'string' && scriptId.length > 0 ? scriptId : undefined;
+  return typeof scriptId === "string" && scriptId.length > 0 ? scriptId : undefined;
 }
 
 function parseStoredMetadata(raw: unknown): Record<string, unknown> | null {
   if (!raw) return null;
-  if (typeof raw === 'object') return raw as Record<string, unknown>;
-  if (typeof raw === 'string') {
+  if (typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
     try {
       const parsed: unknown = JSON.parse(raw);
-      return parsed && typeof parsed === 'object'
+      return parsed && typeof parsed === "object"
         ? (parsed as Record<string, unknown>)
         : null;
     } catch {
@@ -54,148 +56,332 @@ function parseStoredMetadata(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
+const CHANNEL_FIELDS = {
+  inApp: { status: "inAppStatus", attempts: "inAppAttempts" },
+  email: { status: "emailStatus", attempts: "emailAttempts" },
+  push: { status: "pushStatus", attempts: "pushAttempts" },
+} as const;
+
+function outboxData(params: CreateNotificationParams, dedupeKey: string) {
+  const dedupeScriptId = params.scriptId ?? metadataScriptId(params.metadata);
+  return {
+    userId: params.userId,
+    dedupeKey,
+    type: params.type,
+    title: params.title,
+    message: params.message,
+    link: params.link,
+    metadata: {
+      ...(params.metadata ?? {}),
+      ...(dedupeScriptId ? { scriptId: dedupeScriptId } : {}),
+      dedupeKey,
+    } as Prisma.InputJsonValue,
+    pushPayload: params.push
+      ? (buildPushPayload(params.push) as unknown as Prisma.InputJsonValue)
+      : undefined,
+    scriptId: dedupeScriptId,
+    examId: params.examId,
+    batchId: params.batchId,
+    inAppStatus: params.channels?.inApp === false ? "SKIPPED" : "PENDING",
+    emailStatus: params.channels?.email === false ? "SKIPPED" : "PENDING",
+    pushStatus:
+      params.channels?.push === false || !params.push ? "SKIPPED" : "PENDING",
+  };
+}
+
+/**
+ * Enqueue inside the caller's transaction (batch close): the batch
+ * state flip and the notification claim commit together, so a crash
+ * can neither close a batch without its summary nor duplicate it.
+ */
+export async function enqueueNotification(
+  tx: Prisma.TransactionClient,
+  params: CreateNotificationParams & { dedupeKey: string },
+): Promise<string> {
+  const row = await tx.notificationOutbox.upsert({
+    where: { userId_dedupeKey: { userId: params.userId, dedupeKey: params.dedupeKey } },
+    create: outboxData(params, params.dedupeKey),
+    update: {},
+    select: { id: true },
+  });
+  return row.id;
+}
+
 class NotificationService {
-  /**
-   * Primary interface to dispatch a notification. Checks database preferences
-   * to decide whether to send an email, save an in-app database record, or both.
-   */
-  async notify(params: CreateNotificationParams): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
-    const { userId, type, title, message, link, metadata } = params;
-    let inAppSaved = false;
-    let emailSent = false;
-    let pushSent = 0;
-
+  async notify(
+    params: CreateNotificationParams,
+  ): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
+    const dedupeKey = params.dedupeKey ?? `event:${crypto.randomUUID()}`;
     try {
-      // 1. Fetch user notifications configuration
-      let user;
-      try {
-        user = await prisma.user.findUnique({
-          where: { id: userId },
-          select: { email: true, name: true, emailNotif: true, systemNotif: true, pushNotif: true }
-        });
-      } catch (error) {
-        if (!isMissingMigrationObjectError(error)) throw error;
-        const fallback = await prisma.user.findUnique({
-          where: { id: userId },
-          select: { email: true, name: true, emailNotif: true, systemNotif: true }
-        });
-        user = fallback ? { ...fallback, pushNotif: false } : null;
-      }
-
-      if (!user) {
-        console.error('[NotificationService] User not found.');
-        return { inAppSaved, emailSent, pushSent };
-      }
-
-      // Dedupe key: prefer the explicit scriptId, fall back to metadata.scriptId
-      // (existing callers such as the script grading flow pass it in metadata).
-      const dedupeScriptId = params.scriptId ?? metadataScriptId(metadata);
-      const storedMetadata = {
-        ...(metadata ?? {}),
-        ...(dedupeScriptId ? { scriptId: dedupeScriptId } : {}),
-        ...(params.dedupeKey ? { dedupeKey: params.dedupeKey } : {}),
-      };
-
-      // Claim the durable dedupe key before any channel fires. This makes
-      // a retried batch summary or a cooled-down failure safe across
-      // in-app, email and push together.
-      if (params.dedupeKey && params.push) {
-        const claim = await sendPushToUser({
-          userId,
-          payload: buildPushPayload(params.push),
-          dedupeKey: params.dedupeKey,
-          scriptId: params.scriptId,
-          examId: params.examId,
-          batchId: params.batchId,
-          claimOnly: !(params.channels?.push && user.pushNotif),
-        });
-        pushSent = claim.sent;
-        if (claim.deduped || claim.coolingDown) {
-          return { inAppSaved, emailSent, pushSent };
-        }
-      }
-
-      // 2. If system (In-App) notifications are enabled, create database log
-      if (user.systemNotif && params.channels?.inApp !== false) {
-        if (dedupeScriptId) {
-          // Upsert by (scriptId, type): re-grading the same script refreshes
-          // the existing notification instead of inserting a duplicate row.
-          const existing = await prisma.notification.findMany({
-            where: { userId, type },
-            orderBy: { createdAt: 'desc' },
-            take: 20,
-            select: { id: true, metadata: true },
-          });
-          const duplicate = existing.find(
-            (n) => metadataScriptId(parseStoredMetadata(n.metadata)) === dedupeScriptId
-          );
-
-          if (duplicate) {
-            await prisma.notification.update({
-              where: { id: duplicate.id },
-              data: {
-                title,
-                message,
-                link,
-                metadata: JSON.stringify(storedMetadata),
-                read: false,
-              },
-            });
-            inAppSaved = true;
-          }
-        }
-
-        if (!inAppSaved) {
-          await prisma.notification.create({
-            data: {
-              userId,
-              type,
-              title,
-              message,
-              link,
-              metadata: Object.keys(storedMetadata).length > 0
-                ? JSON.stringify(storedMetadata)
-                : undefined,
-            },
-          });
-          inAppSaved = true;
-        }
-      }
-
-      // 3. If email notifications are enabled, dispatch relevant email templates
-      if (user.emailNotif && params.channels?.email !== false) {
-        emailSent = await this.dispatchEmail(user.email, user.name, type, title, message, metadata);
-      }
-
-      if (!params.dedupeKey && params.channels?.push && params.push && user.pushNotif) {
-        const result = await sendPushToUser({
-          userId,
-          payload: buildPushPayload(params.push),
-          scriptId: params.scriptId,
-          examId: params.examId,
-          batchId: params.batchId,
-        });
-        pushSent = result.sent;
-      }
-    } catch (error) {
-      console.error('[NotificationService] Error executing dispatch:', {
-        error: error instanceof Error ? error.name : 'unknown',
+      const row = await prisma.notificationOutbox.upsert({
+        where: { userId_dedupeKey: { userId: params.userId, dedupeKey } },
+        create: outboxData(params, dedupeKey),
+        update: {},
+        select: { id: true },
       });
+      return await this.dispatchOutbox(row.id);
+    } catch (error) {
+      if (isMissingMigrationObjectError(error)) {
+        // Pre-migration fallback: direct dispatch preserves today's
+        // behaviour until the outbox table exists. Batch summaries do
+        // not use this path; their close transaction fails closed.
+        console.warn("[NotificationService] outbox unavailable, direct dispatch");
+        return this.directDispatch(params, dedupeKey);
+      }
+      console.error("[NotificationService] enqueue failed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return { inAppSaved: false, emailSent: false, pushSent: 0 };
     }
+  }
 
-    return { inAppSaved, emailSent, pushSent };
+  async dispatchByDedupe(
+    userId: string,
+    dedupeKey: string,
+  ): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
+    const row = await prisma.notificationOutbox.findUnique({
+      where: { userId_dedupeKey: { userId, dedupeKey } },
+      select: { id: true },
+    });
+    if (!row) return { inAppSaved: false, emailSent: false, pushSent: 0 };
+    return this.dispatchOutbox(row.id);
   }
 
   /**
-   * Internal router to format emails based on notification type.
+   * Dispatch every claimable channel of one outbox row. Each channel
+   * is claimed atomically (stale claims recoverable), sent once, and
+   * marked SENT/SKIPPED/FAILED independently.
    */
+  async dispatchOutbox(
+    outboxId: string,
+  ): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
+    const result = { inAppSaved: false, emailSent: false, pushSent: 0 };
+    const row = await prisma.notificationOutbox.findUnique({ where: { id: outboxId } });
+    if (!row) return result;
+    const user = await prisma.user.findUnique({
+      where: { id: row.userId },
+      select: { email: true, name: true, emailNotif: true, systemNotif: true, pushNotif: true },
+    }).catch(async (error) => {
+      if (!isMissingMigrationObjectError(error)) throw error;
+      const fallback = await prisma.user.findUnique({
+        where: { id: row.userId },
+        select: { email: true, name: true, emailNotif: true, systemNotif: true },
+      });
+      return fallback ? { ...fallback, pushNotif: false } : null;
+    });
+    if (!user) return result;
+    const metadata = parseStoredMetadata(row.metadata) ?? {};
+
+    for (const channel of ["inApp", "email", "push"] as OutboxChannel[]) {
+      const claimed = await this.claimChannel(row.id, channel);
+      if (!claimed) continue;
+      try {
+        if (channel === "inApp") {
+          if (!user.systemNotif) {
+            await this.finishChannel(row.id, channel, "SKIPPED");
+            continue;
+          }
+          await this.saveInApp(row, metadata);
+          result.inAppSaved = true;
+          await this.finishChannel(row.id, channel, "SENT");
+        } else if (channel === "email") {
+          if (!user.emailNotif) {
+            await this.finishChannel(row.id, channel, "SKIPPED");
+            continue;
+          }
+          const sent = await this.dispatchEmail(
+            user.email, user.name, row.type as NotificationType,
+            row.title, row.message, metadata,
+          );
+          if (!sent) throw new Error("EMAIL_FAILED");
+          result.emailSent = true;
+          await this.finishChannel(row.id, channel, "SENT");
+        } else {
+          const pushPayload = parseStoredMetadata(row.pushPayload);
+          if (!user.pushNotif || !pushPayload) {
+            await this.finishChannel(row.id, channel, "SKIPPED");
+            continue;
+          }
+          const pushResult = await sendPushToUser({
+            userId: row.userId,
+            payload: pushPayload as never,
+            dedupeKey: row.dedupeKey,
+            scriptId: row.scriptId ?? undefined,
+            examId: row.examId ?? undefined,
+            batchId: row.batchId ?? undefined,
+          });
+          result.pushSent = pushResult.sent;
+          if (
+            (pushResult.sent > 0 && pushResult.failed === 0) ||
+            (pushResult.deduped && !pushResult.inProgress)
+          ) {
+            await this.finishChannel(row.id, channel, "SENT");
+          } else {
+            // No device / unavailable / in progress: retryable, never
+            // silently suppressed.
+            throw new Error("PUSH_NOT_DELIVERED");
+          }
+        }
+      } catch (error) {
+        await this.failChannel(row.id, channel, claimed.attempts, error);
+      }
+    }
+    return result;
+  }
+
+  private async claimChannel(
+    outboxId: string,
+    channel: OutboxChannel,
+  ): Promise<{ attempts: number } | null> {
+    const fields = CHANNEL_FIELDS[channel];
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 5 * 60 * 1000);
+    const token = crypto.randomUUID();
+    const claimed = await prisma.notificationOutbox.updateMany({
+      where: {
+        id: outboxId,
+        [fields.attempts]: { lt: MAX_CHANNEL_ATTEMPTS },
+        OR: [
+          { [fields.status]: "PENDING" },
+          {
+            [fields.status]: "FAILED",
+            OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+          },
+          { [fields.status]: "CLAIMED", claimedAt: { lt: staleBefore } },
+        ],
+      },
+      data: {
+        [fields.status]: "CLAIMED",
+        [fields.attempts]: { increment: 1 },
+        claimToken: token,
+        claimedAt: now,
+      },
+    });
+    if (claimed.count !== 1) return null;
+    const row = await prisma.notificationOutbox.findUnique({
+      where: { id: outboxId },
+      select: { inAppAttempts: true, emailAttempts: true, pushAttempts: true },
+    });
+    return { attempts: row ? row[fields.attempts] : 1 };
+  }
+
+  private async finishChannel(
+    outboxId: string,
+    channel: OutboxChannel,
+    status: "SENT" | "SKIPPED",
+  ): Promise<void> {
+    const fields = CHANNEL_FIELDS[channel];
+    await prisma.notificationOutbox.updateMany({
+      where: { id: outboxId, [fields.status]: "CLAIMED" },
+      data: { [fields.status]: status, nextAttemptAt: null, lastError: null },
+    });
+  }
+
+  private async failChannel(
+    outboxId: string,
+    channel: OutboxChannel,
+    attempts: number,
+    error: unknown,
+  ): Promise<void> {
+    const fields = CHANNEL_FIELDS[channel];
+    const status = statusAfterFailure(attempts);
+    await prisma.notificationOutbox.updateMany({
+      where: { id: outboxId, [fields.status]: "CLAIMED" },
+      data: {
+        [fields.status]: status,
+        nextAttemptAt:
+          status === "FAILED" ? new Date(Date.now() + retryDelayMs(attempts)) : null,
+        lastError: error instanceof Error ? error.name : "unknown",
+      },
+    }).catch(() => {});
+  }
+
+  private async saveInApp(
+    row: { userId: string; type: string; title: string; message: string; link: string | null; dedupeKey: string; scriptId: string | null },
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    const storedMetadata = JSON.stringify(metadata);
+    // Re-grading the same script refreshes its flagged notification
+    // instead of stacking duplicates.
+    if (row.scriptId) {
+      const existing = await prisma.notification.findMany({
+        where: { userId: row.userId, type: row.type as NotificationType },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+        select: { id: true, metadata: true, dedupeKey: true },
+      });
+      const duplicate = existing.find(
+        (n) =>
+          n.dedupeKey !== row.dedupeKey &&
+          metadataScriptId(parseStoredMetadata(n.metadata)) === row.scriptId,
+      );
+      if (duplicate) {
+        await prisma.notification.update({
+          where: { id: duplicate.id },
+          data: {
+            title: row.title, message: row.message, link: row.link,
+            metadata: storedMetadata, read: false, dedupeKey: row.dedupeKey,
+          },
+        });
+        return;
+      }
+    }
+    await prisma.notification.upsert({
+      where: { userId_dedupeKey: { userId: row.userId, dedupeKey: row.dedupeKey } },
+      create: {
+        userId: row.userId,
+        type: row.type as NotificationType,
+        title: row.title,
+        message: row.message,
+        link: row.link,
+        metadata: storedMetadata,
+        dedupeKey: row.dedupeKey,
+      },
+      update: {},
+    });
+  }
+
+  private async directDispatch(
+    params: CreateNotificationParams,
+    dedupeKey: string,
+  ): Promise<{ inAppSaved: boolean; emailSent: boolean; pushSent: number }> {
+    const result = { inAppSaved: false, emailSent: false, pushSent: 0 };
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: params.userId },
+        select: { email: true, name: true, emailNotif: true, systemNotif: true },
+      });
+      if (!user) return result;
+      if (user.systemNotif && params.channels?.inApp !== false) {
+        await prisma.notification.create({
+          data: {
+            userId: params.userId, type: params.type, title: params.title,
+            message: params.message, link: params.link,
+            metadata: JSON.stringify({ ...(params.metadata ?? {}), dedupeKey }),
+          },
+        });
+        result.inAppSaved = true;
+      }
+      if (user.emailNotif && params.channels?.email !== false) {
+        result.emailSent = await this.dispatchEmail(
+          user.email, user.name, params.type, params.title, params.message, params.metadata,
+        );
+      }
+    } catch (error) {
+      console.error("[NotificationService] direct dispatch failed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+    return result;
+  }
+
   private async dispatchEmail(
     email: string,
     name: string,
     type: NotificationType,
     title: string,
     message: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
   ): Promise<boolean> {
     try {
       switch (type) {
@@ -203,7 +389,7 @@ class NotificationService {
           if (metadata?.examId) {
             const flagged = (metadata.flagged as { studentId: string; reason: string; scriptId?: string }[]) ?? [];
             return await emailService.sendGradingCompleteEmail(email, name, {
-              examTitle: String(metadata.examTitle ?? 'Exam'),
+              examTitle: String(metadata.examTitle ?? "Exam"),
               examId: String(metadata.examId),
               total: Number(metadata.total ?? 0),
               successful: Number(metadata.successful ?? 0),
@@ -213,8 +399,6 @@ class NotificationService {
             });
           }
           break;
-
-        // Fallback email dispatch for general/system alerts
         default:
           return await emailService.sendEmail({
             to: email,
@@ -225,7 +409,7 @@ class NotificationService {
                   <h2 style="margin:0;font-size:18px;">TheoGrader Notification</h2>
                 </div>
                 <p style="font-size:15px;color:#334155;line-height:1.5;">Hi ${escapeHtml(name)},</p>
-                <p style="font-size:14px;color:#334155;line-height:1.5;font-weight:bold;">${title}</p>
+                <p style="font-size:14px;color:#334155;line-height:1.5;font-weight:bold;">${escapeHtml(title)}</p>
                 <p style="font-size:14px;color:#475569;line-height:1.5;background:white;padding:16px;border-radius:8px;border:1px solid #e2e8f0;">
                   ${escapeHtml(message)}
                 </p>
@@ -234,11 +418,13 @@ class NotificationService {
                   You received this email because notification preferences are active in your settings page.
                 </p>
               </div>
-            `
+            `,
           });
       }
     } catch (err) {
-      console.error('[NotificationService] Email dispatch failed', { error: err instanceof Error ? err.name : 'unknown' });
+      console.error("[NotificationService] Email dispatch failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
     }
     return false;
   }

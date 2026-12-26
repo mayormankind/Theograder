@@ -1,5 +1,6 @@
 import { getIronSession, type IronSession, type SessionOptions } from "iron-session";
 import { NextRequest, NextResponse } from "next/server";
+import { isDeployedRuntime } from "@/lib/request-security";
 import {
   REMEMBERED_SESSION_SECONDS,
   isValidSessionPayload,
@@ -40,13 +41,25 @@ export function resolveSessionPassword(): string {
   return value.length >= 32 ? value : "dev-only-session-password-at-least-32-chars";
 }
 
+/**
+ * Deployed runtimes use the __Host- prefix: Secure, Path=/ and no
+ * Domain are then enforced by the browser, so a subdomain cannot
+ * plant or overwrite the session cookie. Local dev (HTTP) keeps the
+ * plain name because __Host- requires Secure.
+ */
+export function sessionCookieName(): string {
+  return isDeployedRuntime()
+    ? "__Host-theograder-session"
+    : "theograder-session";
+}
+
 export function getSessionOptions(): SessionOptions {
   return {
     password: resolveSessionPassword(),
-    cookieName: "theograder-session",
+    cookieName: sessionCookieName(),
     ttl: REMEMBERED_SESSION_SECONDS,
     cookieOptions: {
-      secure: process.env.NODE_ENV === "production",
+      secure: isDeployedRuntime(),
       httpOnly: true,
       sameSite: "lax" as const,
       path: "/",
@@ -57,13 +70,15 @@ export function getSessionOptions(): SessionOptions {
 export function cookieBase() {
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isDeployedRuntime(),
     sameSite: "lax" as const,
     path: "/",
   };
 }
 
 export function clearSessionCookie(response: NextResponse): void {
+  // Clear both names so preview-era cookies cannot linger.
+  response.cookies.set(sessionCookieName(), "", { ...cookieBase(), maxAge: 0 });
   response.cookies.set("theograder-session", "", { ...cookieBase(), maxAge: 0 });
 }
 
@@ -82,6 +97,7 @@ export async function getSession(
 
 export async function getSessionData(
   request: NextRequest,
+  options: { allowExpired?: boolean } = {},
 ): Promise<SessionData | null> {
   try {
     const session = await getRawSession(request);
@@ -99,7 +115,7 @@ export async function getSessionData(
       expiresAt: session.expiresAt,
       authMethod: session.authMethod,
     };
-    return isValidSessionPayload(data) ? data : null;
+    return isValidSessionPayload(data, Date.now(), options) ? data : null;
   } catch {
     return null;
   }

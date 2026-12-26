@@ -146,13 +146,24 @@ const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 function securityHeaders(request: NextRequest, nonce: string): Record<string, string> {
   const { pathname } = request.nextUrl;
   const deployed = isDeployedRuntime();
+  // Exact Supabase project host only, never a wildcard tenant host.
+  let supabaseHost = '';
+  try {
+    const raw = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (raw) {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:') supabaseHost = parsed.host;
+    }
+  } catch {}
+  const supabaseOrigin = supabaseHost ? ` https://${supabaseHost}` : '';
+  const supabaseWs = supabaseHost ? ` wss://${supabaseHost}` : '';
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://*.supabase.co",
+    `img-src 'self' data: blob:${supabaseOrigin}`,
     "font-src 'self' data:",
-    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+    `connect-src 'self'${supabaseOrigin}${supabaseWs}`,
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",
@@ -213,6 +224,18 @@ export default async function middleware(request: NextRequest) {
   // and credential-accepting alike). Route handlers re-check as defence
   // in depth; this gate covers any handler that forgets.
   if (pathname.startsWith('/api/') && MUTATION_METHODS.has(request.method)) {
+    const contentType = request.headers.get('content-type') ?? '';
+    const contentLength = Number(request.headers.get('content-length') ?? '0');
+    const bodyCap = contentType.includes('multipart/form-data')
+      ? 45 * 1024 * 1024
+      : 2 * 1024 * 1024;
+    if (Number.isFinite(contentLength) && contentLength > bodyCap) {
+      return withSecurityHeaders(
+        request,
+        NextResponse.json({ error: 'Request body too large' }, { status: 413 }),
+        nonce,
+      );
+    }
     const ok = isExactSameOrigin({
       origin: request.headers.get('origin'),
       host: request.headers.get('host'),
@@ -277,13 +300,14 @@ The page you requested (\`${pathname}\`) does not exist on TheoGrader.
 
 If you believe this is an error, contact support@theograder.com.
 `;
-    return new NextResponse(markdownBody, {
+    return withSecurityHeaders(request, new NextResponse(markdownBody, {
       status: 404,
       headers: {
         'Content-Type': 'text/markdown; charset=utf-8',
         'Vary': 'Accept',
+        'Cache-Control': 'private, no-store, max-age=0',
       },
-    });
+    }), nonce);
   }
 
   // ── Add Vary: Accept header to all public page responses ──────────────────

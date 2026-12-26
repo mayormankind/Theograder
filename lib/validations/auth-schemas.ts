@@ -1,7 +1,8 @@
 // lib/validations/auth-schemas.ts
 import * as z from 'zod';
 
-// Signup schema
+// Signup schema. No password here: the mailbox owner sets it during
+// first email verification (pre-hijacking defence).
 export const signupSchema = z.object({
   name: z
     .string()
@@ -11,18 +12,6 @@ export const signupSchema = z.object({
     .string()
     .min(1, 'Email is required')
     .email('Invalid email format'),
-  password: z
-    .string()
-    .min(1, 'Password is required')
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-    .regex(/[0-9]/, 'Password must contain at least one number'),
-  confirmPassword: z
-    .string()
-    .min(1, 'Please confirm your password'),
-}).refine((data) => data.password === data.confirmPassword, {
-  message: 'Passwords do not match',
-  path: ['confirmPassword'],
 });
 
 export type SignupFormData = z.infer<typeof signupSchema>;

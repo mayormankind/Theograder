@@ -13,6 +13,7 @@ import {
   timingSafeEqualHex,
 } from '@/lib/auth-tokens';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { canLogin } from '@/lib/auth-flow';
 
 const GENERIC_OTP_MESSAGE = 'If an active account exists for this email, a code has been sent.';
 
@@ -53,22 +54,20 @@ export async function POST(request: NextRequest) {
       where: { email },
       select: {
         id: true, email: true, name: true, role: true, avatar: true,
-        password: true, isActive: true, otpLastSentAt: true,
+        password: true, isActive: true, deactivatedAt: true, passwordSetAt: true, otpLastSentAt: true,
       },
     });
 
     if (useOTP) {
       const limited = await limitOrNull('otp-send', email, ip, 5, 20, 24 * 60 * 60);
       if (limited) return limited;
-      if (!user || !user.isActive) {
+      if (!user || !canLogin(user)) {
         return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
       }
-      // 60-second resend cooldown per account.
+      // 60-second resend cooldown per account. Generic response: a
+      // distinct cooldown error would enumerate registered emails.
       if (user.otpLastSentAt && Date.now() - user.otpLastSentAt.getTime() < 60_000) {
-        return NextResponse.json(
-          { error: 'Please wait a minute before requesting another code.' },
-          { status: 429, headers: { 'Retry-After': '60' } },
-        );
+        return NextResponse.json({ message: GENERIC_OTP_MESSAGE }, { status: 200 });
       }
       const otp = crypto.randomInt(100000, 1000000).toString();
       const hashedOtp = hashOtp(user.id, otp);
@@ -106,7 +105,7 @@ export async function POST(request: NextRequest) {
     if (!user || !isPasswordValid) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
-    if (!user.isActive) {
+    if (!canLogin(user)) {
       return NextResponse.json(
         { error: 'Account is not active. Please verify your email first.' },
         { status: 401 },
@@ -156,10 +155,10 @@ export async function PUT(request: NextRequest) {
       where: { email },
       select: {
         id: true, email: true, name: true, role: true, avatar: true,
-        isActive: true, otpCode: true, otpExpiresAt: true, otpAttempts: true,
+        isActive: true, deactivatedAt: true, passwordSetAt: true, otpCode: true, otpExpiresAt: true, otpAttempts: true,
       },
     });
-    if (!user || !user.isActive || !user.otpCode || !user.otpExpiresAt) {
+    if (!user || !canLogin(user) || !user.otpCode || !user.otpExpiresAt) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
     if (user.otpExpiresAt < new Date() || user.otpAttempts >= 5) {
@@ -171,19 +170,32 @@ export async function PUT(request: NextRequest) {
     }
     const expected = hashOtp(user.id, otp);
     if (!timingSafeEqualHex(user.otpCode, expected)) {
-      const attempts = user.otpAttempts + 1;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: attempts >= 5
-          ? { otpCode: null, otpExpiresAt: null, otpAttempts: 0 }
-          : { otpAttempts: attempts },
-        select: { id: true },
-      }).catch(() => {});
+      // Atomic attempt increment with cap: parallel guesses cannot
+      // race past 5 attempts; the conditional update only counts
+      // while this exact code is live and under the cap, then burns it.
+      const counted = await prisma.user.updateMany({
+        where: {
+          id: user.id, otpCode: user.otpCode,
+          otpExpiresAt: { gt: new Date() }, otpAttempts: { lt: 5 },
+        },
+        data: { otpAttempts: { increment: 1 } },
+      }).catch(() => ({ count: 0 }));
+      if (counted.count === 1) {
+        const after = await prisma.user.findUnique({
+          where: { id: user.id }, select: { otpAttempts: true },
+        }).catch(() => null);
+        if (after && after.otpAttempts >= 5) {
+          await prisma.user.updateMany({
+            where: { id: user.id, otpCode: user.otpCode, otpAttempts: { gte: 5 } },
+            data: { otpCode: null, otpExpiresAt: null, otpAttempts: 0 },
+          }).catch(() => {});
+        }
+      }
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
     // Atomic single-use consumption: only one concurrent request wins.
     const consumed = await prisma.user.updateMany({
-      where: { id: user.id, otpCode: expected, otpExpiresAt: { gt: new Date() } },
+      where: { id: user.id, otpCode: expected, otpExpiresAt: { gt: new Date() }, otpAttempts: { lt: 5 } },
       data: { otpCode: null, otpExpiresAt: null, otpAttempts: 0, lastLoginAt: new Date() },
     });
     if (consumed.count !== 1) {

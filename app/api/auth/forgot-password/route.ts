@@ -95,7 +95,7 @@ export async function PUT(request: NextRequest) {
         data: { resetToken: null, resetExpiresAt: null },
       });
       if (consumed.count !== 1) return false;
-      await clearCredentialArtifacts(tx, user.id, { password: hashedPassword });
+      await clearCredentialArtifacts(tx, user.id, { password: hashedPassword, passwordSetAt: new Date() });
       return true;
     });
     if (!done) {

@@ -14,6 +14,7 @@ import {
 import {
   clearSessionCookie,
   cookieBase,
+  sessionCookieName,
   getSessionData,
   resolveSessionPassword,
   type SessionData,
@@ -47,7 +48,7 @@ const sessionSelect = {
   revokedAt: true,
   lastSeenAt: true,
   user: {
-    select: { email: true, name: true, role: true, avatar: true, isActive: true },
+    select: { email: true, name: true, role: true, avatar: true, isActive: true, deactivatedAt: true },
   },
 } as const;
 
@@ -60,30 +61,6 @@ async function validateServerSession(session: SessionData): Promise<SessionData 
       where: { sessionIdHash: hash },
       select: sessionSelect,
     });
-    if (!row) {
-      // Legacy rows created before hashing stored the raw id as the PK.
-      // Accept once, then rotate the PK and store only the hash.
-      const legacy = await prisma.authSession.findUnique({
-        where: { id: session.sessionId },
-        select: sessionSelect,
-      });
-      if (legacy && !legacy.sessionIdHash) {
-        row = legacy;
-        if (
-          legacy.userId === session.userId &&
-          !legacy.revokedAt &&
-          legacy.expiresAt.getTime() > Date.now()
-        ) {
-          await prisma.authSession
-            .update({
-              where: { id: legacy.id },
-              data: { id: crypto.randomUUID(), sessionIdHash: hash },
-              select: { id: true },
-            })
-            .catch(() => {});
-        }
-      }
-    }
   } catch (error) {
     if (isMissingMigrationObjectError(error)) throw new AuthUnavailableError();
     throw error;
@@ -95,7 +72,8 @@ async function validateServerSession(session: SessionData): Promise<SessionData 
     row.revokedAt ||
     row.expiresAt.getTime() <= Date.now() ||
     Math.abs(row.expiresAt.getTime() - (session.expiresAt ?? 0)) > 60_000 ||
-    !row.user.isActive
+    !row.user.isActive ||
+    row.user.deactivatedAt
   ) {
     return null;
   }
@@ -157,7 +135,7 @@ async function sealSession(
     password: resolveSessionPassword(),
     ttl: ttlSeconds,
   });
-  response.cookies.set("theograder-session", sealed, {
+  response.cookies.set(sessionCookieName(), sealed, {
     ...cookieBase(),
     ...(cookieMaxAge !== undefined ? { maxAge: cookieMaxAge } : {}),
   });
@@ -179,7 +157,7 @@ export async function createAuthenticatedSession(
       if (prior?.sessionId) {
         await tx.authSession.updateMany({
           where: {
-            OR: [{ sessionIdHash: sha256Hex(prior.sessionId) }, { id: prior.sessionId }],
+            sessionIdHash: sha256Hex(prior.sessionId),
             revokedAt: null,
           },
           data: { revokedAt: new Date() },
@@ -233,22 +211,25 @@ export async function updateSession(
   );
 }
 
-export async function revokeSessionById(sessionId: string | undefined): Promise<void> {
-  if (!sessionId) return;
+/**
+ * Revoke one session by its raw cookie id (hash lookup only; legacy
+ * raw-id rows are never accepted). Throws when revocation cannot be
+ * confirmed so logout reports an error instead of false success.
+ * Returns true when a live session was revoked.
+ */
+export async function revokeSessionById(
+  sessionId: string | undefined,
+): Promise<boolean> {
+  if (!sessionId) return false;
   try {
-    await prisma.authSession.updateMany({
-      where: {
-        OR: [{ sessionIdHash: sha256Hex(sessionId) }, { id: sessionId }],
-        revokedAt: null,
-      },
+    const revoked = await prisma.authSession.updateMany({
+      where: { sessionIdHash: sha256Hex(sessionId), revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    return revoked.count === 1;
   } catch (error) {
-    if (!isMissingMigrationObjectError(error)) {
-      console.warn("Session revocation failed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
-    }
+    if (isMissingMigrationObjectError(error)) throw new AuthUnavailableError();
+    throw error;
   }
 }
 
@@ -277,10 +258,11 @@ export async function revokeAllSessions(
 export async function destroySession(
   request: NextRequest,
   response: NextResponse,
-): Promise<void> {
+): Promise<boolean> {
   const session = await getSessionData(request);
-  await revokeSessionById(session?.sessionId);
+  const revoked = await revokeSessionById(session?.sessionId);
   clearSessionCookie(response);
+  return revoked;
 }
 
 export async function requireAuthWithFreshRole(

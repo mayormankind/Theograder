@@ -14,49 +14,78 @@ function VerifyEmailContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [email, setEmail] = useState<string>("");
   const [isVerified, setIsVerified] = useState(false);
+  const [token, setToken] = useState<string>("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
 
   useEffect(() => {
-    const token = searchParams.get("token");
+    const tokenParam = searchParams.get("token");
     const emailParam = searchParams.get("email");
-
-    if (emailParam) {
-      setEmail(emailParam);
-    }
-
-    if (token) {
-      const verifyEmailToken = async (token: string) => {
+    if (emailParam) setEmail(emailParam);
+    if (tokenParam) {
+      setToken(tokenParam);
+      // Try verification first: email-change and already-password-set
+      // accounts complete immediately; first verification returns
+      // PASSWORD_REQUIRED without consuming the token.
+      (async () => {
         setLoading(true);
-        setError(null);
-
         try {
           const response = await fetch("/api/auth/verify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token }),
+            body: JSON.stringify({ token: tokenParam }),
           });
           const data = await response.json();
-
-          if (!response.ok) {
+          if (response.ok) {
+            setSuccess(data.message);
+            setIsVerified(true);
+            setTimeout(() => router.push("/auth/login"), 3000);
+          } else if (data.code === "PASSWORD_REQUIRED") {
+            setPasswordNeeded(true);
+          } else {
             setError(data.error || "Verification failed");
-            return;
           }
-
-          setSuccess(data.message);
-          setIsVerified(true);
-
-          setTimeout(() => {
-            router.push("/auth/login");
-          }, 3000);
         } catch {
           setError("An unexpected error occurred. Please try again.");
         } finally {
           setLoading(false);
         }
-      };
-
-      verifyEmailToken(token);
+      })();
     }
   }, [searchParams, router]);
+
+  const verifyWithPassword = async () => {
+    if (password.length < 8) {
+      setError("Choose a password of at least 8 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error || "Verification failed");
+        return;
+      }
+      setSuccess(data.message);
+      setIsVerified(true);
+      setTimeout(() => router.push("/auth/login"), 3000);
+    } catch {
+      setError("An unexpected error occurred. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const resendVerification = async () => {
     if (!email) {
@@ -147,6 +176,50 @@ function VerifyEmailContent() {
       {success && (
         <div className="alert alert-success">
           <span>{success}</span>
+        </div>
+      )}
+
+      {!isVerified && token && passwordNeeded && (
+        <div className="verify-actions">
+          <p>
+            Set your password to finish verifying. Only the mailbox owner
+            can activate this account.
+          </p>
+          <div className="form-group">
+            <label htmlFor="new-password">Password</label>
+            <div className="input-wrapper">
+              <input
+                type="password"
+                id="new-password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={loading}
+                placeholder="Min. 8 characters"
+              />
+            </div>
+          </div>
+          <div className="form-group">
+            <label htmlFor="confirm-password">Confirm Password</label>
+            <div className="input-wrapper">
+              <input
+                type="password"
+                id="confirm-password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                disabled={loading}
+                placeholder="Confirm your password"
+              />
+            </div>
+          </div>
+          <button
+            className="btn-submit"
+            onClick={verifyWithPassword}
+            disabled={loading}
+          >
+            {loading ? "Verifying..." : "Verify email and set password"}
+          </button>
         </div>
       )}
 

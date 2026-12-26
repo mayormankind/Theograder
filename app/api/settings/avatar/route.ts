@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import sharp from 'sharp';
 import { prisma } from '@/lib/prisma';
 import { requireAuth, updateSession } from '@/lib/session';
-import { requireSameOrigin } from '@/lib/request-security';
+import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-security';
 import {
   deleteFileFromSupabase,
   getPublicUrl,
@@ -31,6 +31,8 @@ export async function POST(request: NextRequest) {
     });
     if (!limited.allowed) return rateLimitedResponse(limited);
 
+    const tooLarge = requireMultipartWithinLimit(request, AVATAR_MAX_BYTES + 64 * 1024);
+    if (tooLarge) return tooLarge;
     const formData = await request.formData();
     const file = formData.get('avatar');
     if (!(file instanceof File)) {

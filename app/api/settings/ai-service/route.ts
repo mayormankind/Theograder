@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/session';
 import { aiFetch, aiServiceConfig } from '@/lib/ai-service';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 
 /**
  * Admin-only AI status. There is deliberately no URL tester and no
@@ -21,6 +22,13 @@ export async function GET(request: NextRequest) {
   }
   if (!configured) {
     return NextResponse.json({ configured: false, connectionStatus: 'unconfigured' });
+  }
+  if (new URL(request.url).searchParams.get('test') === 'true') {
+    const limited = await consumeRateLimit({
+      action: 'ai-health', identifiers: [`user:${session.userId}`, 'global'],
+      limit: 30, windowSeconds: 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
   }
   if (new URL(request.url).searchParams.get('test') !== 'true') {
     return NextResponse.json({ configured: true });

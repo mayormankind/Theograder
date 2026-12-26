@@ -211,6 +211,8 @@ export function validateGrade(args: {
   segments: Record<string, unknown>;
   extractedText: string;
   newTotal: number;
+  /** Max of the selected (counted) questions; total must not exceed it. */
+  newMax?: number;
   previous: { totalScore: number; maxScore: number } | null;
   force?: boolean;
 }): GuardrailFailure | null {
@@ -225,6 +227,49 @@ export function validateGrade(args: {
   );
   const substantialText =
     (extractedText ?? "").trim().length >= SUBSTANTIAL_TEXT_CHARS;
+
+  // Exactly one entry per rubric label: duplicates would double-count
+  // a question, unknown labels are rejected below, and a missing label
+  // is only acceptable when the answer genuinely was not attempted /
+  // not found (the route then writes an explicit zero row). A missing
+  // label whose segment exists means grading silently dropped an
+  // attempted answer.
+  const seenLabels = new Set<string>();
+  for (const q of questions) {
+    const label = normalizeQuestionLabel(q.question ?? "");
+    if (seenLabels.has(label)) {
+      return fail(
+        "GRADE_DUPLICATE_QUESTION",
+        `The AI service returned two results for question "${q.question}". The script was NOT graded and any previous result is unchanged. Please retry.`,
+        503,
+      );
+    }
+    if (!rubricByLabel.has(label)) {
+      return fail(
+        "GRADE_UNKNOWN_QUESTION",
+        `The AI service returned a result for unknown question "${q.question}". The script was NOT graded and any previous result is unchanged. Please retry.`,
+        503,
+      );
+    }
+    seenLabels.add(label);
+  }
+  if (!isFiniteNumber(newTotal) || newTotal < 0) {
+    return fail(
+      "GRADE_TOTAL_INVALID",
+      "The AI service returned an impossible total. The script was NOT graded and any previous result is unchanged. Please retry.",
+      503,
+    );
+  }
+  if (
+    args.newMax !== undefined &&
+    (!isFiniteNumber(args.newMax) || args.newMax <= 0 || newTotal > args.newMax + 0.01)
+  ) {
+    return fail(
+      "GRADE_TOTAL_EXCEEDS_MAX",
+      "The graded total exceeds the maximum available marks. The script was NOT graded and any previous result is unchanged. Please retry.",
+      503,
+    );
+  }
 
   let answerFoundCount = 0;
   for (const q of questions) {
@@ -270,6 +315,22 @@ export function validateGrade(args: {
     if (found) answerFoundCount += 1;
   }
 
+  const segmentLabels = new Set(
+    Object.entries(segments)
+      .filter(([, v]) => typeof v === "string" && v.trim())
+      .map(([k]) => normalizeQuestionLabel(k)),
+  );
+  for (const rubricQ of rubric) {
+    const label = normalizeQuestionLabel(rubricQ.questionId);
+    if (!seenLabels.has(label) && segmentLabels.has(label)) {
+      return fail(
+        "GRADE_MISSING_QUESTION",
+        `The AI service returned no result for question "${rubricQ.questionId}" even though an answer was found for it. The script was NOT graded and any previous result is unchanged. Please retry.`,
+        503,
+      );
+    }
+  }
+
   if (substantialText && answerFoundCount === 0) {
     return fail(
       "GRADE_NO_ANSWERS_FOUND",
@@ -288,6 +349,27 @@ export function validateGrade(args: {
       "GRADE_ALL_ZERO_SUBSTANTIAL",
       "Every question scored 0 even though substantial answers were found, which points to a grading failure rather than the student's work. The script was NOT graded and any previous result is unchanged. Please retry.",
       503,
+    );
+  }
+
+  // Near-zero FIRST grade on a substantial script: with no previous
+  // result the catastrophic-drop guard cannot fire, so a pipeline
+  // failure would persist as a genuine-looking near-zero. Refuse
+  // (lecturer may force after checking the script) when recognised
+  // answers are substantial but the total is a tiny fraction of max.
+  const rubricMax = rubric.reduce((sum, q) => sum + q.maxScore, 0);
+  if (
+    !args.force &&
+    !previous &&
+    substantialText &&
+    coverage.recognisedChars >= SUBSTANTIAL_ANSWER_CHARS &&
+    rubricMax > 0 &&
+    newTotal <= Math.max(1, rubricMax * 0.02)
+  ) {
+    return fail(
+      "GRADE_NEAR_ZERO_FIRST",
+      `This script has substantial answers but graded near zero (${Math.round(newTotal * 10) / 10}/${rubricMax}), which points to a grading failure rather than the student's work. It was NOT graded. Retry, or replace anyway if the score is correct.`,
+      422,
     );
   }
 

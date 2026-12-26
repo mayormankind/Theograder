@@ -1,4 +1,7 @@
 import { isDeployedRuntime } from "@/lib/request-security";
+import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { isMissingMigrationObjectError } from "@/lib/migration-compat";
 
 /**
  * Server-side-only AI service client.
@@ -74,6 +77,50 @@ const ALLOWED_AI_PATHS = new Set([
  * and no redirect following. Upstream bodies are never surfaced to
  * callers as errors; only the status category is preserved.
  */
+const EXPENSIVE_AI_PATHS = new Set([
+  "/ocr", "/segment", "/grade",
+  "/extract/from-document", "/extract/from-text",
+  "/extract-identity", "/similarity",
+]);
+export const AI_GLOBAL_CONCURRENCY = 4;
+export const AI_GLOBAL_DAILY_CALLS = 5000;
+
+/**
+ * Global AI semaphore: at most AI_GLOBAL_CONCURRENCY expensive calls
+ * across every instance, via expiring DB leases claimed in a
+ * serializable transaction. Returns a release function, or null when
+ * full (caller fails retryable instead of piling onto the service).
+ * Pre-migration (no lease table) the semaphore is skipped so today's
+ * behaviour is preserved until rollout; daily caps fail closed via
+ * the rate-limit table like every other limiter.
+ */
+async function acquireAiLease(kind: string, ttlMs: number): Promise<(() => Promise<void>) | null> {
+  try {
+    const lease = await prisma.$transaction(
+      async (tx) => {
+        await tx.aiLease.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+        const active = await tx.aiLease.count({
+          where: { expiresAt: { gt: new Date() } },
+        });
+        if (active >= AI_GLOBAL_CONCURRENCY) return null;
+        return tx.aiLease.create({
+          data: { kind, expiresAt: new Date(Date.now() + ttlMs + 30_000) },
+          select: { id: true },
+        });
+      },
+      { isolationLevel: "Serializable" },
+    );
+    if (!lease) return null;
+    return async () => {
+      await prisma.aiLease.delete({ where: { id: lease.id } }).catch(() => {});
+    };
+  } catch (error) {
+    if (isMissingMigrationObjectError(error)) return async () => {};
+    // Serialization conflict = contention; treat as busy/retryable.
+    return null;
+  }
+}
+
 export async function aiFetch(
   path: string,
   init: RequestInit = {},
@@ -83,6 +130,17 @@ export async function aiFetch(
   const { baseUrl } = aiServiceConfig();
   const headers = new Headers(init.headers);
   for (const [key, value] of Object.entries(aiHeaders())) headers.set(key, value);
+
+  let release: (() => Promise<void>) | null = null;
+  if (EXPENSIVE_AI_PATHS.has(path)) {
+    const daily = await consumeRateLimit({
+      action: "ai-global-daily", identifiers: ["global"],
+      limit: AI_GLOBAL_DAILY_CALLS, windowSeconds: 24 * 60 * 60,
+    });
+    if (!daily.allowed) throw new AiUnavailableError(429, { retryable: true });
+    release = await acquireAiLease(path, timeoutMs);
+    if (!release) throw new AiUnavailableError(429, { retryable: true });
+  }
   try {
     return await fetch(`${baseUrl}${path}`, {
       ...init,
@@ -97,13 +155,23 @@ export async function aiFetch(
       error: error instanceof Error ? error.name : "unknown",
     });
     throw new AiUnavailableError();
+  } finally {
+    // The lease covers the upstream call; body reading after return
+    // is local and capped separately.
+    if (release) void release();
   }
 }
 
-/** Read a JSON body with a byte cap; oversized/invalid bodies fail closed. */
+/** Read a JSON body with a streaming byte cap; oversized/invalid fail closed. */
 export async function readAiJson<T>(response: Response, maxBytes = 2_000_000): Promise<T> {
-  const text = await response.text();
-  if (text.length > maxBytes) throw new AiUnavailableError(502);
+  const { readStreamWithCap } = await import("@/lib/stream-cap");
+  let bytes: Uint8Array;
+  try {
+    bytes = await readStreamWithCap(response.body, maxBytes);
+  } catch {
+    throw new AiUnavailableError(502);
+  }
+  const text = new TextDecoder().decode(bytes);
   try {
     return JSON.parse(text) as T;
   } catch {

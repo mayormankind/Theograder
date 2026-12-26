@@ -242,3 +242,120 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
   REVOKE ALL ON TABLES FROM anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+
+-- ── Security round 2 (same unapplied migration; do not apply from a
+-- preview branch). See docs/SECURITY_ROLLOUT.md.
+
+-- Pre-hijacking: password is set by the mailbox owner at first
+-- verification. Existing verified users keep their password
+-- (passwordSetAt backfilled); unverified rows must set one and any
+-- password chosen by whoever registered them is discarded at verify.
+ALTER TABLE "users" ADD COLUMN "passwordSetAt" TIMESTAMP(3);
+ALTER TABLE "users" ADD COLUMN "deactivatedAt" TIMESTAMP(3);
+UPDATE "users" SET "passwordSetAt" = "createdAt" WHERE "emailVerified" IS NOT NULL;
+-- Deactivated accounts stay deactivated across verification/email
+-- change: isActive=false with a verified email means deactivated.
+UPDATE "users" SET "deactivatedAt" = CURRENT_TIMESTAMP
+ WHERE "emailVerified" IS NOT NULL AND "isActive" = false;
+-- One pending email change per address across all accounts. Fails
+-- closed if duplicates exist; resolve manually before re-running.
+CREATE UNIQUE INDEX "users_pendingEmail_key" ON "users"("pendingEmail");
+
+-- Verification token purposes are allowlisted in code
+-- (EMAIL_VERIFY / EMAIL_CHANGE); drop anything else.
+DELETE FROM "verification_tokens"
+ WHERE "purpose" NOT IN ('EMAIL_VERIFY', 'EMAIL_CHANGE');
+
+-- Legacy raw session ids are no longer accepted. Preview-era session
+-- rows without a hash are revoked (deleted) and every lecturer signs
+-- in again after rollout; the hash column becomes NOT NULL.
+DELETE FROM "auth_sessions" WHERE "sessionIdHash" IS NULL;
+ALTER TABLE "auth_sessions" ALTER COLUMN "sessionIdHash" SET NOT NULL;
+
+-- Exactly-once in-app notifications.
+ALTER TABLE "notifications" ADD COLUMN "dedupeKey" TEXT;
+CREATE UNIQUE INDEX "notifications_userId_dedupeKey_key"
+  ON "notifications"("userId", "dedupeKey");
+
+-- Per-channel notification outbox (batch close + notification claim
+-- are one transaction; channels retry independently).
+CREATE TABLE "notification_outbox" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "dedupeKey" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "message" TEXT NOT NULL,
+    "link" TEXT,
+    "metadata" JSONB,
+    "pushPayload" JSONB,
+    "scriptId" TEXT,
+    "examId" TEXT,
+    "batchId" TEXT,
+    "inAppStatus" TEXT NOT NULL DEFAULT 'PENDING',
+    "emailStatus" TEXT NOT NULL DEFAULT 'PENDING',
+    "pushStatus" TEXT NOT NULL DEFAULT 'PENDING',
+    "inAppAttempts" INTEGER NOT NULL DEFAULT 0,
+    "emailAttempts" INTEGER NOT NULL DEFAULT 0,
+    "pushAttempts" INTEGER NOT NULL DEFAULT 0,
+    "claimToken" TEXT,
+    "claimedAt" TIMESTAMP(3),
+    "nextAttemptAt" TIMESTAMP(3),
+    "lastError" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "notification_outbox_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX "notification_outbox_userId_dedupeKey_key"
+  ON "notification_outbox"("userId", "dedupeKey");
+CREATE INDEX "notification_outbox_nextAttemptAt_idx"
+  ON "notification_outbox"("nextAttemptAt");
+CREATE INDEX "notification_outbox_batchId_idx"
+  ON "notification_outbox"("batchId");
+ALTER TABLE "notification_outbox" ADD CONSTRAINT "notification_outbox_userId_fkey"
+    FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Push reassignment device-possession challenges.
+CREATE TABLE "push_reassignment_challenges" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "endpointHash" TEXT NOT NULL,
+    "codeHash" TEXT NOT NULL,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "consumedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "push_reassignment_challenges_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "push_reassignment_challenges_userId_endpointHash_idx"
+  ON "push_reassignment_challenges"("userId", "endpointHash");
+CREATE INDEX "push_reassignment_challenges_expiresAt_idx"
+  ON "push_reassignment_challenges"("expiresAt");
+ALTER TABLE "push_reassignment_challenges"
+  ADD CONSTRAINT "push_reassignment_challenges_userId_fkey"
+    FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Global AI concurrency leases.
+CREATE TABLE "ai_leases" (
+    "id" TEXT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ai_leases_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "ai_leases_expiresAt_idx" ON "ai_leases"("expiresAt");
+
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'notification_outbox', 'push_reassignment_challenges', 'ai_leases'
+  ]
+  LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('REVOKE ALL ON TABLE %I FROM anon, authenticated', t);
+  END LOOP;
+END $$;
+ALTER TABLE "push_deliveries"
+  ADD COLUMN "sentSubscriptionIds" TEXT[] NOT NULL DEFAULT '{}';

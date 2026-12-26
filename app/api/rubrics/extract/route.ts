@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/session';
-import { requireSameOrigin } from '@/lib/request-security';
+import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-security';
 import { aiFetch, AiUnavailableError, aiUpstreamError, readAiJson } from '@/lib/ai-service';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 import { normalizeRubricMime, sniffMime } from '@/lib/file-validation';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
+export const maxDuration = 180;
 
 async function limited(userId: string): Promise<NextResponse | null> {
   const result = await consumeRateLimit({
     action: 'ai-rubric-extract', identifiers: [`user:${userId}`],
     limit: 20, windowSeconds: 60 * 60,
   });
-  return result.allowed ? null : rateLimitedResponse(result);
+  if (!result.allowed) return rateLimitedResponse(result);
+  const daily = await consumeRateLimit({
+    action: 'ai-rubric-extract-daily', identifiers: [`user:${userId}`],
+    limit: 60, windowSeconds: 24 * 60 * 60,
+  });
+  return daily.allowed ? null : rateLimitedResponse(daily);
 }
 
 function genericFailure(error: unknown): NextResponse {
@@ -39,6 +45,8 @@ export async function POST(request: NextRequest) {
   const limitResponse = await limited(session.userId!);
   if (limitResponse) return limitResponse;
   try {
+    const tooLarge = requireMultipartWithinLimit(request, MAX_FILE_BYTES + 64 * 1024);
+    if (tooLarge) return tooLarge;
     const formData = await request.formData();
     const file = formData.get('file');
     if (!(file instanceof File)) {
@@ -138,6 +146,11 @@ export async function PUT(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const session = await requireAuth(request);
   if (session instanceof NextResponse) return session;
+  const healthLimit = await consumeRateLimit({
+    action: 'ai-health', identifiers: [`user:${session.userId}`, 'global'],
+    limit: 30, windowSeconds: 60,
+  });
+  if (!healthLimit.allowed) return rateLimitedResponse(healthLimit);
   try {
     const response = await aiFetch('/', { method: 'GET' }, 5_000);
     return NextResponse.json(

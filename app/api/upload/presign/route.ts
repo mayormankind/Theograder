@@ -37,13 +37,30 @@ export async function POST(request: NextRequest) {
       limit: 60, windowSeconds: 60 * 60,
     });
     if (!hourly.allowed) return rateLimitedResponse(hourly);
-    // Daily file cap: one bucket increment per requested file.
-    for (let i = 0; i < files.length; i++) {
-      const daily = await consumeRateLimit({
-        action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
-        limit: 200, windowSeconds: 24 * 60 * 60,
-      });
-      if (!daily.allowed) return rateLimitedResponse(daily);
+    // Daily file + byte caps (bytes counted in whole megabytes).
+    const dailyFiles = await consumeRateLimit({
+      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
+    });
+    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
+    const totalMb = Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024));
+    const dailyBytes = await consumeRateLimit({
+      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
+      limit: 1024, windowSeconds: 24 * 60 * 60, amount: totalMb,
+    });
+    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
+    // Outstanding intent cap: unconsumed signed uploads cannot pile up.
+    const outstanding = await prisma.uploadIntent.count({
+      where: {
+        userId: session.userId, consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (outstanding + files.length > 40) {
+      return NextResponse.json(
+        { error: 'Too many uploads in progress. Finish or wait for them to expire.' },
+        { status: 429 },
+      );
     }
 
     const exam = await prisma.exam.findFirst({

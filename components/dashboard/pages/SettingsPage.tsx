@@ -803,7 +803,7 @@ export default function SettingsPage({}: SettingsPageProps) {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-700">Push Notifications</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-                    Get notified when a batch finishes, a script needs review, or grading fails. Clean single grades stay in the app only.
+                    Get notified when a batch finishes, a script needs review, or grading fails. Clean single grades appear in your in-app notifications only, with no email or push.
                   </p>
                   <p className="mt-2 text-xs font-medium text-slate-600">
                     {pushChecking

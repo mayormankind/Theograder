@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
 import { rubricListWhere } from '@/lib/rubric-ownership';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 
 // Validation schemas
 const createRubricSchema = z.object({
@@ -77,8 +78,16 @@ export async function GET(request: NextRequest) {
       prisma.rubric.count({ where }),
     ]);
 
+    // Template rubrics from other lecturers: no owner id, no linked
+    // exam metadata.
+    const visibleRubrics = rubrics.map((rubric) => {
+      if (rubric.createdById === session.userId) return rubric;
+      const rest = { ...rubric } as Record<string, unknown>;
+      delete rest.createdById;
+      return { ...rest, exam: null };
+    });
     return NextResponse.json({
-      rubrics,
+      rubrics: visibleRubrics,
       pagination: {
         page,
         limit,
@@ -103,6 +112,20 @@ export async function POST(request: NextRequest) {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
 
+    const limited = await consumeRateLimit({
+      action: 'rubric-create', identifiers: [`user:${session.userId}`],
+      limit: 60, windowSeconds: 60 * 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
+    const ownedCount = await prisma.rubric.count({
+      where: { createdById: session.userId },
+    });
+    if (ownedCount >= 500) {
+      return NextResponse.json(
+        { error: 'Rubric limit reached for this account' },
+        { status: 409 },
+      );
+    }
     const body = await request.json();
     const validatedData = createRubricSchema.parse(body);
 
@@ -124,7 +147,7 @@ export async function POST(request: NextRequest) {
     const rubric = await prisma.$transaction(async (tx) => {
       if (validatedData.examId) {
         await tx.rubric.updateMany({
-          where: { examId: validatedData.examId, isActive: true },
+          where: { examId: validatedData.examId, isActive: true, createdById: session.userId },
           data: { isActive: false },
         });
       }

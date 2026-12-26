@@ -42,7 +42,7 @@ export async function PUT(request: NextRequest) {
     // Atomic: password + artifact clearing + session revocation +
     // push deletion commit together or the change fails.
     await prisma.$transaction(async (tx) => {
-      await clearCredentialArtifacts(tx, session.userId!, { password: hashed });
+      await clearCredentialArtifacts(tx, session.userId!, { password: hashed, passwordSetAt: new Date() });
     });
     const response = NextResponse.json({
       message: 'Password changed successfully. Please log in again.',

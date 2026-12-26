@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
+import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 
 export async function POST(
   request: NextRequest,
@@ -17,6 +18,18 @@ export async function POST(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const limited = await consumeRateLimit({
+      action: 'rubric-duplicate', identifiers: [`user:${userId}`],
+      limit: 60, windowSeconds: 60 * 60,
+    });
+    if (!limited.allowed) return rateLimitedResponse(limited);
+    const ownedCount = await prisma.rubric.count({ where: { createdById: userId } });
+    if (ownedCount >= 500) {
+      return NextResponse.json(
+        { error: 'Rubric limit reached for this account' },
+        { status: 409 },
+      );
+    }
     const body = await request.json().catch(() => ({}));
     const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 200) : '';
     const { id } = await params;

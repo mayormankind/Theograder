@@ -56,13 +56,18 @@ export async function POST(request: NextRequest) {
       deviceLabel: validated.deviceLabel,
       userAgent: truncatedUserAgent(request),
       enablePreference: body?.enable === true,
+      challengeId: typeof body?.challengeId === "string" ? body.challengeId.slice(0, 64) : undefined,
+      challengeCode: typeof body?.challengeCode === "string" ? body.challengeCode.slice(0, 12) : undefined,
     });
     return NextResponse.json({ subscribed: true, subscriptionId: subscription.id });
   } catch (error) {
     if (isMissingMigrationObjectError(error)) return unavailable();
     if (error instanceof PushOwnershipError) {
       return NextResponse.json(
-        { error: "This device is registered to another account. Enable notifications explicitly to move it." },
+        {
+          error: "This device is registered to another account. Confirm the code sent to this device to move it.",
+          code: "PUSH_PROOF_REQUIRED",
+        },
         { status: 409 },
       );
     }

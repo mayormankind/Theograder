@@ -91,3 +91,28 @@ export function privateJson(
     headers: { ...PRIVATE_NO_STORE, ...(init.headers ?? {}) },
   });
 }
+
+/**
+ * Reject oversized multipart bodies BEFORE formData() parses (and
+ * buffers) them. Browsers always send Content-Length for FormData;
+ * a missing/chunked length on these routes is refused.
+ */
+export function requireMultipartWithinLimit(
+  request: NextRequest,
+  maxBytes: number,
+): NextResponse | null {
+  const raw = request.headers.get("content-length");
+  if (!raw || !/^\d+$/.test(raw.trim())) {
+    return NextResponse.json(
+      { error: "Content-Length is required for uploads" },
+      { status: 411 },
+    );
+  }
+  if (Number(raw) > maxBytes) {
+    return NextResponse.json(
+      { error: "Upload is too large" },
+      { status: 413 },
+    );
+  }
+  return null;
+}

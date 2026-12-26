@@ -1,7 +1,6 @@
 // app/api/rubrics/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
 import { requireSameOrigin } from '@/lib/request-security';
@@ -71,10 +70,12 @@ export async function GET(
         { status: 404 }
       );
     }
-    // A template linked to someone else's exam must not disclose it.
-    const { exam, ...rest } = rubric;
+    // A template linked to someone else's exam must not disclose it,
+    // nor its owner's id.
+    const { exam, createdById, ...rest } = rubric;
     return NextResponse.json({
       ...rest,
+      ...(createdById === session.userId ? { createdById } : {}),
       exam: exam && exam.createdById === session.userId
         ? { id: exam.id, title: exam.title, courseCode: exam.courseCode, courseName: exam.courseName }
         : null,
@@ -99,14 +100,10 @@ export async function PUT(
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
     const { id } = await params;
-    // Check if rubric exists and belongs to user
     const existingRubric = await prisma.rubric.findFirst({
-      where: {
-        id: id,
-        createdById: session.userId,
-      },
+      where: { id: id, createdById: session.userId },
+      include: { questions: { select: { id: true } } },
     });
-
     if (!existingRubric) {
       return NextResponse.json(
         { error: 'Rubric not found or access denied' },
@@ -126,52 +123,89 @@ export async function PUT(
       }
     }
 
-    // Prepare update data
-    const updateData: Prisma.RubricUpdateInput = {
-      title: validatedData.title,
-      description: validatedData.description,
-      isTemplate: validatedData.isTemplate,
-      ...(validatedData.examId !== undefined
-        ? { isActive: Boolean(validatedData.examId) }
-        : {}),
-      ...(validatedData.examId !== undefined && {
-        exam: validatedData.examId
-          ? { connect: { id: validatedData.examId } }
-          : { disconnect: true },
-      }),
-    };
+    const questions = validatedData.questions;
+    const totalMarks = questions
+      ? questions.reduce((acc, q) => acc + q.maxScore, 0)
+      : undefined;
+    const targetExamId =
+      validatedData.examId !== undefined ? validatedData.examId : existingRubric.examId;
 
-    // If questions are provided, we need to handle the complex update
-    if (validatedData.questions) {
-      // Calculate new total marks
-      const totalMarks = validatedData.questions.reduce(
-        (acc, q) => acc + q.maxScore, 
-        0
-      );
-      updateData.totalMarks = totalMarks;
-
-      // Store questions in a const to avoid TypeScript issues
-      const questions = validatedData.questions;
-
-      // Delete existing questions and points, then recreate
-      await prisma.$transaction(async (tx) => {
-        // Delete existing points
-        await tx.rubricPoint.deleteMany({
+    // One atomic transaction: question replacement (or versioning),
+    // deactivation of the exam's previous active rubric, and this
+    // rubric's update/activation either all commit or none do.
+    const updatedRubric = await prisma.$transaction(async (tx) => {
+      // Graded rubric questions are FK-referenced by QuestionResult
+      // rows and cannot be deleted. Version instead: the graded
+      // rubric is detached as a previous version and a fresh rubric
+      // with the edited questions takes its place.
+      let gradedCount = 0;
+      if (questions && existingRubric.questions.length > 0) {
+        gradedCount = await tx.questionResult.count({
           where: {
-            question: {
-              rubricId: id,
+            rubricQuestionId: { in: existingRubric.questions.map((q) => q.id) },
+          },
+        });
+      }
+
+      if (targetExamId) {
+        await tx.rubric.updateMany({
+          where: {
+            examId: targetExamId, isActive: true, id: { not: id },
+            createdById: session.userId,
+          },
+          data: { isActive: false },
+        });
+      }
+
+      if (questions && gradedCount > 0) {
+        await tx.rubric.update({
+          where: { id },
+          data: {
+            examId: null,
+            isActive: false,
+            isTemplate: false,
+            title: `${existingRubric.title} (previous version)`.slice(0, 200),
+          },
+          select: { id: true },
+        });
+        return tx.rubric.create({
+          data: {
+            title: validatedData.title ?? existingRubric.title,
+            description:
+              validatedData.description !== undefined
+                ? validatedData.description
+                : existingRubric.description,
+            totalMarks: totalMarks ?? existingRubric.totalMarks,
+            isTemplate: validatedData.isTemplate ?? existingRubric.isTemplate,
+            isActive: Boolean(targetExamId),
+            examId: targetExamId,
+            createdById: session.userId!,
+            questions: {
+              create: questions.map((q, index) => ({
+                questionId: q.questionId || `Q${index + 1}`,
+                question: q.question,
+                maxScore: q.maxScore,
+                points: {
+                  create: (q.points ?? []).map((point) => ({
+                    point: point.point,
+                    weight: point.weight,
+                    maxScore: point.maxScore,
+                  })),
+                },
+              })),
             },
           },
-        });
-
-        // Delete existing questions
-        await tx.rubricQuestion.deleteMany({
-          where: {
-            rubricId: id,
+          include: {
+            questions: { include: { points: true }, orderBy: { questionId: 'asc' } },
           },
         });
+      }
 
-        // Create new questions and points
+      if (questions) {
+        await tx.rubricPoint.deleteMany({
+          where: { question: { rubricId: id } },
+        });
+        await tx.rubricQuestion.deleteMany({ where: { rubricId: id } });
         for (const [index, question] of questions.entries()) {
           const createdQuestion = await tx.rubricQuestion.create({
             data: {
@@ -181,11 +215,9 @@ export async function PUT(
               rubricId: id,
             },
           });
-
-          // Create points for this question
           if (question.points && question.points.length > 0) {
             await tx.rubricPoint.createMany({
-              data: question.points.map(point => ({
+              data: question.points.map((point) => ({
                 point: point.point,
                 weight: point.weight,
                 maxScore: point.maxScore,
@@ -194,41 +226,43 @@ export async function PUT(
             });
           }
         }
-      });
-    }
+      }
 
-    if (validatedData.examId) {
-      await prisma.rubric.updateMany({
-        where: { examId: validatedData.examId, isActive: true, id: { not: id } },
-        data: { isActive: false },
-      });
-    }
-    const updatedRubric = await prisma.rubric.update({
-      where: { id: id },
-      data: updateData,
-      include: {
-        questions: {
-          include: {
-            points: true,
-          },
-          orderBy: {
-            questionId: 'asc',
-          },
+      return tx.rubric.update({
+        where: { id: id },
+        data: {
+          title: validatedData.title,
+          description: validatedData.description,
+          isTemplate: validatedData.isTemplate,
+          ...(totalMarks !== undefined ? { totalMarks } : {}),
+          ...(validatedData.examId !== undefined
+            ? { isActive: Boolean(validatedData.examId) }
+            : {}),
+          ...(validatedData.examId !== undefined && {
+            exam: validatedData.examId
+              ? { connect: { id: validatedData.examId } }
+              : { disconnect: true },
+          }),
         },
-      },
+        include: {
+          questions: { include: { points: true }, orderBy: { questionId: 'asc' } },
+        },
+      });
     });
 
     return NextResponse.json(updatedRubric);
   } catch (error) {
     console.warn('[rubrics] updating rubric failed', { error: error instanceof Error ? error.name : 'unknown' });
-    
     if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: 'Validation failed' }, { status: 400 });
+    }
+    const code = (error as { code?: unknown })?.code;
+    if (code === 'P2003' || code === 'P2014') {
       return NextResponse.json(
-        { error: 'Validation failed' },
-        { status: 400 }
+        { error: 'This rubric has graded results and cannot be edited that way. Duplicate it to make changes.' },
+        { status: 409 },
       );
     }
-
     return NextResponse.json(
       { error: 'Failed to update rubric' },
       { status: 500 }
@@ -270,10 +304,20 @@ export async function DELETE(
       );
     }
 
-    // Delete rubric (cascade will handle questions and points)
-    await prisma.rubric.delete({
-      where: { id: id },
-    });
+    // Delete rubric (cascade handles questions/points; graded
+    // questions are FK-protected and refuse gracefully).
+    try {
+      await prisma.rubric.delete({ where: { id: id } });
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      if (code === 'P2003' || code === 'P2014') {
+        return NextResponse.json(
+          { error: 'This rubric has graded results and cannot be deleted' },
+          { status: 409 },
+        );
+      }
+      throw error;
+    }
 
     return NextResponse.json({
       message: 'Rubric deleted successfully',

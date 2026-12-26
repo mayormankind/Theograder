@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hashRateLimitKey } from "@/lib/auth-tokens";
@@ -17,16 +18,26 @@ export function windowStartFor(now: number, windowSeconds: number): number {
 /**
  * Durable fixed-window limiter. Each identifier gets its own bucket;
  * the request is allowed only if every bucket is within the limit.
- * Increments are atomic upserts, so parallel serverless instances
- * cannot race past the limit. Fails closed (unavailable) when the
- * rate-limit table has not been migrated yet.
+ *
+ * The increment is conditional (count + amount <= limit) in one
+ * atomic upsert: blocked requests do NOT keep incrementing the
+ * bucket, so an attacker cannot extend a victim's lockout or inflate
+ * counters, and parallel instances cannot race past the limit.
+ * Fails closed (unavailable) when the table is not migrated yet.
+ * Expired buckets are cleaned opportunistically.
  */
 export async function consumeRateLimit(input: {
   action: string;
   identifiers: string[];
   limit: number;
   windowSeconds: number;
+  /** Units consumed (e.g. megabytes for byte caps). Default 1. */
+  amount?: number;
 }): Promise<RateLimitResult> {
+  const amount = Math.max(1, Math.floor(input.amount ?? 1));
+  if (amount > input.limit) {
+    return { allowed: false, retryAfterSeconds: input.windowSeconds };
+  }
   const now = Date.now();
   const windowStart = new Date(windowStartFor(now, input.windowSeconds));
   const expiresAt = new Date(windowStart.getTime() + input.windowSeconds * 1000);
@@ -34,21 +45,26 @@ export async function consumeRateLimit(input: {
   try {
     for (const identifier of input.identifiers) {
       const keyHash = hashRateLimitKey(input.action, identifier);
-      const bucket = await prisma.rateLimitBucket.upsert({
-        where: {
-          action_keyHash_windowStart: {
-            action: input.action,
-            keyHash,
-            windowStart,
-          },
-        },
-        create: { action: input.action, keyHash, windowStart, count: 1, expiresAt },
-        update: { count: { increment: 1 } },
-        select: { count: true },
-      });
-      if (bucket.count > input.limit) {
+      const rows = await prisma.$queryRaw<Array<{ count: number }>>`
+        INSERT INTO "rate_limit_buckets"
+          ("id", "action", "keyHash", "windowStart", "count", "expiresAt", "createdAt", "updatedAt")
+        VALUES
+          (${crypto.randomUUID()}, ${input.action}, ${keyHash}, ${windowStart},
+           ${amount}, ${expiresAt}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT ("action", "keyHash", "windowStart") DO UPDATE
+          SET "count" = "rate_limit_buckets"."count" + ${amount},
+              "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "rate_limit_buckets"."count" + ${amount} <= ${input.limit}
+        RETURNING "count"`;
+      if (rows.length === 0) {
         return { allowed: false, retryAfterSeconds };
       }
+    }
+    // Opportunistic cleanup of expired buckets (sampled, indexed).
+    if (Math.random() < 0.02) {
+      void prisma.rateLimitBucket
+        .deleteMany({ where: { expiresAt: { lt: new Date(now) } } })
+        .catch(() => {});
     }
     return { allowed: true, retryAfterSeconds: 0 };
   } catch (error) {

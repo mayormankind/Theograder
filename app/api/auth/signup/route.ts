@@ -6,6 +6,7 @@ import { emailService } from '@/lib/services/email-service';
 import { clientIp, requireSameOrigin } from '@/lib/request-security';
 import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
+import { isUniqueViolation } from '@/lib/auth-flow';
 
 const GENERIC_MESSAGE =
   'If this email can be registered, a verification link has been sent. Please check your inbox.';
@@ -17,16 +18,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null);
     const name = typeof body?.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
     const email = normalizeEmail(body?.email);
-    const password = typeof body?.password === 'string' ? body.password : '';
     if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name) || !email) {
       return NextResponse.json({ error: 'Name and a valid email are required' }, { status: 400 });
     }
-    if (password.length < 8 || password.length > 128) {
-      return NextResponse.json(
-        { error: 'Password must be between 8 and 128 characters long' },
-        { status: 400 },
-      );
-    }
+    // No password is accepted at signup. The mailbox owner sets it
+    // during first verification, so pre-registering someone else's
+    // email (account pre-hijacking) gives the registrant nothing.
     const byIp = await consumeRateLimit({
       action: 'signup', identifiers: [`ip:${clientIp(request)}`], limit: 5, windowSeconds: 60 * 60,
     });
@@ -36,8 +33,9 @@ export async function POST(request: NextRequest) {
     });
     if (!byEmail.allowed) return rateLimitedResponse(byEmail);
 
-    // Hash regardless of existence so timing does not reveal accounts.
-    const hashedPassword = await bcrypt.hash(password, 12);
+    // Unusable random password until verification sets a real one.
+    // Hashed regardless of existence so timing does not reveal accounts.
+    const hashedPassword = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
     const existingUser = await prisma.user.findUnique({
       where: { email },
       select: { id: true },
@@ -66,6 +64,11 @@ export async function POST(request: NextRequest) {
     await emailService.sendVerificationEmail(user.email, user.name, verificationToken);
     return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 201 });
   } catch (error) {
+    // Concurrent signup for the same email: generic response, no
+    // existence leak from the unique violation.
+    if (isUniqueViolation(error)) {
+      return NextResponse.json({ message: GENERIC_MESSAGE }, { status: 201 });
+    }
     console.error('Signup failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

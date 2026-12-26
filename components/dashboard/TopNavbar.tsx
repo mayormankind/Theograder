@@ -167,6 +167,9 @@ export default function TopNavbar({ activePage, onNavigate, onMenuClick }: TopNa
       if (response.ok) {
         toast.success("Logged out successfully");
         router.push("/auth/login");
+      } else {
+        const data = await response.json().catch(() => ({}));
+        toast.error(data.error || "Logout could not be confirmed. Please retry.");
       }
     } catch (error) {
       console.error("Logout failed:", error);

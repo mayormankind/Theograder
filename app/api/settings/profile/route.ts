@@ -84,11 +84,14 @@ export async function PUT(request: NextRequest) {
       if (!valid) {
         return NextResponse.json({ error: 'Current password is incorrect' }, { status: 400 });
       }
-      const existing = await prisma.user.findUnique({
-        where: { email: newEmail },
+      const existing = await prisma.user.findFirst({
+        where: {
+          OR: [{ email: newEmail }, { pendingEmail: newEmail }],
+          id: { not: current.id },
+        },
         select: { id: true },
       });
-      if (existing && existing.id !== current.id) {
+      if (existing) {
         return NextResponse.json({ error: 'Email is already in use' }, { status: 400 });
       }
       const token = crypto.randomBytes(32).toString('hex');
@@ -145,6 +148,9 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation failed' }, { status: 400 });
+    }
+    if (error && typeof error === 'object' && (error as Record<string, unknown>).code === 'P2002') {
+      return NextResponse.json({ error: 'Email is already in use' }, { status: 400 });
     }
     console.warn('[profile] update failed', { error: error instanceof Error ? error.name : 'unknown' });
     return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 });

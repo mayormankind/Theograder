@@ -14,8 +14,16 @@ export function escapeHtml(value: unknown): string {
  * apostrophe, which Excel/Sheets render as text.
  */
 export function csvCell(value: unknown): string {
+  // Real numbers are data, not formulas; only text cells are prefixed.
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return `"${value}"`;
+  }
   let text = value === null || value === undefined ? "" : String(value);
-  if (/^[\t\r\n ]*[=+\-@]/.test(text) || /^[\t\r]/.test(text)) {
+  // Formula injection edge cases: leading whitespace/BOM/zero-width
+  // characters, tab/CR separators, and the | / % DDE-style leaders some
+  // spreadsheet apps also evaluate.
+  const stripped = text.replace(/^[\s\uFEFF\u200B\u200C\u200D]+/, "");
+  if (/^[=+\-@|%]/.test(stripped) || /^[\t\r]/.test(text)) {
     text = `'${text}`;
   }
   return `"${text.replace(/"/g, '""')}"`;

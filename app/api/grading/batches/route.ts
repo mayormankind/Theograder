@@ -48,6 +48,23 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
+    // No overlapping open batches over the same scripts: a script in
+    // two batches would double-notify and race its own processing.
+    const overlapping = await prisma.gradingBatch.findFirst({
+      where: {
+        userId: session.userId,
+        state: "OPEN",
+        expiresAt: { gt: new Date() },
+        expectedScriptIds: { hasSome: scriptIds },
+      },
+      select: { id: true },
+    });
+    if (overlapping) {
+      return NextResponse.json(
+        { error: "One or more scripts are already in an open grading batch" },
+        { status: 409 },
+      );
+    }
     const batch = await prisma.gradingBatch.create({
       data: {
         userId: session.userId!,

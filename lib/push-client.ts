@@ -115,11 +115,41 @@ export async function enablePushOnThisDevice(): Promise<PushSubscription> {
     });
     createdHere = true;
   }
-  const response = await fetch("/api/push/subscriptions", {
+  let response = await fetch("/api/push/subscriptions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...subscriptionPayload(subscription), enable: true }),
   });
+  if (!response.ok) {
+    const first = await response.clone().json().catch(() => ({}));
+    if (first.code === "PUSH_PROOF_REQUIRED") {
+      // Device-possession proof: a code is pushed to this device and
+      // the person holding it enters it to move the subscription.
+      const challengeResponse = await fetch("/api/push/subscriptions/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      const challenge = await challengeResponse.json().catch(() => ({}));
+      if (!challengeResponse.ok || !challenge.challengeId) {
+        throw new Error(challenge.error || "Could not send a confirmation code to this device.");
+      }
+      const code = window.prompt(
+        "This device was registered to another account. Enter the 6-digit code from the notification just sent to this device:",
+      );
+      if (!code) throw new Error("Device confirmation was cancelled.");
+      response = await fetch("/api/push/subscriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...subscriptionPayload(subscription),
+          enable: true,
+          challengeId: challenge.challengeId,
+          challengeCode: code.trim(),
+        }),
+      });
+    }
+  }
   if (!response.ok) {
     // A failed enable must not destroy a subscription that already
     // existed; only roll back one created by this attempt.
@@ -127,6 +157,9 @@ export async function enablePushOnThisDevice(): Promise<PushSubscription> {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || "Could not finish enabling notifications.");
   }
+  try {
+    window.localStorage.setItem("theograder-push-endpoint", subscription.endpoint);
+  } catch {}
   return subscription;
 }
 
@@ -148,11 +181,38 @@ export async function syncExistingPushSubscription(): Promise<void> {
     if (!(await isPushServerConfigured())) return;
     const subscription = await getCurrentPushSubscription();
     if (!subscription) return;
-    await fetch("/api/push/subscriptions", {
+    let knownEndpoint: string | null = null;
+    try {
+      knownEndpoint = window.localStorage.getItem("theograder-push-endpoint");
+    } catch {}
+    if (knownEndpoint && knownEndpoint !== subscription.endpoint) {
+      // Browser rotated the subscription: prove the old endpoint so
+      // rotation works even at the per-user device cap.
+      const rotated = await fetch("/api/push/subscriptions/rotate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...subscriptionPayload(subscription),
+          oldEndpoint: knownEndpoint,
+        }),
+      }).catch(() => null);
+      if (rotated?.ok) {
+        try {
+          window.localStorage.setItem("theograder-push-endpoint", subscription.endpoint);
+        } catch {}
+        return;
+      }
+    }
+    const synced = await fetch("/api/push/subscriptions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(subscriptionPayload(subscription)),
     });
+    if (synced.ok) {
+      try {
+        window.localStorage.setItem("theograder-push-endpoint", subscription.endpoint);
+      } catch {}
+    }
   } catch {
     // Sync is a safety net for account switching/rotation; never break the app.
   }
@@ -187,5 +247,8 @@ export async function logoutWithPushCleanup(): Promise<Response> {
     });
   } finally {
     await subscription?.unsubscribe().catch(() => false);
+    try {
+      window.localStorage.removeItem("theograder-push-endpoint");
+    } catch {}
   }
 }

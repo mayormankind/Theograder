@@ -30,6 +30,7 @@ import {
   shouldPushSingleGrade,
 } from "@/lib/push-policy";
 import { isMissingMigrationObjectError } from "@/lib/migration-compat";
+import { STAGE_CAPS_MS, stageTimeoutMs } from "@/lib/ai-budget";
 
 import { normalizeMatric, isValidMatric } from "@/lib/utils/matric";
 import {
@@ -58,6 +59,7 @@ export async function POST(
     return NextResponse.json({ error: "Invalid batch" }, { status: 400 });
   }
   const attemptId = crypto.randomUUID();
+  const startedAt = Date.now();
   let previousResult: { totalScore: number; maxScore: number } | null = null;
   let authenticatedUserId: string | null = null;
   let authenticatedExamId: string | null = null;
@@ -122,12 +124,14 @@ export async function POST(
     options: { notifyFailure?: boolean } = {},
   ) => {
     await recordBatchAttempt("FAILED");
-    await prisma.script
-      .update({
-        where: { id: scriptId },
-        data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
-      })
-      .catch(() => {});
+    if (authenticatedUserId) {
+      await prisma.script
+        .updateMany({
+          where: { id: scriptId, exam: { createdById: authenticatedUserId } },
+          data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
+        })
+        .catch(() => {});
+    }
     if (options.notifyFailure) scheduleFailureNotification();
     return NextResponse.json(
       {
@@ -223,7 +227,7 @@ export async function POST(
         });
         const stale =
           existing?.status === "PROCESSING" &&
-          Date.now() - existing.updatedAt.getTime() > 20 * 60 * 1000;
+          Date.now() - existing.updatedAt.getTime() > 6 * 60 * 1000;
         if (!stale) {
           return NextResponse.json(
             { error: "This script was already processed in this batch" },
@@ -234,7 +238,7 @@ export async function POST(
           where: {
             batchId, scriptId, userId: session.userId,
             status: "PROCESSING",
-            updatedAt: { lt: new Date(Date.now() - 20 * 60 * 1000) },
+            updatedAt: { lt: new Date(Date.now() - 6 * 60 * 1000) },
           },
           data: { attemptCount: { increment: 1 } },
         });
@@ -287,7 +291,7 @@ export async function POST(
         exam: { createdById: session.userId },
         OR: [
           { status: { not: "PROCESSING" } },
-          { updatedAt: { lt: new Date(Date.now() - 20 * 60 * 1000) } },
+          { updatedAt: { lt: new Date(Date.now() - 6 * 60 * 1000) } },
         ],
       },
       data: { status: "PROCESSING" },
@@ -310,7 +314,11 @@ export async function POST(
       ) {
         throw new Error("Script file path is invalid");
       }
-      fileBuffer = await downloadFileFromSupabase(uploadsBucket(), script.filePath);
+      fileBuffer = await downloadFileFromSupabase(
+        uploadsBucket(),
+        script.filePath,
+        Math.min(Math.max(script.fileSize, 1), 20 * 1024 * 1024),
+      );
       if (
         fileBuffer.length === 0 ||
         fileBuffer.length > 20 * 1024 * 1024 ||
@@ -351,7 +359,7 @@ export async function POST(
       const ocrResponse = await aiFetch("/ocr", {
         method: "POST",
         body: ocrFormData,
-      }, 120_000);
+      }, stageTimeoutMs({ startedAt, stageCapMs: STAGE_CAPS_MS.ocr }));
 
       if (!ocrResponse.ok) {
         console.warn("[ai] ocr failed", { status: ocrResponse.status });
@@ -477,8 +485,8 @@ export async function POST(
     }
 
     // Save extracted text and potentially fallback identity
-    await prisma.script.update({
-      where: { id: scriptId },
+    await prisma.script.updateMany({
+      where: { id: scriptId, exam: { createdById: session.userId } },
       data: dataToUpdate,
     });
 
@@ -499,7 +507,7 @@ export async function POST(
         raw_text: extractedText,
         expected_labels: expectedLabels,
       }),
-    }, 60_000);
+    }, stageTimeoutMs({ startedAt, stageCapMs: STAGE_CAPS_MS.segment }));
 
     if (!segmentResponse.ok) {
       // 429/504 retryable later; 401/503 configuration. Either way the
@@ -557,7 +565,7 @@ export async function POST(
     const gradeResponse = await aiFetch("/grade", {
       method: "POST",
       body: formData,
-    }, 180_000);
+    }, stageTimeoutMs({ startedAt, stageCapMs: STAGE_CAPS_MS.grade }));
 
     if (!gradeResponse.ok) {
       // A 503 from the AI service means the embedding/OCR provider is
@@ -695,6 +703,7 @@ export async function POST(
       segments,
       extractedText,
       newTotal: totalScore,
+      newMax: selectionResult.totalMaxScore || undefined,
       previous: previousResult,
       force: forceRegrade,
     });
@@ -846,8 +855,8 @@ export async function POST(
       }
 
       // Update script status
-      await tx.script.update({
-        where: { id: scriptId },
+      await tx.script.updateMany({
+        where: { id: scriptId, exam: { createdById: session.userId } },
         data: { status: "PROCESSED" },
       });
       return newResult.id;
@@ -895,6 +904,27 @@ export async function POST(
 
     await recordBatchAttempt("SUCCESS", needsReview, newResultId);
 
+    if (!batchId && !needsReview) {
+      // Clean single grade: in-app notification only, no email/push.
+      // Settings copy promises exactly this behaviour.
+      const userId = session.userId!;
+      after(async () => {
+        await notificationService
+          .notify({
+            userId,
+            type: "GRADING_COMPLETE",
+            title: "Script graded",
+            message: "A script finished grading with no review flags. Open the result to see the breakdown.",
+            link: `/dashboard/results?scriptId=${script.id}`,
+            scriptId: script.id,
+            examId: script.examId,
+            dedupeKey: `script:${script.id}:result:${newResultId}:graded`,
+            channels: { inApp: true, email: false, push: false },
+            metadata: { scriptId: script.id, resultId: newResultId },
+          })
+          .catch(() => {});
+      });
+    }
     if (
       shouldPushSingleGrade({
         batchId,
@@ -961,12 +991,14 @@ export async function POST(
     // Result on failure — an ungraded script must never look like a
     // student who scored 0. When a previous result exists the script
     // goes back to PROCESSED, because that result is still current.
-    await prisma.script
-      .update({
-        where: { id: scriptId },
-        data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
-      })
-      .catch(() => {});
+    if (authenticatedUserId) {
+      await prisma.script
+        .updateMany({
+          where: { id: scriptId, exam: { createdById: authenticatedUserId } },
+          data: { status: previousResult ? "PROCESSED" : "UPLOADED" },
+        })
+        .catch(() => {});
+    }
 
     await recordBatchAttempt("FAILED");
     scheduleFailureNotification();

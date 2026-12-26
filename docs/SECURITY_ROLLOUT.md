@@ -59,6 +59,12 @@ any further preview testing with signed-in accounts:
 - [ ] Schedule orphan cleanup: expired unconsumed `upload_intents`
       rows and their storage objects, and expired `grading_batches`
       / `rate_limit_buckets` rows.
+- [ ] **Bucket file-size limits (platform gate):** set the `uploads`
+      bucket limit to 20MB and `avatars` to 2MB in Supabase Storage
+      settings, with allowed MIME types PDF/JPEG/PNG (uploads) and
+      WebP (avatars). Code HEAD/stream-verifies size before buffering,
+      but only the bucket limit stops an oversized signed upload from
+      being stored in the first place.
 
 ## 4. Database migration (platform gate)
 
@@ -78,10 +84,16 @@ SELECT "examId", COUNT(*) FROM rubrics
 - [ ] Apply the migration to the Preview database first, run the
       full signed-in test pass there, then schedule Production.
 - [ ] Effects to communicate: outstanding OTPs, verification and
-      reset tokens are invalidated; existing sessions keep working
-      and upgrade to hashed ids on first use; emails are lowercased;
-      existing verified users skip onboarding; one active rubric per
-      exam is backfilled deterministically (earliest created).
+      reset tokens are invalidated; **all preview-era sessions are
+      revoked** (legacy raw session ids are no longer accepted and
+      `sessionIdHash` is NOT NULL; deployed cookie is
+      `__Host-theograder-session`), so every lecturer signs in again;
+      emails are lowercased; existing verified users skip onboarding
+      and keep their password (`passwordSetAt` backfilled), while
+      unverified accounts must set a password at first verification
+      (signup no longer stores one); deactivated accounts stay
+      deactivated across verification/email change; one active rubric
+      per exam is backfilled deterministically (earliest created).
 - [ ] Verify RLS: every table in `public` has RLS enabled, no
       policies for `anon`/`authenticated`, and grants revoked.
       Prisma (table owner) and the service role bypass RLS by design.
@@ -92,8 +104,12 @@ SELECT "examId", COUNT(*) FROM rubrics
 ## 5. Push / VAPID (platform gate)
 
 - [ ] Validate the production VAPID pair (P-256 public key, 32-byte
-      private key, `mailto:` or HTTPS `VAPID_SUBJECT`). Invalid
+      private key, `mailto:` or HTTPS `VAPID_SUBJECT`). Code now also
+      checks the public/private pair actually match. Invalid
       configuration disables push cleanly instead of erroring.
+- [ ] Moving a push subscription registered to another account now
+      requires entering a code pushed to that device; test the
+      shared-device flow on the isolated preview.
 - [ ] If keys rotate, clients detect the application-server-key
       mismatch and resubscribe; expect a one-time re-enable prompt.
 - [ ] Per-user cap is 10 subscriptions; failing endpoints are
@@ -114,3 +130,18 @@ SELECT "examId", COUNT(*) FROM rubrics
       password reset, upload (presigned + direct), grading batch,
       push enable/test/rotate/logout, exports.
 - [ ] Mobile-width check of upload, scripts and settings pages.
+
+## 8. Round-2 notes
+
+- Batch summaries use a per-channel notification outbox
+  (`notification_outbox`): batch close and the outbox row commit
+  together; retrying a closed batch completes only unfinished
+  channels. Schedule a periodic retry sweep for rows with
+  `nextAttemptAt` due if a channel must complete without a client
+  retry.
+- Global AI concurrency is capped by `ai_leases` (4 concurrent
+  expensive calls) plus a global daily call cap in
+  `rate_limit_buckets`; tune in `lib/ai-service.ts` if the AI service
+  capacity changes.
+- The keep-alive workflow file update remains blocked by the GitHub
+  403 gate and is **not** fixed by this branch.

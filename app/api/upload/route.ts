@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/session';
-import { requireSameOrigin } from '@/lib/request-security';
+import { requireMultipartWithinLimit, requireSameOrigin } from '@/lib/request-security';
 import {
   deleteFileFromSupabase,
   uploadFileToSupabase,
@@ -29,6 +29,8 @@ export async function POST(request: NextRequest) {
   try {
     const session = await requireAuth(request);
     if (session instanceof NextResponse) return session;
+    const tooLarge = requireMultipartWithinLimit(request, MAX_TOTAL_BYTES + 1024 * 1024);
+    if (tooLarge) return tooLarge;
 
     const formData = await request.formData();
     let files = formData.getAll('files').filter((f): f is File => f instanceof File);
@@ -52,13 +54,17 @@ export async function POST(request: NextRequest) {
       limit: 30, windowSeconds: 60 * 60,
     });
     if (!hourly.allowed) return rateLimitedResponse(hourly);
-    for (let i = 0; i < files.length; i++) {
-      const daily = await consumeRateLimit({
-        action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
-        limit: 200, windowSeconds: 24 * 60 * 60,
-      });
-      if (!daily.allowed) return rateLimitedResponse(daily);
-    }
+    const dailyFiles = await consumeRateLimit({
+      action: 'upload-files-daily', identifiers: [`user:${session.userId}`],
+      limit: 200, windowSeconds: 24 * 60 * 60, amount: files.length,
+    });
+    if (!dailyFiles.allowed) return rateLimitedResponse(dailyFiles);
+    const dailyBytes = await consumeRateLimit({
+      action: 'upload-bytes-daily', identifiers: [`user:${session.userId}`],
+      limit: 1024, windowSeconds: 24 * 60 * 60,
+      amount: Math.ceil(files.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)),
+    });
+    if (!dailyBytes.allowed) return rateLimitedResponse(dailyBytes);
 
     const exam = await prisma.exam.findFirst({
       where: { id: examId, createdById: session.userId },

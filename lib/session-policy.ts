@@ -53,6 +53,7 @@ export function remainingCookieMaxAge(
 export function isValidSessionPayload(
   payload: SessionPayloadShape | null | undefined,
   now = Date.now(),
+  options: { allowExpired?: boolean } = {},
 ): boolean {
   if (!payload || payload.isLoggedIn !== true) return false;
   if (typeof payload.userId !== "string" || payload.userId.length === 0) {
@@ -84,5 +85,5 @@ export function isValidSessionPayload(
   if (Math.abs(payload.expiresAt - payload.issuedAt - expectedLifetime) > 60_000) {
     return false;
   }
-  return payload.expiresAt > now && payload.issuedAt <= now + 60_000;
+  return (options.allowExpired === true || payload.expiresAt > now) && payload.issuedAt <= now + 60_000;
 }

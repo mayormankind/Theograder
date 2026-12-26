@@ -22,7 +22,14 @@ model User {
   
   // Authentication fields
   emailVerified DateTime?
+  // Separate from emailVerified: deactivation must survive verification
+  // and email changes; only an explicit admin action clears it.
+  deactivatedAt DateTime?
   isActive     Boolean @default(false)
+  // Null until the mailbox owner sets a password during first
+  // verification. Signup never stores the registrant's password, so an
+  // attacker who pre-registers a victim's email gains nothing.
+  passwordSetAt DateTime?
   lastLoginAt  DateTime?
   
   // OTP fields (HMAC hash only, never the plain code)
@@ -30,7 +37,7 @@ model User {
   otpExpiresAt DateTime?
   otpAttempts  Int @default(0)
   otpLastSentAt DateTime?
-  pendingEmail String?
+  pendingEmail String? @unique
   
   // Password reset fields
   resetToken   String?
@@ -48,6 +55,8 @@ model User {
   authSessions AuthSession[]
   pushSubscriptions PushSubscription[]
   pushDeliveries PushDelivery[]
+  notificationOutbox NotificationOutbox[]
+  pushChallenges PushReassignmentChallenge[]
   gradingBatchAttempts GradingBatchAttempt[]
   gradingBatches GradingBatch[]
   uploadIntents UploadIntent[]
@@ -337,10 +346,12 @@ model Notification {
   // /api/scripts/[scriptId], superseding the flag that was raised for it.
   resolved    Boolean          @default(false)
   link        String?          // URL route to navigate to (e.g. /dashboard/results?scriptId=...)
+  dedupeKey   String?          // exactly-once in-app delivery key (outbox)
   metadata    Json?            // Extra parameters (e.g. { examId: "...", successCount: 12 })
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
 
+  @@unique([userId, dedupeKey])
   @@index([userId])
   @@index([read])
   @@map("notifications")
@@ -376,7 +387,7 @@ model AuthSession {
   id          String    @id @default(cuid())
   // SHA-256 of the random cookie session id. The raw id is never stored
   // for new sessions and never returned by any API.
-  sessionIdHash String? @unique
+  sessionIdHash String @unique
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   rememberMe  Boolean   @default(false)
@@ -430,6 +441,9 @@ model PushDelivery {
   examId     String?
   batchId    String?
   status     String    @default("CLAIMED")
+  // Devices already delivered: a retry after partial failure only
+  // targets the rest, never duplicates a delivered device.
+  sentSubscriptionIds String[] @default([])
   sentCount  Int       @default(0)
   failedCount Int      @default(0)
   sentAt     DateTime?
@@ -524,4 +538,74 @@ model RateLimitBucket {
   @@unique([action, keyHash, windowStart])
   @@index([expiresAt])
   @@map("rate_limit_buckets")
+}
+
+
+// Durable per-channel notification outbox. A row is created in the same
+// transaction that closes a grading batch (or before any channel fires
+// for single-script events); each channel is claimed atomically and
+// retried independently, so a crash/failure in one channel can neither
+// suppress nor duplicate the others.
+model NotificationOutbox {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dedupeKey     String
+  type          String
+  title         String
+  message       String
+  link          String?
+  metadata      Json?
+  pushPayload   Json?
+  scriptId      String?
+  examId        String?
+  batchId       String?
+  inAppStatus   String    @default("PENDING")
+  emailStatus   String    @default("PENDING")
+  pushStatus    String    @default("PENDING")
+  inAppAttempts Int       @default(0)
+  emailAttempts Int       @default(0)
+  pushAttempts  Int       @default(0)
+  claimToken    String?
+  claimedAt     DateTime?
+  nextAttemptAt DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([userId, dedupeKey])
+  @@index([nextAttemptAt])
+  @@index([batchId])
+  @@map("notification_outbox")
+}
+
+// Device-possession challenge for moving a push subscription that is
+// registered to another account: a short code is pushed to the existing
+// subscription and must be entered by whoever holds the device.
+model PushReassignmentChallenge {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpointHash String
+  codeHash     String
+  attempts     Int       @default(0)
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, endpointHash])
+  @@index([expiresAt])
+  @@map("push_reassignment_challenges")
+}
+
+// Global AI concurrency leases: at most N expensive AI calls run at
+// once across every serverless instance. Expired leases are reclaimable.
+model AiLease {
+  id        String   @id @default(cuid())
+  kind      String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("ai_leases")
 }

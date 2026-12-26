@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
-import { sumCountedScores } from "@/lib/utils/result-totals";
+import { scorePercentage, sumCountedScores } from "@/lib/utils/result-totals";
 import { isMissingReviewColumnError } from "@/lib/utils/segmentation-warnings";
 import { withMissingColumnFallback } from "@/lib/db-compat";
 import { requireSameOrigin, PRIVATE_NO_STORE } from "@/lib/request-security";
@@ -444,8 +444,11 @@ export async function GET(request: NextRequest) {
                   similarities.length
                 : 0;
 
+            // JSON export never carries full student answer text.
+            const { answer: _answer, ...questionWithoutAnswer } = q;
             return {
-              ...q,
+              ...questionWithoutAnswer,
+              answerPresent: Boolean(_answer),
               matchedConcepts: breakdown.matchedConcepts || [],
               partialConcepts: breakdown.partialConcepts || [],
               missingConcepts: breakdown.missingConcepts || [],
@@ -459,7 +462,15 @@ export async function GET(request: NextRequest) {
           };
         });
 
-        return NextResponse.json({ results: mappedResults });
+        return NextResponse.json(
+          { results: mappedResults },
+          {
+            headers: {
+              ...PRIVATE_NO_STORE,
+              "Content-Disposition": 'attachment; filename="results-export.json"',
+            },
+          },
+        );
       }
 
       const fetchExportResults = (includeReview: boolean) =>
@@ -618,8 +629,8 @@ function generateCSVExport(results: ExportResult[]) {
       result.exam.courseCode || "",
       result.totalScore,
       result.maxScore,
-      result.maxScore > 0
-        ? `${((result.totalScore / result.maxScore) * 100).toFixed(2)}%`
+      scorePercentage(result.totalScore, result.maxScore) !== null
+        ? `${scorePercentage(result.totalScore, result.maxScore)!.toFixed(2)}%`
         : "",
       result.confidence?.toFixed(3) || "",
       result.status,

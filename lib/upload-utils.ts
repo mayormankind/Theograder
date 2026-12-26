@@ -26,7 +26,7 @@ export async function extractAndSaveIdentity(
     const response = await aiFetch(
       '/extract-identity',
       { method: 'POST', body: formData },
-      60_000,
+      45_000,
     );
     if (!response.ok) {
       console.warn('[identity] extraction unavailable', { status: response.status });

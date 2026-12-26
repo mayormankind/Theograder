@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { requireSameOrigin } from "@/lib/request-security";
+import { notificationService } from "@/lib/services/notification-service";
+import { after } from "next/server";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,6 +20,30 @@ export async function GET(request: NextRequest) {
     if (unreadOnly) {
       whereClause.read = false;
     }
+
+    // Opportunistic outbox recovery: dispatch due unfinished channels
+    // for this user after responding.
+    after(async () => {
+      const due = await prisma.notificationOutbox.findMany({
+        where: {
+          userId: session.userId,
+          OR: [
+            { inAppStatus: { in: ["PENDING", "FAILED"] } },
+            { emailStatus: { in: ["PENDING", "FAILED"] } },
+            { pushStatus: { in: ["PENDING", "FAILED"] } },
+          ],
+          AND: [
+            { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date() } }] },
+          ],
+        },
+        select: { id: true },
+        take: 5,
+        orderBy: { createdAt: "asc" },
+      }).catch(() => []);
+      for (const row of due) {
+        await notificationService.dispatchOutbox(row.id).catch(() => {});
+      }
+    });
 
     const [notifications, total, unreadCount] = await Promise.all([
       prisma.notification.findMany({

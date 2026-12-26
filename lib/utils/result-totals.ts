@@ -66,3 +66,19 @@ export function selectionExcludedReason(
     ? `Not counted: only the best answers count toward the total, and this one scored lower (${round2(score)}/${maxScore}).`
     : "Not counted: the student answered more questions than required, and this one came after the limit.";
 }
+
+/**
+ * Percentage denominator is the result's own maxScore (the selected
+ * questions' maximum, e.g. 60 for answer-any-3-of-5), never the exam
+ * totalMarks. Returns null when there is no usable denominator.
+ */
+export function scorePercentage(
+  totalScore: number,
+  maxScore: number,
+): number | null {
+  if (!Number.isFinite(totalScore) || !Number.isFinite(maxScore) || maxScore <= 0) {
+    return null;
+  }
+  const pct = (totalScore / maxScore) * 100;
+  return Math.min(100, Math.max(0, Math.round(pct * 100) / 100));
+}

@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     let verified: { bytes: Uint8Array; contentType: string | null } | null = null;
     try {
       verified = await downloadObjectForVerification(
-        uploadsBucket(), intent.storagePath, SCRIPT_MAX_BYTES,
+        uploadsBucket(), intent.storagePath, SCRIPT_MAX_BYTES, intent.fileSize,
       );
     } catch {
       verified = null;

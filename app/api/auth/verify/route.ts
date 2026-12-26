@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { emailService } from '@/lib/services/email-service';
 import { clientIp, requireSameOrigin } from '@/lib/request-security';
 import { hashToken, normalizeEmail } from '@/lib/auth-tokens';
 import { consumeRateLimit, rateLimitedResponse } from '@/lib/rate-limit';
 import { clearCredentialArtifacts } from '@/lib/credential-change';
+import {
+  isActiveAfterVerification,
+  isUniqueViolation,
+  isVerificationPurpose,
+  passwordRequiredAtVerification,
+} from '@/lib/auth-flow';
 
 /** Verification is POST-only so mail scanners / prefetchers cannot burn tokens. */
 export async function GET() {
@@ -37,7 +44,35 @@ export async function POST(request: NextRequest) {
       if (!record?.userId) {
         return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
       }
+      if (!isVerificationPurpose(record.purpose)) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
       const isEmailChange = record.purpose === 'EMAIL_CHANGE';
+      // First verification sets the password (pre-hijacking defence).
+      // Checked before the token is consumed so the owner can retry
+      // with a password on the same link.
+      const account = await prisma.user.findUnique({
+        where: { id: record.userId },
+        select: { emailVerified: true, deactivatedAt: true, passwordSetAt: true },
+      });
+      if (!account) {
+        return NextResponse.json({ error: 'Invalid or expired verification token' }, { status: 400 });
+      }
+      const newPassword = typeof body?.password === 'string' ? body.password : '';
+      if (passwordRequiredAtVerification(record.purpose, account)) {
+        if (newPassword.length < 8 || newPassword.length > 128) {
+          return NextResponse.json(
+            {
+              error: 'Choose a password of 8 to 128 characters to finish verifying your email.',
+              code: 'PASSWORD_REQUIRED',
+            },
+            { status: 400 },
+          );
+        }
+      }
+      const hashedNewPassword = newPassword && !isEmailChange
+        ? await bcrypt.hash(newPassword, 12)
+        : null;
       const user = await prisma.$transaction(async (tx) => {
         // Atomic single-use consumption inside the same transaction.
         const consumed = await tx.verificationToken.deleteMany({
@@ -46,7 +81,7 @@ export async function POST(request: NextRequest) {
         if (consumed.count !== 1) throw new Error('TOKEN_CONSUMED');
         const current = await tx.user.findUnique({
           where: { id: record.userId! },
-          select: { id: true, email: true, name: true, role: true, pendingEmail: true },
+          select: { id: true, email: true, name: true, role: true, pendingEmail: true, emailVerified: true, deactivatedAt: true, passwordSetAt: true },
         });
         if (!current) throw new Error('TOKEN_CONSUMED');
         if (isEmailChange && current.pendingEmail !== record.identifier) {
@@ -56,12 +91,19 @@ export async function POST(request: NextRequest) {
           await clearCredentialArtifacts(tx, current.id, {
             email: record.identifier,
             emailVerified: new Date(),
-            isActive: true,
+            // Email change never reactivates a deactivated account.
+            isActive: isActiveAfterVerification(current),
           });
         } else {
           await tx.user.update({
             where: { id: current.id },
-            data: { emailVerified: new Date(), isActive: true },
+            data: {
+              emailVerified: new Date(),
+              isActive: isActiveAfterVerification(current),
+              ...(hashedNewPassword
+                ? { password: hashedNewPassword, passwordSetAt: new Date() }
+                : {}),
+            },
             select: { id: true },
           });
           await tx.verificationToken.deleteMany({ where: { userId: current.id } });
@@ -74,6 +116,7 @@ export async function POST(request: NextRequest) {
         };
       }).catch((error) => {
         if (error instanceof Error && error.message === 'TOKEN_CONSUMED') return null;
+        if (isUniqueViolation(error)) return null;
         throw error;
       });
       if (!user) {
